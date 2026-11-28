@@ -121,3 +121,7 @@ keeps them out of the repository.
 
 Use it at your own risk. Automating gameplay may be against the game's or Roblox's
 rules.
+
+## License
+
+[MIT](LICENSE)
