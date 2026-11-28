@@ -1,0 +1,3547 @@
+﻿#Requires AutoHotkey v2.0
+#SingleInstance Force
+Persistent
+CoordMode "Mouse", "Screen"
+CoordMode "Pixel", "Screen"
+CoordMode "ToolTip", "Screen"
+
+; Unsungfield macro
+;   - Auto ascend: opens the tech tree (K) on the ASCENSION tab, clicks the
+;     Ascension node, then keeps clicking the button at the bottom of its popup
+;     ("Max every other skill first") with a double click (the game asks for one
+;     to confirm) so you ascend as soon as the game lets you.
+;   - Auto upgrade: works through your buy steps (skill + level, e.g. Midas to
+;     level 1, then Godly Precision to 3, then Midas to MAX) set on the tree in
+;     the Upgrades tab: click the skill, double-click Upgrade, +1 level each.
+;   - Auto attack: equips your weapon (if its hotbar slot isn't pressed in),
+;     holds the mouse down on the game, drags onto the Remote Shop button and
+;     lets go there - the game never sees the release, so the weapon keeps
+;     swinging. Redone every few minutes.
+;   - Discord webhook: sends a screenshot plus your rebirth and ascension counts
+;     on a timer, every time you ascend, and when the macro starts / stops.
+;
+;   F1  start / stop       F2  quit
+;   F3  pause / carry on (keeps the session: runtime, rates, chart)
+;   F4  send a status update now
+;   F6  set a position (after pressing a "Set" button in the Attack / Settings tab)
+;
+; The counts are read off the "Ascension" panel at the top right with the
+; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
+; Every setting saves itself to unsungfield_macro.ini as you change it.
+
+ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
+INI        := A_ScriptDir "\unsungfield_macro.ini"
+LOG_FILE   := A_ScriptDir "\unsungfield_macro.log"
+HELPER_PS1 := A_ScriptDir "\unsungfield_helper.ps1"
+WORK_DIR   := A_Temp "\unsungfield_macro"
+REQ_FILE   := WORK_DIR "\req.txt"
+OUT_FILE   := WORK_DIR "\out.txt"
+SHOT_FILE  := WORK_DIR "\status.png"
+PAYLOAD    := WORK_DIR "\payload.json"
+SESSION_FILE := A_ScriptDir "\unsungfield_session.txt"
+HISTORY_FILE := A_ScriptDir "\unsungfield_history.csv"
+LOG_DIR    := A_ScriptDir "\logs"
+
+; Colours sampled from the game (RGB).
+GREEN_TAB   := 0x3FA058   ; the selected tab at the bottom of the tech tree
+PURPLE_NODE := 0xC973EA   ; the Ascension node's fill
+POPUP_GRAY  := 0xC9C5BC   ; the button at the bottom of the node's popup (also an unbought skill!)
+POPUP_TEAL  := 0x61AFBF   ; a skill popup's title bar
+
+; Where to look, as fractions of the Roblox window: [x, y, w, h].
+PANEL_AREA := [0.55, 0.00, 0.45, 0.16]   ; "REBIRTHS 304/2500  ASCENSIONS 32/100"
+TABS_AREA  := [0.30, 0.90, 0.40, 0.10]   ; SKILLS / TECH / ASCENSION
+TREE_AREA  := [0.16, 0.08, 0.66, 0.78]   ; where the Ascension node can be
+NODE_AREA  := [0.10, 0.06, 0.78, 0.86]   ; where tree skills can be
+; The "what it's doing" bar over Roblox: the empty bottom-left corner under SAVE,
+; left of the hotbar. (Not the top: skill popups can open up there.)
+OVERLAY_AREA := [0.006, 0.935, 0.235, 0.055]
+
+UPGRADE_GREEN := 0x2F9E4F   ; a skill popup's "Upgrade" button
+
+; Window colours.
+TH := {bg: "14171C", card: "1E232B", line: "262C35", text: "D8DEE6", dim: "7D8794"
+     , accent: "4FB3CC", onAccent: "0B1820", good: "3DD68C", bad: "FF6B6B", stop: "E5484D"}
+
+; The ascension tree: name, position (from a 2000-wide screenshot, only used to
+; draw the order editor) and the skill it hangs off.
+TREE_NODES := [
+    ["Ascension",        963, 360, "Transcendence"],
+    ["Transcendence",    963, 490, ""],
+    ["Eternal Body",     838, 455, "Transcendence"],
+    ["Divine Armor",     748, 350, "Eternal Body"],
+    ["Aegis",            658, 255, "Divine Armor"],
+    ["Radiant Aura",     570, 150, "Aegis"],
+    ["Soul Harvest",     706, 480, "Eternal Body"],
+    ["Phoenix",          577, 505, "Soul Harvest"],
+    ["Godly Precision", 1090, 450, "Transcendence"],
+    ["Blitz Dash",      1178, 350, "Godly Precision"],
+    ["Flash Step",      1268, 255, "Blitz Dash"],
+    ["Wind Walker",     1357, 150, "Flash Step"],
+    ["Annihilation",    1220, 480, "Godly Precision"],
+    ["Godslayer",       1350, 505, "Annihilation"],
+    ["Overclock",        885, 600, "Transcendence"],
+    ["Bastion",          763, 655, "Overclock"],
+    ["Architect",        642, 710, "Bastion"],
+    ["Farsight",         872, 735, "Overclock"],
+    ["Midas",           1042, 600, "Transcendence"],
+    ["Fortune's Favor", 1163, 655, "Midas"],
+    ["Golden Eggs",     1284, 710, "Fortune's Favor"],
+    ["Enlightenment",   1055, 735, "Midas"],
+    ["Mobile Bank",     1068, 865, "Enlightenment"],
+    ["Memory Expansion",1083, 995, "Mobile Bank"]
+]
+SKILLS := []                      ; everything you can buy (all but Ascension)
+for nd in TREE_NODES
+    if nd[1] != "Ascension"
+        SKILLS.Push(nd[1])
+; Levels per skill as far as known (5 unless listed). Only limits the editor's
+; level picker: a MAX step always buys until the game says MAXED.
+MAX_LEVEL := Map("Fortune's Favor", 1, "Phoenix", 1, "Architect", 1, "Mobile Bank", 3, "Memory Expansion", 3)
+
+DllCall("winmm\timeBeginPeriod", "uint", 1)
+
+cfg        := LoadConfig()
+ui         := {}
+counts     := ""      ; last good read: {reb, rebMax, asc, ascMax}
+running    := false
+paused     := false
+aborting   := false   ; set by Stop so a step in progress gives up early
+acting     := false   ; a step is using the mouse / keyboard / helper right now
+busy       := false   ; a helper request is in flight
+startTick  := 0
+stopTick   := 0
+ascGained  := 0
+rebGained  := 0       ; rebirths earned this run (spending / ascending doesn't subtract)
+lastReb    := ""      ; last trusted rebirth count
+lastRebAt  := 0
+pendingReb := ""      ; a big jump waiting for the next reading to agree
+rateLog    := []      ; [tick, rebGained] after each trusted reading this run
+ascLog     := []      ; [tick, ascGained] at each ascension this run
+clicks     := 0
+popupBtn   := ""      ; where the popup's button was found last time
+popupOff   := ""      ; {dx, dy} from the node click to the popup's button
+ascTab     := ""      ; where the ASCENSION tab was found last time
+openedTree := false   ; we pressed the tree key during this step
+nextRead   := 0
+nextStatus := 0
+pendingReport := ""   ; a report Tick should send next ("start", "status")
+armed      := ""      ; "btn" / "node" / "shop" while waiting for F6
+hotbarAt   := ""      ; the hotbar's MENU button as OCR found it: {x, y, w, h}
+equipPending := false ; check the weapon on the next step (set by Start)
+nextAttack := 0       ; when to redo the auto attack trick
+overlay    := ""      ; the bar over Roblox
+posts      := []      ; Discord messages still uploading: [{pid, res, kind, files, start}]
+noted      := Map()   ; last thing logged per topic, so repeats aren't logged again
+lastShot   := Map()   ; reason -> when a debug screenshot was last saved
+helperPid  := 0
+lastSent   := "-"
+order      := LoadOrder() ; buy steps, in order: [{name, lvl}], lvl 0 = MAX
+treeMap    := Map()       ; skill name -> {x, y} where it was found on screen
+btnOff     := Map()       ; skill name -> {dx, dy} from the skill to its Upgrade button
+maxed      := Map()       ; skills seen MAXED (cleared when you ascend)
+levels     := Map()       ; skill -> level last read off its popup
+passTried  := Map()       ; "x,y" of skills that wouldn't open this pass
+curNodes   := []          ; skills on screen during an upgrade pass
+popupOpen  := false       ; we opened a skill popup and haven't closed it
+layoutMap  := Map()       ; skill -> node on screen, predicted from the tree layout
+upgradeState := ""        ; how the last upgrade pass went: progress / wait / retry
+waitingFor := ""          ; the step the last pass couldn't afford, for the status bar
+fitCount   := 0           ; skills on screen when zooming out last stopped helping
+nextUpgrade := 0
+retries    := 0           ; upgrade passes in a row that hit a hiccup
+upgrades   := 0
+ed         := ""          ; the tree order editor window
+; webhook extras
+lastGainAt := 0           ; when the rebirths last went up (or an ascension reset them)
+lastReadOk := 0           ; when the counts were last read
+lastBuyAt  := 0           ; when an upgrade was last bought
+activeSince := 0          ; when Roblox last became the active window (alert clocks start no earlier)
+alertOn    := Map()       ; alert key -> its title while that alert is on
+nextDcCheck := 0          ; when to look for Roblox's "Disconnected" box next
+problems   := Map()       ; problem -> times, since the last status update
+sessionProblems := Map()  ; problem -> times, this run
+lastDebug  := ""          ; newest debug screenshot, e.g. debug\1128_130534_missing_MobileBank.png
+activity   := ""          ; what it's doing (the status bar, minus its own Discord messages)
+weaponState := ""         ; what the last weapon check found / did
+lastAttackAt := 0         ; when the auto attack trick was last done
+liveMsgId  := ""          ; the Discord status message being edited in place
+liveStale  := false       ; something was posted below it: move it to the bottom next time
+liveBroken := false       ; editing it failed this run: post new status messages instead
+revealTried := false      ; zoomed out this upgrade pass to look for a hidden skill
+brokeCost  := ""          ; "Need N rebirths" on the last skill that couldn't be afforded
+waitCost   := ""          ; rebirths the step it's saving up for costs ("" = unknown)
+lastPassAt := 0           ; when the last upgrade pass ran
+pauseStart := 0           ; when F3 paused the run
+nextWeaponCheck := 0      ; when to look at the hotbar between auto attack redos
+nextReconnect := 0        ; no clicking Reconnect again before this
+
+; `AutoHotkey.exe unsungfield_macro.ahk /test` checks the parsing and exits.
+if A_Args.Length && A_Args[1] = "/test" {
+    RunSelfTest()
+    ExitApp()
+}
+
+BuildGui()
+ui.win.Show(WinActive(ROBLOX) ? "NoActivate" : "")
+StartHelper()                       ; loading Windows OCR takes a few seconds
+OnExit(OnQuit)
+SetTimer(UpdateRuntime, 1000)
+
+F1::ToggleRun()
+F2::ExitApp()
+F3::TogglePause()
+F4::RequestStatus()
+#HotIf armed != ""
+F6::CapturePos()
+#HotIf
+
+; ================================================================ settings
+
+LoadConfig() {
+    if !FileExist(INI)
+        FileAppend("", INI, "UTF-16")   ; IniRead can't see the first section past a UTF-8 BOM
+    R(sec, key, def) => Trim(IniRead(INI, sec, key, def))
+    N(sec, key, def, lo, hi) => Clamp(R(sec, key, def), def, lo, hi)
+    P(key) => IsInteger(v := R("Positions", key, "")) ? Integer(v) : ""
+    c := {
+        autoAscend:      N("Ascend", "AutoAscend", 1, 0, 1),
+        clickMs:         N("Ascend", "ClickEveryMs", 1500, 200, 60000),
+        webhook:         R("Webhook", "Url", ""),
+        userId:          R("Webhook", "UserId", ""),
+        notifyAscend:    N("Webhook", "MessageOnAscend", 1, 0, 1),
+        pingAscend:      N("Webhook", "PingOnAscend", 1, 0, 1),
+        notifyStartStop: N("Webhook", "MessageOnStartStop", 1, 0, 1),
+        attachShot:      N("Webhook", "AttachScreenshot", 1, 0, 1),
+        attachChart:     N("Webhook", "AttachRateChart", 1, 0, 1),
+        statusMin:       N("Webhook", "StatusEveryMinutes", 10, 0, 1440),
+        liveStatus:      N("Webhook", "EditOneStatusMessage", 1, 0, 1),
+        showEta:         N("Webhook", "ShowEta", 1, 0, 1),
+        showDoing:       N("Webhook", "ShowDoingNow", 1, 0, 1),
+        showWeapon:      N("Webhook", "ShowWeapon", 1, 0, 1),
+        showProblems:    N("Webhook", "ShowProblems", 1, 0, 1),
+        stopSummary:     N("Webhook", "SessionSummaryOnStop", 1, 0, 1),
+        alertStuck:      N("Alerts", "AlertWhenStuck", 1, 0, 1),
+        stallMin:        N("Alerts", "NoRebirthsMinutes", 10, 2, 240),
+        ascOverdue:      N("Alerts", "AlertAscensionOverdue", 1, 0, 1),
+        alertDc:         N("Alerts", "AlertDisconnected", 1, 0, 1),
+        alertClosed:     N("Alerts", "AlertRobloxClosed", 1, 0, 1),
+        pingAlerts:      N("Alerts", "PingOnAlerts", 1, 0, 1),
+        key:             R("Settings", "TreeKey", "k"),
+        delay:           N("Settings", "UiDelayMs", 500, 100, 5000),
+        readSec:         N("Settings", "ReadCountsEverySeconds", 10, 2, 600),
+        showBar:         N("Settings", "ShowBarOverRoblox", 1, 0, 1),
+        autoUpgrade:     N("Upgrades", "AutoUpgrade", 1, 0, 1),
+        upgradeSec:      N("Upgrades", "CheckEverySeconds", 30, 5, 3600),
+        skipBroke:       N("Upgrades", "SkipUnaffordable", 0, 0, 1),
+        autoAttack:      N("Attack", "AutoAttack", 0, 0, 1),
+        weapons:         R("Attack", "Weapons", "Ascended Lilac, Shattered Sun"),
+        equipOnStart:    N("Attack", "EquipOnStart", 1, 0, 1),
+        attackMin:       N("Attack", "RedoEveryMinutes", 12, 1, 240),
+        weaponCheckMin:  N("Attack", "CheckWeaponEveryMinutes", 3, 0, 60),
+        autoRejoin:      N("Alerts", "ClickReconnect", 1, 0, 1),
+        btnX: P("ButtonX"), btnY: P("ButtonY"),
+        nodeX: P("NodeX"), nodeY: P("NodeY"),
+        shopX: P("ShopX"), shopY: P("ShopY")
+    }
+    if c.key = ""
+        c.key := "k"
+    return c
+}
+
+Clamp(v, def, lo, hi) => IsInteger(v) ? Max(lo, Min(hi, Integer(v))) : def
+
+; Runs on every change in the window.
+SaveSettings(*) {
+    cfg.autoAscend      := ui.auto.Value
+    cfg.clickMs         := Clamp(ui.clickMs.Value, cfg.clickMs, 200, 60000)
+    cfg.webhook         := Trim(ui.url.Value)
+    cfg.userId          := Trim(ui.userId.Value)
+    cfg.notifyAscend    := ui.notifyAsc.Value
+    cfg.pingAscend      := ui.ping.Value
+    cfg.notifyStartStop := ui.startStop.Value
+    cfg.attachShot      := ui.shot.Value
+    cfg.attachChart     := ui.chart.Value
+    cfg.statusMin       := Clamp(ui.statusMin.Value, cfg.statusMin, 0, 1440)
+    cfg.liveStatus      := ui.live.Value
+    cfg.showEta         := ui.eta.Value
+    cfg.showDoing       := ui.doing.Value
+    cfg.showWeapon      := ui.weapon.Value
+    cfg.showProblems    := ui.probs.Value
+    cfg.stopSummary     := ui.summary.Value
+    cfg.alertStuck      := ui.alStuck.Value
+    cfg.stallMin        := Clamp(ui.stallMin.Value, cfg.stallMin, 2, 240)
+    cfg.ascOverdue      := ui.overdue.Value
+    cfg.alertDc         := ui.alDc.Value
+    cfg.alertClosed     := ui.alClosed.Value
+    cfg.pingAlerts      := ui.pingAlerts.Value
+    cfg.key            := Trim(ui.key.Value) != "" ? Trim(ui.key.Value) : "k"
+    cfg.delay           := Clamp(ui.delay.Value, cfg.delay, 100, 5000)
+    cfg.readSec         := Clamp(ui.readSec.Value, cfg.readSec, 2, 600)
+    cfg.showBar         := ui.showBar.Value
+    cfg.autoUpgrade     := ui.autoUpg.Value
+    cfg.upgradeSec      := Clamp(ui.upgSec.Value, cfg.upgradeSec, 5, 3600)
+    cfg.skipBroke       := ui.skipBroke.Value
+    cfg.autoAttack      := ui.autoAtk.Value
+    cfg.weapons         := Trim(ui.weapons.Value)
+    cfg.equipOnStart    := ui.equipStart.Value
+    cfg.attackMin       := Clamp(ui.atkMin.Value, cfg.attackMin, 1, 240)
+    cfg.weaponCheckMin  := Clamp(ui.wpnMin.Value, cfg.weaponCheckMin, 0, 60)
+    cfg.autoRejoin      := ui.rejoin.Value
+
+    IniWrite(cfg.autoAscend, INI, "Ascend", "AutoAscend")
+    IniWrite(cfg.clickMs, INI, "Ascend", "ClickEveryMs")
+    IniWrite(cfg.webhook, INI, "Webhook", "Url")
+    IniWrite(cfg.userId, INI, "Webhook", "UserId")
+    IniWrite(cfg.notifyAscend, INI, "Webhook", "MessageOnAscend")
+    IniWrite(cfg.pingAscend, INI, "Webhook", "PingOnAscend")
+    IniWrite(cfg.notifyStartStop, INI, "Webhook", "MessageOnStartStop")
+    IniWrite(cfg.attachShot, INI, "Webhook", "AttachScreenshot")
+    IniWrite(cfg.attachChart, INI, "Webhook", "AttachRateChart")
+    IniWrite(cfg.statusMin, INI, "Webhook", "StatusEveryMinutes")
+    IniWrite(cfg.liveStatus, INI, "Webhook", "EditOneStatusMessage")
+    IniWrite(cfg.showEta, INI, "Webhook", "ShowEta")
+    IniWrite(cfg.showDoing, INI, "Webhook", "ShowDoingNow")
+    IniWrite(cfg.showWeapon, INI, "Webhook", "ShowWeapon")
+    IniWrite(cfg.showProblems, INI, "Webhook", "ShowProblems")
+    IniWrite(cfg.stopSummary, INI, "Webhook", "SessionSummaryOnStop")
+    IniWrite(cfg.alertStuck, INI, "Alerts", "AlertWhenStuck")
+    IniWrite(cfg.stallMin, INI, "Alerts", "NoRebirthsMinutes")
+    IniWrite(cfg.ascOverdue, INI, "Alerts", "AlertAscensionOverdue")
+    IniWrite(cfg.alertDc, INI, "Alerts", "AlertDisconnected")
+    IniWrite(cfg.alertClosed, INI, "Alerts", "AlertRobloxClosed")
+    IniWrite(cfg.pingAlerts, INI, "Alerts", "PingOnAlerts")
+    IniWrite(cfg.key, INI, "Settings", "TreeKey")
+    IniWrite(cfg.delay, INI, "Settings", "UiDelayMs")
+    IniWrite(cfg.readSec, INI, "Settings", "ReadCountsEverySeconds")
+    IniWrite(cfg.showBar, INI, "Settings", "ShowBarOverRoblox")
+    if !cfg.showBar
+        HideOverlay()
+    IniWrite(cfg.autoUpgrade, INI, "Upgrades", "AutoUpgrade")
+    IniWrite(cfg.upgradeSec, INI, "Upgrades", "CheckEverySeconds")
+    IniWrite(cfg.skipBroke, INI, "Upgrades", "SkipUnaffordable")
+    IniWrite(cfg.autoAttack, INI, "Attack", "AutoAttack")
+    IniWrite(cfg.weapons, INI, "Attack", "Weapons")
+    IniWrite(cfg.equipOnStart, INI, "Attack", "EquipOnStart")
+    IniWrite(cfg.attackMin, INI, "Attack", "RedoEveryMinutes")
+    IniWrite(cfg.weaponCheckMin, INI, "Attack", "CheckWeaponEveryMinutes")
+    IniWrite(cfg.autoRejoin, INI, "Alerts", "ClickReconnect")
+    ShowWebhookStatus()
+}
+
+SavePositions() {
+    IniWrite(cfg.btnX, INI, "Positions", "ButtonX")
+    IniWrite(cfg.btnY, INI, "Positions", "ButtonY")
+    IniWrite(cfg.nodeX, INI, "Positions", "NodeX")
+    IniWrite(cfg.nodeY, INI, "Positions", "NodeY")
+    IniWrite(cfg.shopX, INI, "Positions", "ShopX")
+    IniWrite(cfg.shopY, INI, "Positions", "ShopY")
+    ShowPositions()
+}
+
+ValidWebhook(url) => RegExMatch(url, "i)^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+$")
+ValidUserId(id) => RegExMatch(id, "^\d{15,21}$")
+
+; ================================================================ window
+; Dark, flat layout: a header, page buttons, and custom ON/OFF switches and
+; buttons (plain text controls) so nothing falls back to the grey Windows look.
+
+BuildGui() {
+    win := Gui(, "Unsungfield Macro")
+    win.BackColor := TH.bg
+    win.MarginX := 0, win.MarginY := 0
+    win.SetFont("s10 c" TH.text, "Segoe UI")
+    win.OnEvent("Close", (*) => ExitApp())
+    ui.win := win
+    ui.pages := Map()
+    pg := ""
+
+    Reg(ctrl) {
+        ui.pages[pg].Push(ctrl)
+        return ctrl
+    }
+    Txt(opts, text := "", font := "") {
+        c := Reg(win.Add("Text", opts " Background" TH.bg, text))
+        if font != ""
+            c.SetFont(font)
+        return c
+    }
+    Caption(y, text) => Txt("x20 y" y " w440 h18", text, "s8 bold c" TH.dim)
+    Btn(opts, text, fn, accent := false) {
+        b := Reg(win.Add("Text", opts " Center 0x200 Background" (accent ? TH.accent : TH.line), text))
+        b.SetFont(accent ? "s10 bold c" TH.onAccent : "s10 norm c" TH.text)
+        b.OnEvent("Click", fn)
+        return b
+    }
+    Input(x, y, w, value, opts := "") {
+        Reg(win.Add("Text", Format("x{} y{} w{} h32 Background{}", x, y, w, TH.card)))
+        e := Reg(win.Add("Edit", Format("x{} y{} w{} r1 -E0x200 Background{} c{} {}", x + 10, y + 6, w - 20, TH.card, TH.text, opts), value))
+        e.OnEvent("Change", SaveSettings)
+        return e
+    }
+    Toggle(y, label, value) {
+        t := UiToggle(win, y, label, value)
+        Reg(t.lbl), Reg(t.pill)
+        return t
+    }
+    NumRow(y, label, value) {
+        Txt("x20 y" y " w340 h32 0x200", label)
+        return Input(370, y, 90, value, "Number Right")
+    }
+    Card(x, y, caption) {
+        Reg(win.Add("Text", Format("x{} y{} w214 h66 Background{}", x, y, TH.card)))
+        c := Reg(win.Add("Text", Format("x{} y{} w190 h16 Background{}", x + 14, y + 10, TH.card), caption))
+        c.SetFont("s8 bold c" TH.dim)
+        v := Reg(win.Add("Text", Format("x{} y{} w190 h28 Background{}", x + 14, y + 28, TH.card), "-"))
+        v.SetFont("s14 bold c" TH.text)
+        return v
+    }
+
+    ; ---- header and page buttons (always visible)
+    win.Add("Text", "x20 y16 w260 h30 Background" TH.bg, "UNSUNGFIELD").SetFont("s15 bold cFFFFFF")
+    ui.state := win.Add("Text", "x280 y22 w180 h22 Right Background" TH.bg, "")
+    ui.nav := Map(), ui.navBar := Map()
+    x := 20
+    tabW := Map("Main", 58, "Upgrades", 90, "Attack", 72, "Webhook", 86, "Extras", 64, "Settings", 70)
+    for name in ["Main", "Upgrades", "Attack", "Webhook", "Extras", "Settings"] {
+        w := tabW[name]                     ; six tabs in 440 px: as wide as their names
+        n := win.Add("Text", Format("x{} y58 w{} h30 0x200 Background{}", x, w - 4, TH.bg), name)
+        n.OnEvent("Click", ShowPage.Bind(name))
+        ui.nav[name] := n
+        ui.navBar[name] := win.Add("Text", Format("x{} y88 w{} h3 Background{}", x, StrLen(name) * 9, TH.accent))
+        ui.pages[name] := []
+        x += w
+    }
+    win.Add("Text", "x0 y91 w480 h1 Background" TH.line)
+
+    ; ---- Main
+    pg := "Main"
+    ui.reb     := Card(20, 110, "REBIRTHS")
+    ui.asc     := Card(246, 110, "ASCENSIONS")
+    ui.session := Card(20, 186, "THIS SESSION")
+    ui.upg     := Card(246, 186, "UPGRADES BOUGHT")
+    ui.runtime := Card(20, 262, "RUNTIME")
+    ui.sent    := Card(246, 262, "LAST MESSAGE")
+    ui.auto    := Toggle(348, "Auto ascend when the game allows it", cfg.autoAscend)
+    ui.clickMs := NumRow(390, "Click Ascend every (ms)", cfg.clickMs)
+
+    ; ---- Upgrades
+    pg := "Upgrades"
+    ui.autoUpg   := Toggle(110, "Upgrade the ascension tree for me", cfg.autoUpgrade)
+    ui.skipBroke := Toggle(150, "Skip skills I can't afford yet", cfg.skipBroke)
+    ui.upgSec    := NumRow(190, "Look for upgrades every (seconds)", cfg.upgradeSec)
+    Caption(240, "BUY ORDER")
+    Reg(win.Add("Text", "x20 y262 w440 h132 Background" TH.card))
+    ui.orderText := Reg(win.Add("Text", "x34 y274 w412 h110 Background" TH.card))
+    Btn("x20 y408 w270 h38", "Edit order on the tree", (*) => OpenTreeEditor(), true)
+    Btn("x300 y408 w160 h38", "Forget positions", (*) => ForgetTree())
+
+    ; ---- Attack
+    pg := "Attack"
+    ui.autoAtk := Toggle(106, "Auto attack (hold, drag onto Remote Shop)", cfg.autoAttack)
+    ui.equipStart := Toggle(140, "Equip the weapon when starting", cfg.equipOnStart)
+    Caption(180, "WEAPONS, BY NAME  (FIRST = PREFERRED, COMMA BETWEEN)")
+    ui.weapons := Input(20, 200, 440, cfg.weapons)
+    ui.atkMin  := NumRow(242, "Redo it every (minutes)", cfg.attackMin)
+    ui.wpnMin  := NumRow(280, "Check the weapon every (min, 0 = off)", cfg.weaponCheckMin)
+    Caption(324, "REMOTE SHOP BUTTON")
+    ui.shopPos := Txt("x20 y344 w260 h30 0x200")
+    Btn("x290 y344 w170 h30", "Set", (*) => ArmCapture("shop"))
+    Txt("x20 y382 w440 h100", "Finds these weapons on the hotbar by name, wherever they are. If none "
+        . "of them is equipped it presses the first one's slot key. Then it holds the mouse on the "
+        . "game, drags onto Remote Shop and lets go there so the weapon keeps swinging. In between, "
+        . "the weapon check redoes all that early if the weapon was put away (say, after dying). "
+        . "Set: hover over Remote Shop in Roblox and press F6.", "s9 c" TH.dim)
+    Btn("x20 y490 w440 h36", "Try it now", (*) => TryAttack())
+
+    ; ---- Webhook
+    pg := "Webhook"
+    Caption(110, "DISCORD WEBHOOK URL")
+    ui.url := Input(20, 130, 440, cfg.webhook)
+    ui.urlStatus := Txt("x20 y166 w440 h20", "", "s9")
+    Caption(194, "YOUR DISCORD USER ID  (FOR PINGS)")
+    ui.userId := Input(20, 214, 440, cfg.userId, "Number")
+    ui.notifyAsc := Toggle(250, "Message me when I ascend", cfg.notifyAscend)
+    ui.ping      := Toggle(282, "Ping me in that message", cfg.pingAscend)
+    ui.startStop := Toggle(314, "Message me on start / stop", cfg.notifyStartStop)
+    ui.shot      := Toggle(346, "Attach a screenshot", cfg.attachShot)
+    ui.chart     := Toggle(378, "Attach a rebirth / ascension rate chart", cfg.attachChart)
+    ui.statusMin := NumRow(412, "Status update every (min, 0 = off)", cfg.statusMin)
+    Btn("x20 y452 w214 h34", "Send test", (*) => SendTest())
+    Btn("x246 y452 w214 h34", "Send status now  ·  F4", (*) => RequestStatus())
+
+    ; ---- Extras: alerts, and what goes in the status update
+    pg := "Extras"
+    Caption(102, "ALERTS  ·  NEW MESSAGES, THEN 'BACK TO NORMAL' WHEN IT'S OVER")
+    ui.alStuck    := Toggle(120, "No new rebirths (stuck)", cfg.alertStuck)
+    ui.stallMin   := NumRow(152, "Stuck after (minutes)", cfg.stallMin)
+    ui.overdue    := Toggle(188, "Ascension long overdue", cfg.ascOverdue)
+    ui.alDc       := Toggle(218, "Roblox's 'Disconnected' box", cfg.alertDc)
+    ui.rejoin     := Toggle(248, "   ...and click its Reconnect button", cfg.autoRejoin)
+    ui.alClosed   := Toggle(278, "Roblox window closed", cfg.alertClosed)
+    ui.pingAlerts := Toggle(308, "Ping me in alerts", cfg.pingAlerts)
+    Caption(346, "STATUS UPDATES")
+    ui.live    := Toggle(364, "One live message, edited in place", cfg.liveStatus)
+    ui.eta     := Toggle(394, "Time left to 100 ascensions / next one", cfg.showEta)
+    ui.doing   := Toggle(424, "What it's doing + buy order progress", cfg.showDoing)
+    ui.weapon  := Toggle(454, "Weapon + last auto attack", cfg.showWeapon)
+    ui.probs   := Toggle(484, "Problems since the last update", cfg.showProblems)
+    ui.summary := Toggle(514, "Session summary in the stop message", cfg.stopSummary)
+
+    ; ---- Settings
+    pg := "Settings"
+    Txt("x20 y110 w340 h32 0x200", "Tech tree key")
+    ui.key := Input(370, 110, 90, cfg.key, "Limit1 Center")
+    ui.delay := NumRow(150, "Wait after each key / click (ms)", cfg.delay)
+    ui.readSec := NumRow(190, "Read the counts every (seconds)", cfg.readSec)
+    Caption(244, "MANUAL POSITIONS")
+    Txt("x20 y264 w440 h36", "Only if auto-detect keeps missing: press Set, hover over it in Roblox, press F6.", "s9 c" TH.dim)
+    ui.btnPos := Txt("x20 y308 w260 h30 0x200")
+    Btn("x290 y308 w80 h30", "Set", (*) => ArmCapture("btn"))
+    Btn("x380 y308 w80 h30", "Auto", (*) => ResetPos("btn"))
+    ui.nodePos := Txt("x20 y346 w260 h30 0x200")
+    Btn("x290 y346 w80 h30", "Set", (*) => ArmCapture("node"))
+    Btn("x380 y346 w80 h30", "Auto", (*) => ResetPos("node"))
+    ui.showBar := Toggle(400, "Show what it's doing in a corner of Roblox", cfg.showBar)
+
+    ; ---- bottom (always visible)
+    win.Add("Text", "x0 y560 w480 h1 Background" TH.line)
+    ui.startBtn := win.Add("Text", "x20 y576 w300 h44 Center 0x200 Background" TH.accent)
+    ui.startBtn.OnEvent("Click", (*) => ToggleRun())
+    q := win.Add("Text", "x330 y576 w130 h44 Center 0x200 Background" TH.line, "QUIT  ·  F2")
+    q.SetFont("s10 bold c" TH.text)
+    q.OnEvent("Click", (*) => ExitApp())
+    ; what it's doing right now: a coloured stripe (green = upgrading, purple =
+    ; ascending, ...) next to the current step
+    win.Add("Text", "x20 y632 w440 h34 Background" TH.card)
+    ui.actStripe := win.Add("Text", "x20 y632 w6 h34 Background" TH.dim)
+    ui.status := win.Add("Text", "x38 y632 w416 h34 0x200 Background" TH.card, "Ready. Open Roblox, then press F1.")
+    ui.status.SetFont("s9 c" TH.text)
+    win.Add("Text", "x0 y676 w480 h1 Background" TH.bg)
+
+    ShowPage("Main")
+    ShowWebhookStatus()
+    ShowPositions()
+    ShowOrder()
+    UpdateButtons()
+}
+
+ShowPage(name, *) {
+    for page, list in ui.pages
+        for c in list
+            c.Visible := page = name
+    for page, n in ui.nav {
+        n.SetFont(page = name ? "bold cFFFFFF" : "norm c" TH.dim)
+        ui.navBar[page].Visible := page = name
+    }
+}
+
+; An ON/OFF switch: a label and a pill, both clickable.
+class UiToggle {
+    __New(win, y, label, value) {
+        this.on := value ? 1 : 0
+        this.lbl := win.Add("Text", "x20 y" y " w340 h30 0x200 Background" TH.bg, label)
+        this.pill := win.Add("Text", "x396 y" (y + 2) " w64 h26 Center 0x200", "")
+        this.lbl.OnEvent("Click", (*) => this.Flip())
+        this.pill.OnEvent("Click", (*) => this.Flip())
+        this.Paint()
+    }
+    Value {
+        get => this.on
+        set {
+            this.on := value ? 1 : 0
+            this.Paint()
+        }
+    }
+    Flip() {
+        this.on := !this.on
+        this.Paint()
+        SaveSettings()
+    }
+    Paint() {
+        this.pill.Opt("+Background" (this.on ? TH.accent : TH.line))
+        this.pill.SetFont(this.on ? "s9 bold c" TH.onAccent : "s9 bold c" TH.dim)
+        this.pill.Text := this.on ? "ON" : "OFF"
+    }
+}
+
+ShowWebhookStatus() {
+    if cfg.webhook = "" {
+        ui.urlStatus.SetFont("c" TH.dim)
+        ui.urlStatus.Value := "Paste a webhook URL to get messages on your phone"
+    } else if ValidWebhook(cfg.webhook) {
+        ui.urlStatus.SetFont("c" TH.good)
+        ui.urlStatus.Value := "Webhook looks good"
+    } else {
+        ui.urlStatus.SetFont("c" TH.bad)
+        ui.urlStatus.Value := "That isn't a Discord webhook URL"
+    }
+}
+
+ShowPositions() {
+    ui.btnPos.Value  := "Popup button:  " (cfg.btnX = "" ? "Auto" : cfg.btnX ", " cfg.btnY)
+    ui.nodePos.Value := "Ascension node:  " (cfg.nodeX = "" ? "Auto" : cfg.nodeX ", " cfg.nodeY)
+    ui.shopPos.Value := "Remote Shop:  " (cfg.shopX = "" ? "not set" : cfg.shopX ", " cfg.shopY)
+}
+
+ShowCounts() {
+    if IsObject(counts) {
+        ui.reb.Value := counts.reb " / " counts.rebMax
+        ui.asc.Value := counts.asc " / " counts.ascMax
+    }
+    ui.session.Value := "+" ascGained " ascension" (ascGained = 1 ? "" : "s")
+    ui.upg.Value := upgrades
+}
+
+UpdateButtons() {
+    ui.startBtn.Opt("+Background" (running ? TH.stop : TH.accent))
+    ui.startBtn.SetFont("s11 bold c" (running ? "FFFFFF" : TH.onAccent))
+    ui.startBtn.Text := running ? "STOP  ·  F1" : "START  ·  F1"
+    ui.state.SetFont("s9 bold c" (!running ? TH.dim : paused ? "E5B84F" : TH.good))
+    ui.state.Text := !running ? "●  STOPPED" : paused ? "●  PAUSED  ·  F3" : "●  RUNNING"
+}
+
+UpdateRuntime() {
+    ui.runtime.Value := Runtime()
+}
+
+; Shows what the macro is doing: in the window's bar and (while running) in a
+; small bar at the top of the Roblox screen. The colour says what kind of step.
+SetStatus(msg) {
+    global activity
+    static last := ""
+    if msg == last
+        return
+    last := msg
+    if !RegExMatch(msg, "i)discord|status update")
+        activity := msg
+    color := ActivityColor(msg)
+    ui.status.Value := msg
+    ui.actStripe.Opt("+Background" color)
+    ui.actStripe.Redraw()
+    ShowOverlay(msg, color)
+}
+
+ActivityColor(msg) {
+    if RegExMatch(msg, "i)^error|can't|couldn't|failed|isn't open|missing")
+        return "FF6B6B"                  ; trouble
+    if RegExMatch(msg, "i)^clicking ascend")
+        return "8B5CF6"                  ; ascending
+    if RegExMatch(msg, "i)saving up|waiting|next check")
+        return "E5B84F"                  ; waiting
+    if RegExMatch(msg, "i)upgrad|level of")
+        return "3DD68C"                  ; buying
+    if RegExMatch(msg, "i)ascen")
+        return "8B5CF6"                  ; ascending
+    if RegExMatch(msg, "i)attack")
+        return "FF8A4C"                  ; auto attack
+    if RegExMatch(msg, "i)discord|status update|message|counts")
+        return "5865F2"                  ; Discord / reading the counts
+    if RegExMatch(msg, "i)^(ready|stopped)")
+        return TH.dim
+    return TH.accent
+}
+
+; The bar over Roblox (OVERLAY_AREA: bottom left, away from the tree and popups),
+; so nothing the macro reads is under it. Click-through and never focused.
+ShowOverlay(msg, color) {
+    global overlay
+    if !cfg.showBar || !running || !Area(OVERLAY_AREA, &x, &y, &w, &h) {
+        HideOverlay()
+        return
+    }
+    if !IsObject(overlay) {
+        g := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x20 +E0x08000000")
+        g.BackColor := TH.bg
+        g.MarginX := 0, g.MarginY := 0
+        ; (text may wrap onto a second line, so no single-line centring)
+        overlay := {g: g, stripe: g.Add("Text", "x0 y0 w8 h" h), txt: g.Add("Text", Format("x20 y8 w{} h{} Background{}", w - 28, h - 12, TH.bg))}
+        overlay.txt.SetFont("s9 bold c" TH.text, "Segoe UI")
+        g.Show(Format("x{} y{} w{} h{} NoActivate Hide", x, y, w, h))
+        WinSetTransparent(225, g)
+    }
+    overlay.stripe.Opt("+Background" color)
+    overlay.stripe.Redraw()
+    overlay.txt.Value := msg
+    overlay.g.Show(Format("x{} y{} w{} h{} NoActivate", x, y, w, h))
+}
+
+HideOverlay() {
+    if IsObject(overlay)
+        overlay.g.Hide()
+}
+
+; True when a screen rectangle overlaps the bar over Roblox (so OCR skips it).
+UnderOverlay(lx, ly, lw, lh) {
+    if !IsObject(overlay) || !WinExist("ahk_id " overlay.g.Hwnd) || !(WinGetStyle(overlay.g) & 0x10000000)
+        return false
+    WinGetPos(&ox, &oy, &ow, &oh, overlay.g)
+    return lx < ox + ow && lx + lw > ox && ly < oy + oh && ly + lh > oy
+}
+
+Runtime() {
+    if !startTick
+        return "-"
+    s := ((running ? (paused ? pauseStart : A_TickCount) : stopTick) - startTick) // 1000
+    return Format("{}h {:02}m {:02}s", s // 3600, Mod(s, 3600) // 60, Mod(s, 60))
+}
+
+Log(msg) {
+    static day := ""
+    if day != (today := FormatTime(, "yyyyMMdd")) {
+        day := today
+        RotateLog(today)
+    }
+    try FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " msg "`n", LOG_FILE, "UTF-8")
+    TrackProblem(msg)
+}
+
+; A new log every day: an older unsungfield_macro.log moves to logs\<its day>.log,
+; and only the newest 7 of those are kept.
+RotateLog(today) {
+    if !FileExist(LOG_FILE)
+        return
+    try logDay := FormatTime(FileGetTime(LOG_FILE, "M"), "yyyyMMdd")
+    catch
+        return
+    if logDay = today
+        return
+    try {
+        DirCreate(LOG_DIR)
+        dest := LOG_DIR "\unsungfield_" logDay ".log"
+        if FileExist(dest)                   ; (a second file for that day: add to it)
+            FileAppend(FileRead(LOG_FILE, "UTF-8"), dest, "UTF-8"), FileDelete(LOG_FILE)
+        else
+            FileMove(LOG_FILE, dest)
+        names := ""
+        loop files LOG_DIR "\unsungfield_*.log"
+            names .= A_LoopFileFullPath "`n"
+        names := Sort(RTrim(names, "`n"), "R")
+        loop parse names, "`n"
+            if A_Index > 7
+                FileDelete(A_LoopField)
+    }
+}
+
+; Counts what went wrong for the webhook ("upgrade Mobile Bank: not found x2"),
+; from the log lines: the part before any "(details)" is the problem.
+TrackProblem(msg) {
+    global lastDebug
+    if RegExMatch(msg, "^\s*saved (debug\\\S+)", &m) {
+        lastDebug := m[1]
+        return
+    }
+    if !running || RegExMatch(msg, "i)^alert|can't afford")
+        || !RegExMatch(msg, "i)couldn't|can't|not found|failed|error|closed or changed|unreadable|doesn't look|missing|none of")
+        return
+    key := Trim(RegExReplace(msg, "\s*\(.*$"))
+    if StrLen(key) > 90
+        key := SubStr(key, 1, 88) "..."
+    problems[key] := (problems.Has(key) ? problems[key] : 0) + 1
+    sessionProblems[key] := (sessionProblems.Has(key) ? sessionProblems[key] : 0) + 1
+}
+
+; "• upgrade Mobile Bank: not found  ×2" lines, most frequent first.
+ProblemList(m, most := 6) {
+    if !m.Count
+        return ""
+    s := ""
+    for k, n in m
+        s .= Format("{:06}", 999999 - n) "`t" k "`t" n "`n"
+    s := Sort(RTrim(s, "`n"))
+    out := "", shown := 0
+    loop parse s, "`n" {
+        f := StrSplit(A_LoopField, "`t")
+        if ++shown > most {
+            out .= "...and " (m.Count - most) " more`n"
+            break
+        }
+        out .= Chr(0x2022) " " f[2] (f[3] > 1 ? "  " Chr(0xD7) f[3] : "") "`n"
+    }
+    return RTrim(out, "`n")
+}
+
+ArmCapture(what) {
+    global armed
+    armed := what
+    names := Map("btn", "'Max every other skill first' button", "node", "Ascension node",
+        "shop", "Remote Shop button")
+    ToolTip("Hover over the " names[what] " in Roblox and press F6", 20, 20)
+}
+
+CapturePos() {
+    global armed
+    MouseGetPos(&x, &y)
+    if armed = "btn"
+        cfg.btnX := x, cfg.btnY := y
+    else if armed = "node"
+        cfg.nodeX := x, cfg.nodeY := y
+    else
+        cfg.shopX := x, cfg.shopY := y
+    armed := ""
+    SavePositions()
+    ToolTip("Saved", 20, 20)
+    SetTimer(() => ToolTip(), -1200)
+}
+
+ResetPos(what) {
+    global popupBtn
+    if what = "btn"
+        cfg.btnX := "", cfg.btnY := "", popupBtn := ""
+    else
+        cfg.nodeX := "", cfg.nodeY := ""
+    SavePositions()
+}
+
+; ================================================================ start / stop
+
+ToggleRun() {
+    if running
+        Stop()
+    else
+        Start()
+}
+
+Start() {
+    global running, paused, aborting, startTick, ascGained, clicks, popupBtn, popupOff, ascTab
+    global nextRead, nextStatus, pendingReport, nextUpgrade, upgrades, maxed, levels
+    global treeMap, btnOff, layoutMap, popupOpen, upgradeState, fitCount, retries, nextAttack, waitingFor
+    global rebGained, lastReb, lastRebAt, pendingReb, rateLog, ascLog, equipPending
+    global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
+    global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
+    if running
+        return
+    SaveSettings()
+    if !FileExist(HELPER_PS1) {
+        SetStatus("unsungfield_helper.ps1 is missing - keep it next to this script")
+        return
+    }
+    if !WinExist(ROBLOX) {
+        SetStatus("Open Roblox first")
+        return
+    }
+    statusOn := cfg.statusMin > 0 && ValidWebhook(cfg.webhook)
+    if !cfg.autoAscend && !statusOn && !(cfg.autoUpgrade && order.Length) && !cfg.autoAttack {
+        SetStatus("Nothing to do: turn on auto ascend, upgrade or attack, or add a webhook with status updates")
+        return
+    }
+    running := true, paused := false, aborting := false
+    startTick := A_TickCount, ascGained := 0, clicks := 0
+    popupBtn := "", popupOff := "", ascTab := ""
+    nextRead := 0, nextUpgrade := 0, upgrades := 0, retries := 0, nextAttack := 0, maxed := Map(), levels := Map()
+    treeMap := Map(), btnOff := Map(), layoutMap := Map(), popupOpen := false, upgradeState := "", fitCount := 0
+    waitingFor := "", waitCost := "", noted.Clear()
+    rebGained := 0, lastReb := "", lastRebAt := 0, pendingReb := "", rateLog := [], ascLog := []
+    equipPending := cfg.equipOnStart
+    lastGainAt := lastReadOk := lastBuyAt := activeSince := A_TickCount
+    alertOn := Map(), nextDcCheck := 0, problems := Map(), sessionProblems := Map()
+    weaponState := "", lastAttackAt := 0, liveMsgId := "", liveStale := false, liveBroken := false
+    nextWeaponCheck := 0, nextReconnect := 0
+    nextStatus := A_TickCount + cfg.statusMin * 60000
+    resumed := ResumeSession()           ; restarted within 10 min: same session
+    pendingReport := cfg.notifyStartStop && ValidWebhook(cfg.webhook) ? (resumed ? "resume" : "start") : ""
+    ShowCounts()
+    UpdateButtons()
+    Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
+    SetStatus("Running")
+    WinActivate(ROBLOX)
+    SetTimer(Tick, -300)
+}
+
+Stop() {
+    global running, paused, aborting, stopTick
+    if !running
+        return
+    if paused                            ; the pause doesn't count
+        ShiftClock(A_TickCount - pauseStart)
+    running := false, paused := false, aborting := true
+    stopTick := A_TickCount
+    UpdateButtons()
+    Log(Format("stopped after {} (+{} ascensions)", Runtime(), ascGained))
+    try FileDelete(SESSION_FILE)          ; F1 ends the session...
+    RecordRun()                           ; ...and it goes into the history
+    SetStatus("Stopped")
+    if cfg.notifyStartStop && ValidWebhook(cfg.webhook)
+        SetTimer(SendStopReport, -100)
+}
+
+; ================================================================ session / history
+; The run is saved every minute (and on quit) to SESSION_FILE. Quitting with F2
+; while it runs - say to load an update - and starting again within 10 minutes
+; carries on with the same runtime, rates, chart, problems and live Discord
+; message. Stopping with F1 ends the session: it goes into HISTORY_FILE, one line
+; per run, which tells how fast each buy order ascends.
+
+SaveSession() {
+    if !running || !startTick
+        return
+    endT := paused ? pauseStart : A_TickCount
+    s := "saved " A_NowUTC "`nelapsed " (endT - startTick) "`nascGained " ascGained "`nrebGained " rebGained
+       . "`nupgrades " upgrades "`nliveMsgId " liveMsgId "`norder " OrderKey() "`n"
+    for p in rateLog
+        s .= "r " (p[1] - startTick) " " p[2] "`n"
+    for p in ascLog
+        s .= "a " (p[1] - startTick) " " p[2] "`n"
+    for k, n in sessionProblems
+        s .= "p " n " " k "`n"
+    try {
+        f := FileOpen(SESSION_FILE ".tmp", "w", "UTF-8")
+        f.Write(s)
+        f.Close()
+        FileMove(SESSION_FILE ".tmp", SESSION_FILE, 1)
+    }
+}
+
+; Called by Start: picks up the saved session if it was saved under 10 minutes
+; ago. An older one is written to the history instead. True if resumed.
+ResumeSession() {
+    global startTick, ascGained, rebGained, upgrades, liveMsgId, rateLog, ascLog, sessionProblems
+    if !FileExist(SESSION_FILE)
+        return false
+    m := Map(), r := [], a := [], pr := Map()
+    try {
+        loop parse FileRead(SESSION_FILE, "UTF-8"), "`n", "`r" {
+            f := StrSplit(A_LoopField, " ", , 3)
+            if f.Length < 2
+                continue
+            if f[1] = "r" && f.Length = 3
+                r.Push([Integer(f[2]), Integer(f[3])])
+            else if f[1] = "a" && f.Length = 3
+                a.Push([Integer(f[2]), Integer(f[3])])
+            else if f[1] = "p" && f.Length = 3
+                pr[f[3]] := Integer(f[2])
+            else
+                m[f[1]] := f.Length = 3 ? f[2] " " f[3] : f[2]
+        }
+    } catch
+        return false
+    try FileDelete(SESSION_FILE)
+    if !m.Has("saved") || !m.Has("elapsed") || !IsInteger(m["elapsed"])
+        return false
+    age := DateDiff(A_NowUTC, m["saved"], "Seconds")
+    if age < 0 || age > 600 {
+        ; too old to carry on: keep it in the history
+        gapSec := 0, gapCount := 0
+        loop a.Length - 1
+            gapSec += (a[A_Index + 1][1] - a[A_Index][1]) / 1000, gapCount += a[A_Index + 1][2] - a[A_Index][2]
+        last := a.Length ? a[a.Length][2] : 0
+        AddHistory(m["saved"], Integer(m["elapsed"]) // 1000, last, m.Has("rebGained") ? m["rebGained"] : 0
+            , gapSec, gapCount, m.Has("order") ? m["order"] : "")
+        return false
+    }
+    startTick := A_TickCount - Integer(m["elapsed"])
+    ascGained := Integer(m["ascGained"]), rebGained := Integer(m["rebGained"]), upgrades := Integer(m["upgrades"])
+    liveMsgId := m.Has("liveMsgId") && RegExMatch(m["liveMsgId"], "^\d+$") ? m["liveMsgId"] : ""
+    rateLog := [], ascLog := []
+    for p in r
+        rateLog.Push([startTick + p[1], p[2]])
+    for p in a
+        ascLog.Push([startTick + p[1], p[2]])
+    sessionProblems := pr
+    Log(Format("carried on with the last session ({} in, +{} ascensions; it was saved {} ago)"
+        , Runtime(), ascGained, FmtDuration(age)))
+    return true
+}
+
+; The buy order as one string ("Midas:1|Godly Precision:3|Midas:0").
+OrderKey() {
+    s := ""
+    for st in order
+        s .= (A_Index > 1 ? "|" : "") st.name ":" st.lvl
+    return s
+}
+
+; One line per run: when it ended (UTC), runtime, ascensions, rebirths earned, the
+; seconds between its ascensions and how many ascensions that covers, the buy order.
+AddHistory(endedUtc, runtimeS, ascs, rebs, gapSec, gapCount, orderKey) {
+    if runtimeS < 300                    ; too short to say anything
+        return
+    if !FileExist(HISTORY_FILE)
+        try FileAppend("ended_utc,runtime_s,ascensions,rebirths_earned,seconds_between_ascensions,ascensions_timed,buy_order`n", HISTORY_FILE, "UTF-8")
+    try FileAppend(Format('{},{},{},{},{},{},"{}"`n', endedUtc, runtimeS, ascs, rebs, Round(gapSec), gapCount, StrReplace(orderKey, '"', "'")), HISTORY_FILE, "UTF-8")
+}
+
+; This run into the history (when it's stopped).
+RecordRun() {
+    gapSec := 0, gapCount := 0
+    loop ascLog.Length - 1
+        gapSec += (ascLog[A_Index + 1][1] - ascLog[A_Index][1]) / 1000, gapCount += ascLog[A_Index + 1][2] - ascLog[A_Index][2]
+    AddHistory(A_NowUTC, (stopTick - startTick) // 1000, ascGained, rebGained, gapSec, gapCount, OrderKey())
+}
+
+; "This buy order: 14m 05s per ascension (3 runs) · the order before: 18m 10s (2 runs)"
+OrderHistory() {
+    if !FileExist(HISTORY_FILE)
+        return ""
+    cur := OrderKey(), sums := Map(), prev := ""
+    try text := FileRead(HISTORY_FILE, "UTF-8")
+    catch
+        return ""
+    loop parse text, "`n", "`r" {
+        if !RegExMatch(A_LoopField, '^\d{14},\d+,\d+,\d+,(\d+),(\d+),"(.*)"$', &m) || !Integer(m[2])
+            continue
+        if !sums.Has(m[3])
+            sums[m[3]] := {s: 0, n: 0, runs: 0}
+        sums[m[3]].s += Integer(m[1]), sums[m[3]].n += Integer(m[2]), sums[m[3]].runs++
+        if m[3] != cur
+            prev := m[3]
+    }
+    if !sums.Has(cur)
+        return ""
+    t := sums[cur]
+    s := Format("This buy order: {} per ascension ({} run{})", FmtDuration(t.s / t.n), t.runs, t.runs = 1 ? "" : "s")
+    if prev != "" {
+        p := sums[prev]
+        s .= Format("  ·  the order before: {} ({} run{})", FmtDuration(p.s / p.n), p.runs, p.runs = 1 ? "" : "s")
+    }
+    return s
+}
+
+; F3: stops clicking but keeps the session. The clock stops too: on carrying on,
+; every timestamp moves forward by the pause, so runtime, rates and the alert
+; clocks don't count it.
+; Moves every run timestamp forward by d ms (a pause that shouldn't count).
+ShiftClock(d) {
+    global startTick, lastGainAt, lastReadOk, lastBuyAt, activeSince, lastAttackAt, nextStatus
+    startTick += d
+    for e in rateLog
+        e[1] += d
+    for e in ascLog
+        e[1] += d
+    lastGainAt += d, lastReadOk += d, lastBuyAt += d, activeSince += d, nextStatus += d
+    if lastAttackAt
+        lastAttackAt += d
+}
+
+TogglePause() {
+    global paused, aborting, pauseStart, nextAttack, nextUpgrade, nextRead
+    if !running
+        return
+    if !paused {
+        paused := true, aborting := true      ; a step in progress gives up early
+        pauseStart := A_TickCount
+        Log("paused")
+        UpdateButtons()
+        SetStatus("Paused - press F3 to carry on")
+        return
+    }
+    d := A_TickCount - pauseStart
+    ShiftClock(d)
+    nextAttack := nextUpgrade := nextRead := 0    ; look at everything again right away
+    paused := false, aborting := false
+    Log(Format("carrying on after a {} pause", FmtDuration(d / 1000)))
+    UpdateButtons()
+    SetStatus("Running")
+    SetTimer(Tick, -100)
+}
+
+; Waits for the step in progress to finish first. (Looping here would hang:
+; an interrupted AutoHotkey thread can't resume until this one returns.)
+SendStopReport() {
+    global acting
+    if acting {
+        SetTimer(SendStopReport, -200)
+        return
+    }
+    acting := true
+    try SendReport("stop")
+    finally acting := false
+}
+
+RequestStatus() {
+    global pendingReport, acting, aborting
+    if running {
+        pendingReport := "status"        ; Tick sends it between clicks
+        SetStatus("Sending a status update...")
+        return
+    }
+    if acting {
+        SetTimer(RequestStatus, -200)
+        return
+    }
+    if !ValidWebhook(cfg.webhook) {
+        SetStatus("Add your webhook URL in the Webhook tab first")
+        return
+    }
+    acting := true, aborting := false
+    try StatusReport("status")
+    finally acting := false
+}
+
+SendTest() {
+    global acting
+    if acting {
+        SetTimer(SendTest, -200)
+        return
+    }
+    if !ValidWebhook(cfg.webhook) {
+        SetStatus("Add your webhook URL in the Webhook tab first")
+        return
+    }
+    acting := true
+    try SetStatus(SendReport("test") ? "Sending a test message to Discord..." : "Test message failed - couldn't start the upload")
+    finally acting := false
+}
+
+; ================================================================ main loop
+
+Tick() {
+    global acting, activeSince
+    static nextSave := 0
+    if !running || paused
+        return
+    if acting {
+        SetTimer(Tick, -200)
+        return
+    }
+    if !WinExist(ROBLOX) {
+        SetStatus("Roblox isn't open - waiting")
+        acting := true
+        try CheckAlerts(true)
+        finally acting := false
+        SetTimer(Tick, -2000)
+        return
+    }
+    if !WinActive(ROBLOX) {
+        activeSince := A_TickCount          ; you're using the PC: the alert clocks wait too
+        SetStatus("Waiting for Roblox to be the active window")
+        SetTimer(Tick, -1000)
+        return
+    }
+    acting := true
+    try {
+        TickBody()
+    } catch as e {
+        ; Don't let one bad step stop the macro: note it and carry on next tick.
+        Log(Format("error: {} (line {}, {})", e.Message, e.Line, e.What))
+        SetStatus("Error: " e.Message " - carrying on")
+    } finally acting := false
+    if running && paused                 ; F3 came in during that step
+        SetStatus("Paused - press F3 to carry on")
+    if running && !paused {
+        if A_TickCount >= nextSave       ; so a restart can carry on with this session
+            nextSave := A_TickCount + 60000, SaveSession()
+        SetTimer(Tick, -(upgradeState = "progress" ? 100 : cfg.autoAscend ? cfg.clickMs : 1000))
+    }
+}
+
+TickBody() {
+    global nextRead, nextStatus, pendingReport, nextUpgrade, retries, nextWeaponCheck
+    if equipPending && !cfg.autoAttack {
+        EquipStep()
+        if !running || paused
+            return
+    }
+    ; Between redos, a quick look at the hotbar: weapon put away (after dying, say)
+    ; = redo the auto attack now instead of waiting for its timer.
+    if cfg.autoAttack && cfg.weaponCheckMin && A_TickCount >= nextWeaponCheck && upgradeState != "progress"
+        && A_TickCount < nextAttack - 30000 {
+        nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
+        WeaponCheckStep()
+        if !running || paused
+            return
+    }
+    ; Auto attack first (it closes the tree), but never in the middle of buying.
+    if cfg.autoAttack && A_TickCount >= nextAttack && upgradeState != "progress" {
+        AttackStep()
+        if !running || paused
+            return
+    }
+    upgrading := cfg.autoUpgrade && order.Length
+    ; Saving up for a known price: the rebirth count (read anyway) says when it's
+    ; affordable, so the tree isn't opened before then. A pass still runs every
+    ; 5 minutes in case the price was misread.
+    if upgrading && A_TickCount >= nextUpgrade && upgradeState = "wait" && waitCost != "" && !cfg.skipBroke
+        && IsObject(counts) && counts.reb < waitCost && A_TickCount - lastReadOk < 60000
+        && A_TickCount - lastPassAt < 300000
+        nextUpgrade := A_TickCount + 2000
+    if upgrading && A_TickCount >= nextUpgrade {
+        UpgradeStep()
+        retries := upgradeState = "retry" ? retries + 1 : 0
+        ; keep going while it's buying; only wait when saving up / all done
+        nextUpgrade := A_TickCount + (upgradeState = "progress" ? 200 : upgradeState = "retry" ? 2000 : cfg.upgradeSec * 1000)
+    }
+    ; Never ascend in the middle of upgrading: only once a pass has finished and
+    ; is just saving up for RP (or the order is done). A pass that hit a hiccup
+    ; and is about to retry counts as mid-upgrade too, unless it keeps failing.
+    ; Right after an ascension (state "") it upgrades the fresh tree first.
+    buying := upgrading && (upgradeState = "progress" || upgradeState = ""
+        || (upgradeState = "retry" && retries < 3))
+    if cfg.autoAscend && running && !paused && !buying
+        AscendStep()
+    ; The counts also tell when you ascended (the tree resets), which matters for upgrades too.
+    if (cfg.autoAscend || cfg.autoUpgrade) && running && !paused && !buying && A_TickCount >= nextRead {
+        CheckCounts()
+        nextRead := A_TickCount + cfg.readSec * 1000
+    }
+    if running && !paused && cfg.statusMin > 0 && A_TickCount >= nextStatus {
+        nextStatus := A_TickCount + cfg.statusMin * 60000
+        if pendingReport = ""
+            pendingReport := "status"
+    }
+    if running && !paused && pendingReport != "" {
+        kind := pendingReport, pendingReport := ""
+        StatusReport(kind)
+    }
+    if running && !paused
+        CheckAlerts()
+}
+
+; ================================================================ alerts
+
+; Stuck / disconnected: a new Discord message (with a ping) when it starts and a
+; "Back to normal" one when it's over. Runs inside Tick, so it never clashes
+; with a step that's using the helper.
+CheckAlerts(robloxGone := false) {
+    global nextDcCheck, lastBuyAt
+    static lastUpg := 0
+    if !ValidWebhook(cfg.webhook) || !running || paused
+        return
+    ; an alert switched off on the Extras tab is dropped quietly (no "Back to normal")
+    for key, on in Map("closed", cfg.alertClosed, "stuck", cfg.alertStuck, "overdue", cfg.ascOverdue, "dc", cfg.alertDc)
+        if !on && alertOn.Has(key)
+            alertOn.Delete(key)
+    now := A_TickCount
+    if cfg.alertClosed
+        SetAlert("closed", robloxGone, "Roblox closed"
+            , "The Roblox window is gone (closed or crashed). The macro is waiting for it to come back.")
+    if robloxGone
+        return
+    if upgrades != lastUpg
+        lastUpg := upgrades, lastBuyAt := now
+    ; Rebirths coming in (or buying) = working. The clock starts no earlier than
+    ; Roblox last became the active window.
+    reading := cfg.autoAscend || cfg.autoUpgrade        ; the counts are read regularly
+    since := Max(lastGainAt, lastBuyAt, activeSince)
+    if reading && cfg.alertStuck {
+        unread := now - Max(lastReadOk, activeSince) >= cfg.stallMin * 60000
+        stuck := now - since >= cfg.stallMin * 60000
+        if stuck && !alertOn.Has("stuck") {
+            m := Round((now - since) / 60000)
+            SetAlert("stuck", true, unread ? "Can't read the counts" : "No new rebirths for " m " min"
+                , unread ? "The rebirth / ascension panel hasn't been readable for " m " minutes."
+                         : "Rebirths haven't gone up for " m " minutes"
+                         . (IsObject(counts) ? " (stuck at " counts.reb ")." : ".")
+                         . " The character may be dead, out of the fight, or the game may have disconnected.")
+        } else if !stuck
+            SetAlert("stuck", false)
+    }
+    ; An ascension much later than usual (after at least one this run, to know "usual").
+    if cfg.autoAscend && cfg.ascOverdue {
+        r := Rates(), late := false
+        if r.perAsc != "" && ascLog.Length {
+            waited := (now - Max(ascLog[ascLog.Length][1], activeSince)) / 1000
+            late := waited > Max(r.perAsc * 2.5, r.perAsc + 1200)
+        }
+        if late && !alertOn.Has("overdue")
+            SetAlert("overdue", true, "Ascension overdue"
+                , "No ascension for " FmtDuration((now - ascLog[ascLog.Length][1]) / 1000)
+                . " - usually one every " FmtDuration(r.perAsc) ".")
+        else if !late
+            SetAlert("overdue", false)
+    }
+    ; Roblox's "Disconnected" box: looked for once rebirths have stopped for a
+    ; minute (every 30 s), while that alert is on, or every minute when the counts
+    ; aren't being read.
+    if cfg.alertDc && now >= nextDcCheck && (alertOn.Has("dc") || !reading || now - since >= 60000) {
+        nextDcCheck := now + (reading || alertOn.Has("dc") ? 30000 : 60000)
+        SetAlert("dc", DisconnectShown(), "Disconnected"
+            , "Roblox is showing its 'Disconnected' box - the game lost the connection or kicked you.")
+    }
+}
+
+; Turns an alert on / off and sends its message. Each one is sent once until it's over.
+SetAlert(key, on, title := "", text := "") {
+    global liveStale
+    if on && !alertOn.Has(key) {
+        alertOn[key] := title
+        Log("alert: " title)
+        if SendReport("alert", {title: title, text: text})
+            liveStale := true
+    } else if !on && alertOn.Has(key) {
+        t := alertOn[key]
+        alertOn.Delete(key)
+        Log("alert over: " t)
+        if SendReport("recovered", {title: "Back to normal", text: t " - that's over, it's working again."})
+            liveStale := true
+    }
+}
+
+; Roblox's own box for a lost connection / kick, in the middle of the window.
+; With "Click Reconnect" on, it also clicks that button (at most once a minute)
+; and gives the game time to load before the auto attack is redone.
+DisconnectShown() {
+    global nextReconnect, nextAttack, nextWeaponCheck
+    if !Client(&cx, &cy, &cw, &ch)
+        return false
+    text := "", btn := ""
+    for l in Ocr(cx + cw * 0.25, cy + ch * 0.2, cw * 0.5, ch * 0.6, "dark", 1) {
+        text .= l.text "`n"
+        if RegExMatch(l.text, "i)^\W*Reconnect\W*$")
+            btn := l
+    }
+    if !RegExMatch(text, "i)\bDisconnected\b|Error\s*Code|\bReconnect\b|lost connection|kicked")
+        return false
+    if cfg.autoRejoin && IsObject(btn) && A_TickCount >= nextReconnect {
+        nextReconnect := A_TickCount + 60000
+        Log("disconnected: clicking Reconnect")
+        SetStatus("Disconnected - clicking Reconnect")
+        ClickAt(btn.x + btn.w // 2, btn.y + btn.h // 2)
+        nextAttack := A_TickCount + 45000            ; once the game has loaded again
+        nextWeaponCheck := 0
+    }
+    return true
+}
+
+; One round of auto ascend: tree open on ASCENSION, node popup open, click its button.
+AscendStep() {
+    global popupBtn, popupOff, clicks
+    if !EnsureAscTab() {
+        if !aborting
+            SetStatus("Couldn't open the tech tree on the ASCENSION tab - trying again")
+        return
+    }
+    btn := cfg.btnX != "" ? {x: cfg.btnX, y: cfg.btnY} : popupBtn
+    Sleep 50                             ; let the popup settle before looking for it
+    if IsObject(btn) && PopupShown(btn) {
+        DoubleClickAt(btn.x, btn.y)
+        clicks++
+        ShowCounts()
+        SetStatus(AscendMsg())
+        return
+    }
+    ; A fully visible node means its popup is closed: click the node. If only a
+    ; sliver (or nothing) shows, the popup is probably open on top of it, and
+    ; clicking the sliver would close it: look for the popup's button instead.
+    node := FindNode()
+    if cfg.btnX = "" && (!node || node.h < 40) && (b := LocatePopup()) {
+        popupBtn := b
+        DoubleClickAt(b.x, b.y)
+        clicks++
+        ShowCounts()
+        SetStatus(AscendMsg())
+        return
+    }
+    if !node {
+        SetStatus("Can't see the Ascension node - keep it on screen in the tree")
+        return
+    }
+    ClickAt(node.x, node.y)
+    Sleep cfg.delay
+    if aborting
+        return
+    if cfg.btnX = "" {
+        ; The popup opens just under the click, so once the button has been
+        ; found its offset from the node is enough - no need to read the screen.
+        btn := ""
+        if IsObject(popupOff) {
+            b := {x: node.x + popupOff.dx, y: node.y + popupOff.dy}
+            loop 6 {                     ; it may still be opening: look again every 50 ms
+                if PopupShown(b) {
+                    btn := b
+                    break
+                }
+                Sleep 50
+            }
+        }
+        if !btn {
+            Sleep 50
+            btn := LocatePopup(node.x, node.y)
+            if !btn {
+                SetStatus("Clicked the Ascension node but couldn't find its popup")
+                return
+            }
+            popupOff := {dx: btn.x - node.x, dy: btn.y - node.y}
+        }
+        popupBtn := btn
+    }
+    DoubleClickAt(btn.x, btn.y)
+    clicks++
+    ShowCounts()
+    SetStatus(AscendMsg())
+}
+
+; ================================================================ auto attack
+
+; The game keeps swinging the weapon while the mouse is held down. Pressing on
+; the game world and letting go over a UI button (Remote Shop) means the game
+; never sees the release, so it keeps swinging with no clicking needed.
+AttackStep() {
+    global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck
+    nextAttack := A_TickCount + 60000            ; if something's missing, try again in a minute
+    if cfg.shopX = "" {
+        SetStatus("Auto attack: set the Remote Shop spot on the Attack tab")
+        return false
+    }
+    if !Client(&cx, &cy, &cw, &ch)
+        return false
+    ; It's done over the game itself, so close the tech tree first.
+    if !CloseTree() {
+        SetStatus("Auto attack: couldn't close the tech tree - trying again in a minute")
+        return false
+    }
+    if aborting
+        return false
+    SetStatus("Auto attack: checking the weapon")
+    weapon := weaponState := EquipWeapon()
+    if aborting
+        return false
+    ; Hold on the game, drag onto Remote Shop, let go there.
+    hx := cx + cw // 2, hy := cy + Round(ch * 0.45)
+    MouseMove hx, hy, 0
+    Sleep 25
+    Nudge()
+    Click "Down"
+    try {
+        Sleep 150
+        loop 12 {
+            f := A_Index / 12
+            MouseMove Round(hx + (cfg.shopX - hx) * f), Round(hy + (cfg.shopY - hy) * f), 0
+            Sleep 15
+        }
+        Nudge()
+        Sleep 150
+    } finally Click "Up"
+    nextAttack := A_TickCount + cfg.attackMin * 60000
+    nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
+    lastAttackAt := A_TickCount
+    Log("auto attack: done (" weapon ")")
+    SetStatus("Auto attack on - redoing it in " cfg.attackMin " min")
+    return true
+}
+
+; "Try it now" on the Attack tab. While running, it just moves the next redo up.
+TryAttack() {
+    global nextAttack, acting, aborting
+    if running {
+        nextAttack := 0
+        SetStatus("Auto attack: doing it on the next step")
+        return
+    }
+    if acting {
+        SetTimer(TryAttack, -200)
+        return
+    }
+    if !WinExist(ROBLOX) {
+        SetStatus("Open Roblox first")
+        return
+    }
+    SaveSettings()
+    acting := true, aborting := false
+    try {
+        WinActivate(ROBLOX)
+        WinWaitActive(ROBLOX, , 2)
+        Sleep 300
+        AttackStep()
+    } finally acting := false
+}
+
+; Closes the tech tree if it's open. False if it stays open.
+CloseTree() {
+    global ascTab
+    if !FindAscTab()
+        return true
+    PressKey(cfg.key)
+    ascTab := ""
+    Sleep cfg.delay
+    return !FindAscTab()
+}
+
+; "Equip the weapon when starting" with auto attack off (auto attack's first run,
+; right at the start, checks it anyway).
+EquipStep() {
+    global equipPending, weaponState
+    equipPending := false
+    if !WeaponNames().Length
+        return
+    SetStatus("Checking the weapon")
+    if !CloseTree() {
+        Log("start: couldn't close the tech tree to check the weapon")
+        return
+    }
+    if aborting
+        return
+    weaponState := EquipWeapon()
+    Log("start: " weaponState)
+}
+
+; Makes sure one of the weapons on the Attack tab is in hand. They can sit in any
+; hotbar slot, so it reads the names under the slots. If one of them is already
+; equipped it leaves it alone (its key would put it away again); otherwise it
+; presses the first one's slot key. Returns what it did, for the log.
+EquipWeapon() {
+    want := WeaponNames()
+    if !want.Length
+        return "no weapons listed, left the hotbar alone"
+    slots := ReadHotbar()
+    if !slots.Length && !aborting {
+        Sleep 1000                       ; a rebirth flash or a popup may be passing over it
+        slots := ReadHotbar()
+    }
+    if !slots.Length {
+        Note("weapon", "auto attack: couldn't find the hotbar (looked for its MENU button)")
+        DebugShot("no_hotbar")
+        return "hotbar not found, left it alone"
+    }
+    found := []                          ; [{name, slot}] in the order of the list
+    for name in want {
+        best := "", bestScore := 0
+        for s in slots
+            if (sc := NameScore(s.text, name)) > bestScore
+                best := s, bestScore := sc
+        if best
+            found.Push({name: name, slot: best})
+    }
+    if !found.Length {
+        seen := ""
+        for s in slots
+            seen .= (seen = "" ? "" : ", ") s.n "=" (s.text = "" ? "?" : s.text)
+        Note("weapon", "auto attack: none of '" cfg.weapons "' on the hotbar (read " seen ")")
+        DebugShot("no_weapon")
+        return "weapon not found, left the hotbar alone"
+    }
+    for f in found
+        if f.slot.state = 1
+            return f.name " already equipped (slot " f.slot.n ")"
+    for f in found
+        if f.slot.state = -1 {
+            Note("weapon", "auto attack: couldn't tell if " f.name " (slot " f.slot.n ") is equipped, left it alone")
+            return "unsure if " f.name " is equipped, left it alone"
+        }
+    f := found[1]
+    PressKey(f.slot.n = 10 ? "0" : String(f.slot.n))
+    Sleep cfg.delay
+    for s in ReadHotbar()
+        if s.n = f.slot.n && s.state = 1
+            return "equipped " f.name " (slot " f.slot.n ")"
+    Log("auto attack: pressed " f.slot.n " for " f.name " but its slot doesn't look equipped")
+    DebugShot("weapon_not_equipped")
+    return "pressed " f.slot.n " for " f.name
+}
+
+; The hotbar is partly under the tree's tab bar, so the tree is closed for the
+; look (the next ascend step opens it again). Only a clear "none of them is in
+; hand" brings the auto attack forward; an unreadable hotbar changes nothing.
+WeaponCheckStep() {
+    global nextAttack, weaponState
+    want := WeaponNames()
+    if !want.Length
+        return
+    SetStatus("Checking the weapon")
+    if !CloseTree() || aborting
+        return
+    slots := ReadHotbar()
+    if !slots.Length
+        return
+    found := false
+    for name in want {
+        best := "", bestScore := 0
+        for s in slots
+            if (sc := NameScore(s.text, name)) > bestScore
+                best := s, bestScore := sc
+        if best && best.state != 0       ; in hand (or can't tell): leave it
+            return
+        found := found || best != ""
+    }
+    if !found                            ; names unreadable this time: no conclusions
+        return
+    weaponState := "put away - redoing the auto attack"
+    Log("weapon check: none of '" cfg.weapons "' is in hand - redoing the auto attack now")
+    nextAttack := 0
+}
+
+WeaponNames() {
+    names := []
+    for n in StrSplit(cfg.weapons, ",")
+        if Trim(n) != ""
+            names.Push(Trim(n))
+    return names
+}
+
+; The hotbar's slots: [{n, x, y, state, text}], state 1 = equipped, 0 = not,
+; -1 = unsure; text = the name under the slot as OCR read it. The helper finds
+; the slot boxes to the right of the MENU button.
+ReadHotbar() {
+    global hotbarAt
+    if !Client(&cx, &cy, &cw, &ch)
+        return []
+    loop 2 {
+        if !IsObject(hotbarAt) {
+            for l in Ocr(cx, cy + ch * 0.7, cw, ch * 0.3, "light", 2)
+                if RegExMatch(l.text, "i)^\W*MENU\W*$")
+                    hotbarAt := l
+            if !IsObject(hotbarAt)
+                return []
+        }
+        m := hotbarAt
+        row := m.y + m.h // 2
+        x := m.x + m.w + 2
+        y := Max(cy, row - m.h * 4)
+        out := Helper("hotbar", x, y, cx + cw - x, Min(m.h * 8, cy + ch - y), row)
+        slots := []
+        loop parse out, "`n", "`r" {
+            f := StrSplit(A_LoopField, "|", , 5)
+            if f.Length >= 5 && IsInteger(f[1]) && IsInteger(f[4])
+                slots.Push({n: Integer(f[1]), x: Integer(f[2]), y: Integer(f[3]), state: Integer(f[4]), text: f[5]})
+        }
+        if slots.Length
+            return slots
+        hotbarAt := ""                   ; the window may have changed: look for MENU again
+    }
+    return []
+}
+
+; How well a slot's OCR'd name fits a weapon name: the number of the name's words
+; (4+ letters) found in it, allowing for OCR slips ("Lilao", "Ascenclecl", "Lilac...").
+NameScore(text, name) {
+    toks := StrSplit(Trim(RegExReplace(StrLower(text), "[^a-z0-9]+", " ")), " ")
+    words := StrSplit(Trim(RegExReplace(StrLower(name), "[^a-z0-9]+", " ")), " ")
+    long := 0
+    for w in words
+        long += StrLen(w) >= 4
+    score := 0
+    for w in words {
+        if long && StrLen(w) < 4
+            continue
+        for t in toks {
+            if t = w
+                || StrLen(w) >= 5 && StrLen(t) >= 5 && SubStr(t, 1, 5) = SubStr(w, 1, 5)
+                || StrLen(w) >= 5 && EditDistance(t, w) <= Max(1, StrLen(w) // 4) {
+                score++
+                break
+            }
+        }
+    }
+    return score
+}
+
+EditDistance(a, b) {
+    la := StrLen(a), lb := StrLen(b)
+    if Abs(la - lb) > 3
+        return 99
+    prev := []
+    loop lb + 1
+        prev.Push(A_Index - 1)
+    loop la {
+        i := A_Index, cur := [i]
+        ca := SubStr(a, i, 1)
+        loop lb {
+            j := A_Index
+            cur.Push(Min(prev[j + 1] + 1, cur[j] + 1, prev[j] + (ca == SubStr(b, j, 1) ? 0 : 1)))
+        }
+        prev := cur
+    }
+    return prev[lb + 1]
+}
+
+; "Clicking Ascend", plus what the upgrades are waiting on and when they look again.
+AscendMsg() {
+    if !(cfg.autoUpgrade && order.Length) || waitingFor = ""
+        return "Clicking Ascend"
+    if waitingFor = "(buy order done)"
+        return "Clicking Ascend  ·  buy order done"
+    if waitCost != "" && IsObject(counts) && !cfg.skipBroke
+        return Format("Clicking Ascend  ·  saving up for {} ({} / {} rebirths)", waitingFor, counts.reb, waitCost)
+    s := Max(0, (nextUpgrade - A_TickCount) // 1000)
+    return Format("Clicking Ascend  ·  saving up for {}, next try in {}s", waitingFor, s)
+}
+
+; Reads the counts and spots an ascension (the count going up).
+CheckCounts() {
+    global counts, ascGained, popupBtn, maxed, levels, popupOff, treeMap, btnOff, layoutMap, fitCount, upgradeState, nextUpgrade, retries, waitingFor, waitCost
+    global lastReadOk, liveStale
+    c := ReadCounts()
+    if !c
+        return
+    lastReadOk := A_TickCount
+    if IsObject(counts) && c.asc != counts.asc {
+        ; Ascensions never go down, so a lower number is a misread. A higher
+        ; one is checked again before it counts.
+        if c.asc < counts.asc || c.asc > counts.asc + 5
+            return
+        Sleep 300
+        c2 := ReadCounts()
+        if !c2 || c2.asc != c.asc
+            return
+        gained := c.asc - counts.asc
+        ascGained += gained
+        popupBtn := "", popupOff := ""    ; the tree resets and the node moves
+        maxed := Map(), levels := Map()   ; ...and every skill goes back to level 0
+        treeMap := Map(), btnOff := Map(), layoutMap := Map(), fitCount := 0, upgradeState := ""
+        nextUpgrade := 0, retries := 0    ; buy into the fresh tree before trying to ascend again
+        waitingFor := "", waitCost := "", noted.Clear()
+        counts := c
+        ShowCounts()
+        Log(Format("ascended -> {}/{} (rebirths {}/{})", c.asc, c.ascMax, c.reb, c.rebMax))
+        if running
+            ascLog.Push([A_TickCount, ascGained])
+        TrackRebirths(c, true)            ; rebirths go back to 0: a new starting point, not a loss
+        if cfg.notifyAscend && ValidWebhook(cfg.webhook) && SendReport("ascend")
+            liveStale := true             ; the live status message moves below it next time
+        return
+    }
+    TrackRebirths(c)
+    counts := c
+    ShowCounts()
+}
+
+; Adds up the rebirths earned this run for the rates. Only increases count:
+; spending rebirths on upgrades or ascending lowers the number without being a
+; loss. A big jump either way is usually a misread, so it only counts once the
+; next reading agrees with it.
+TrackRebirths(c, reset := false) {
+    global rebGained, lastReb, lastRebAt, pendingReb, lastGainAt
+    if !running || c.reb > c.rebMax
+        return
+    now := A_TickCount
+    if reset || c.reb >= c.rebMax            ; a fresh start, or full: not stuck either way
+        lastGainAt := now
+    if lastReb != "" && !reset {
+        d := c.reb - lastReb
+        if Abs(d) > RebJumpLimit(now) {
+            up := d > 0
+            agrees := pendingReb != "" && (pendingReb > lastReb) = up
+                && (up ? c.reb >= pendingReb - Max(5, pendingReb // 20)
+                       : c.reb <= pendingReb + RebJumpLimit(now))
+            if !agrees {
+                pendingReb := c.reb
+                return
+            }
+        }
+        if d > 0
+            rebGained += d, lastGainAt := now
+    }
+    pendingReb := "", lastReb := c.reb, lastRebAt := now
+    rateLog.Push([now, rebGained])
+    if rateLog.Length > 5000
+        rateLog.RemoveAt(1)
+}
+
+; How much the rebirths can change between two readings before it looks like a misread.
+RebJumpLimit(now) {
+    span := now - startTick
+    perMs := span > 60000 ? rebGained / span : 0
+    return Max(50, 3 * perMs * (now - lastRebAt))
+}
+
+; Rebirth and ascension rates for this run (or the last one, once stopped).
+Rates() {
+    endT := running ? (paused ? pauseStart : A_TickCount) : stopTick
+    mins := startTick ? (endT - startTick) / 60000 : 0
+    r := {mins: mins, rebMin: "", recentMin: "", ascMin: "", perAsc: ""}
+    if mins < 1
+        return r
+    r.rebMin := rebGained / mins
+    r.ascMin := ascGained / mins
+    ; the last 15 minutes, once the run is long enough for that to differ
+    if mins >= 20 {
+        for s in rateLog
+            if s[1] >= endT - 15 * 60000 {
+                if endT - s[1] >= 5 * 60000
+                    r.recentMin := (rebGained - s[2]) / ((endT - s[1]) / 60000)
+                break
+            }
+    }
+    if ascLog.Length >= 2
+        r.perAsc := (ascLog[ascLog.Length][1] - ascLog[1][1]) / 1000 / (ascLog[ascLog.Length][2] - ascLog[1][2])
+    else if ascGained
+        r.perAsc := mins * 60 / ascGained
+    return r
+}
+
+FmtRate(v) => v = "" ? "-" : v >= 100 ? String(Round(v)) : RegExReplace(Round(v, v >= 10 ? 1 : 2), "\.?0+$")
+
+FmtDuration(sec) {
+    if sec = ""
+        return "-"
+    sec := Round(sec)
+    return sec >= 3600 ? Format("{}h {:02}m", sec // 3600, Mod(sec, 3600) // 60)
+         : Format("{}m {:02}s", sec // 60, Mod(sec, 60))
+}
+
+; The chart's data for the helper: seconds since the start, rebirths earned / ascensions so far.
+WriteChartData(path) {
+    endT := running ? (paused ? pauseStart : A_TickCount) : stopTick
+    s := "end " Round((endT - startTick) / 1000) "`n"
+    for p in rateLog
+        s .= "r " Round((p[1] - startTick) / 1000) " " p[2] "`n"
+    for p in ascLog
+        s .= "a " Round((p[1] - startTick) / 1000) " " p[2] "`n"
+    f := FileOpen(path, "w", "UTF-8-RAW")
+    f.Write(s)
+    f.Close()
+}
+
+; Status-type report: make sure the counts are fresh and visible, then send.
+StatusReport(kind) {
+    global openedTree, ascTab
+    openedTree := false
+    SetStatus("Sending a status update to Discord")
+    if WinExist(ROBLOX) {
+        if !WinActive(ROBLOX) {
+            WinActivate(ROBLOX)
+            WinWaitActive(ROBLOX, , 2)
+            Sleep 300
+        }
+        if EnsureAscTab() {
+            Sleep 200
+            CheckCounts()
+        }
+    }
+    SendReport(kind)
+    ; Put the tree back the way it was if only the report needed it open.
+    if openedTree && !(running && (cfg.autoAscend || cfg.autoUpgrade)) {
+        PressKey(cfg.key)
+        ascTab := ""
+    }
+    openedTree := false
+}
+
+; ================================================================ game screen
+
+; Opens the tech tree on the ASCENSION tab if it isn't already. True when it is.
+EnsureAscTab() {
+    global ascTab, openedTree
+    if IsObject(ascTab) && TabGreen(ascTab)
+        return true
+    loop 3 {
+        if aborting
+            return false
+        t := FindAscTab()
+        if !t {                         ; tree is closed
+            PressKey(cfg.key)
+            openedTree := true
+            Sleep cfg.delay
+            continue
+        }
+        ascTab := t
+        if TabGreen(t)
+            return true
+        ClickAt(t.x + t.w // 2, t.y + t.h // 2)
+        Sleep cfg.delay
+        if TabGreen(t)
+            return true
+    }
+    return false
+}
+
+; The ASCENSION tab's label, or "" when the tree is closed.
+FindAscTab() {
+    if !Area(TABS_AREA, &x, &y, &w, &h)
+        return ""
+    for l in Ocr(x, y, w, h, "light")
+        if p := InStr(l.text, "ASCENS") {
+            if StrLen(l.text) <= 10
+                return l
+            ; OCR joined it with the other tabs: take its share of the line.
+            n := StrLen(l.text)
+            return {text: "ASCENSION", x: l.x + Round(l.w * (p - 1) / n), y: l.y, w: Round(l.w * 9 / n), h: l.h}
+        }
+    return ""
+}
+
+TabGreen(t) => PixelSearch(&_, &_, t.x - 14, t.y - 6, t.x + t.w + 14, t.y + t.h + 6, GREEN_TAB, 40)
+
+; Centre of the purple Ascension node, or "" if it isn't on screen.
+FindNode() {
+    if cfg.nodeX != ""
+        return {x: cfg.nodeX, y: cfg.nodeY, h: 999}
+    if !Area(TREE_AREA, &x, &y, &w, &h)
+        return ""
+    sy := y
+    loop 40 {
+        if sy >= y + h || !PixelSearch(&fx, &fy, x, sy, x + w, y + h, PURPLE_NODE, 40)
+            return ""
+        ; A real node is a solid patch, not a stray pixel.
+        if Near(PixelGetColor(fx, fy + 10), PURPLE_NODE, 45) && Near(PixelGetColor(fx, fy + 20), PURPLE_NODE, 45) {
+            ; The first hit is the hexagon's top corner. Search back up from
+            ; below for its bottom edge and click halfway between.
+            if PixelSearch(&bx, &by, fx + 40, Min(fy + Round(h * 0.3), y + h), fx - 40, fy, PURPLE_NODE, 40)
+                return {x: fx, y: (fy + by) // 2, h: by - fy}
+            return {x: fx, y: fy + 30, h: 0}
+        }
+        sy := fy + 1
+    }
+    return ""
+}
+
+; Finds the "Max every other skill first" button of the popup that opened
+; after clicking the node at (nx, ny). Only the button's own words count: the
+; description above it also says "Every".
+LocatePopup(nx := "", ny := "") {
+    if !Client(&cx, &cy, &cw, &ch)
+        return ""
+    ; Words alone aren't enough (a chat message can say "max every..."): the
+    ; match must sit on the popup's grey bar under its purple title, and never
+    ; in the chat's corner.
+    best := ""
+    for l in Ocr(cx, cy, cw, ch, "light", 1) {
+        if !RegExMatch(l.text, "i)max\s*ev|skill\s*fi|o\w{1,3}er\s*skill")
+            continue
+        b := {x: l.x + l.w // 2, y: l.y + l.h // 2}
+        if !InChat(b.x, b.y) && PopupShown(b) && (!best || b.y > best.y)
+            best := b
+    }
+    if best
+        return best
+    ; Text not recognised (it may change once you can ascend): the button
+    ; is the bar about 205 px under the click.
+    if nx = ""
+        return ""
+    b := {x: nx, y: ny + 205}
+    return PopupShown(b) ? b : ""
+}
+
+; Roblox's chat: the top-left corner, under the Roblox buttons.
+InChat(x, y) {
+    if !Client(&cx, &cy, &cw, &ch)
+        return false
+    return x < cx + cw * 0.22 && y < cy + ch * 0.37
+}
+
+; The Ascension popup's button is a wide light-grey bar under a purple title
+; bar. Unbought skills are the same grey, so check the bar's width (well past
+; its text on both sides) and the purple title, not just one grey pixel.
+; (ButtonKind, not one exact grey: the bar darkens while the mouse is on it.)
+PopupShown(b) => ButtonKind(PixelGetColor(b.x - 130, b.y)) = "gray" && ButtonKind(PixelGetColor(b.x + 130, b.y)) = "gray"
+    && Near(PixelGetColor(b.x, b.y - 198), PURPLE_NODE, 50)
+
+ReadCounts() {
+    if !Area(PANEL_AREA, &x, &y, &w, &h)
+        return ""
+    ; "counts" = OCR, plus the numbers read again against the game's pixel font,
+    ; where OCR can't tell 8 from 5 (both look like S): "REBIRTHS 82/2500" lines
+    ; first, then the plain OCR text as the fallback.
+    loop 2 {
+        text := CountsText(x, y, w, h, 2)
+        if c := ParseCounts(text)
+            return c
+        ; The player list is drawn over the panel and hides the counts; Tab closes it.
+        if A_Index = 1 && WinActive(ROBLOX) && RegExMatch(text, "i)People|Kills|Best\s*Day") {
+            PressKey("Tab")
+            Sleep 300
+            continue
+        }
+        break
+    }
+    return ParseCounts(CountsText(x, y, w, h, 3))
+}
+
+CountsText(x, y, w, h, scale) {
+    out := Helper("counts", Round(x), Round(y), Round(w), Round(h), scale)
+    return SubStr(out, 1, 5) = "ERROR" ? "" : out
+}
+
+OcrText(x, y, w, h, mode, scale) {
+    text := ""
+    for l in Ocr(x, y, w, h, mode, scale)
+        text .= l.text "`n"
+    return text
+}
+
+; "REBIRTHS 304/2500 ... ASCENSIONS 32/100" -> {reb, rebMax, asc, ascMax}
+ParseCounts(text) {
+    r := ParsePair(text, "REB\w*")
+    a := ParsePair(text, "ASC\w*")
+    if !r || !a
+        return ""
+    return {reb: r[1], rebMax: r[2], asc: a[1], ascMax: a[2]}
+}
+
+ParsePair(text, word) {
+    num := "([0-9OoIl|SsBZz]{1,6})"
+    if !RegExMatch(text, "i)\b" word "\b[ \t]*" num "[ \t]*[/\\,'.:; \t]+[ \t]*" num, &m)
+        return ""
+    a := FixDigits(m[1]), b := FixDigits(m[2])
+    if a = "" || b = "" || Integer(b) = 0
+        return ""
+    return [Integer(a), Integer(b)]
+}
+
+; OCR sometimes reads 0 as O, 1 as l / I / |, and the game's pixel font
+; draws 5 like S, 8 like B and 2 like Z.
+FixDigits(s) {
+    s := RegExReplace(s, "[Oo]", "0")
+    s := RegExReplace(s, "[Il|]", "1")
+    s := RegExReplace(s, "[Ss]", "5")
+    s := RegExReplace(s, "B", "8")
+    s := RegExReplace(s, "[Zz]", "2")
+    return RegExMatch(s, "^\d+$") ? s : ""
+}
+
+; ================================================================ input
+
+; Roblox ignores a click that arrives with only an absolute cursor jump, so
+; nudge the mouse with a real relative move before pressing.
+ClickAt(x, y) {
+    MouseMove Round(x), Round(y), 0
+    Sleep 25
+    Nudge()
+    Click "Down"
+    Sleep 50
+    Click "Up"
+}
+
+; A real 1 px relative move there and back, so Roblox notices where the cursor is.
+Nudge() {
+    DllCall("mouse_event", "uint", 1, "int", 1, "int", 0, "uint", 0, "uptr", 0)
+    Sleep 25
+    DllCall("mouse_event", "uint", 1, "int", -1, "int", 0, "uint", 0, "uptr", 0)
+    Sleep 25
+}
+
+; The popup's button needs a double click to confirm the ascension.
+DoubleClickAt(x, y) {
+    ClickAt(x, y)
+    Sleep 80
+    Click "Down"
+    Sleep 50
+    Click "Up"
+}
+
+PressKey(k) {
+    SendEvent "{" k " down}"
+    Sleep 50
+    SendEvent "{" k " up}"
+}
+
+Near(c, ref, v) {
+    return Abs((c >> 16 & 0xFF) - (ref >> 16 & 0xFF)) <= v
+        && Abs((c >> 8 & 0xFF) - (ref >> 8 & 0xFF)) <= v
+        && Abs((c & 0xFF) - (ref & 0xFF)) <= v
+}
+
+Client(&cx, &cy, &cw, &ch) {
+    try {
+        WinGetClientPos(&cx, &cy, &cw, &ch, ROBLOX)
+        return cw > 100 && ch > 100
+    }
+    return false
+}
+
+Area(a, &x, &y, &w, &h) {
+    if !Client(&cx, &cy, &cw, &ch)
+        return false
+    x := cx + Round(cw * a[1]), y := cy + Round(ch * a[2])
+    w := Round(cw * a[3]), h := Round(ch * a[4])
+    return true
+}
+
+; ================================================================ Discord
+
+; kind: "status" | "ascend" | "start" | "stop" | "test" | "alert" | "recovered"
+; (extra = {title, text} for the last two). Takes the screenshot, then uploads in
+; the background (curl.exe, which ships with Windows) so the macro carries on
+; meanwhile; CheckPosts logs how it went. True if it started.
+; With "One live status message" on, status updates edit one message in place;
+; once something else was posted below it, the old copy is deleted and a new
+; one posted, so it stays at the bottom.
+SendReport(kind, extra := "") {
+    global lastSent, liveMsgId, liveStale, problems
+    static seq := 0
+    if !ValidWebhook(cfg.webhook)
+        return false
+    DirCreate(WORK_DIR)
+    n := ++seq
+    live := kind = "status" && running && cfg.liveStatus && !liveBroken
+    if live && liveMsgId != "" && liveStale {
+        DeleteMessage(liveMsgId)
+        liveMsgId := ""
+    }
+    if live
+        liveStale := false
+    edit := live && liveMsgId != ""
+    shot := ""
+    if cfg.attachShot && Client(&cx, &cy, &cw, &ch) {
+        file := WORK_DIR "\shot" n ".png"
+        if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1
+            shot := file
+    }
+    ; The rate chart needs a few minutes of readings first.
+    chart := "", data := ""
+    if cfg.attachChart && (kind = "status" || kind = "ascend" || kind = "stop") && startTick && rateLog.Length >= 2 {
+        data := WORK_DIR "\chart" n ".txt"
+        file := WORK_DIR "\chart" n ".png"
+        try {
+            WriteChartData(data)
+            if InStr(Helper("chart", data, file), "OK") = 1
+                chart := file
+        }
+    }
+    payload := WORK_DIR "\payload" n ".json"
+    res := WORK_DIR "\post" n ".txt"
+    body := live ? WORK_DIR "\body" n ".json" : ""
+    try FileDelete(res)
+    f := FileOpen(payload, "w", "UTF-8-RAW")
+    f.Write(BuildPayload(kind, shot != "", chart != "", extra, edit))
+    f.Close()
+    if kind = "status"
+        problems := Map()                ; listed in this one: start counting afresh
+    ; The URL was checked by ValidWebhook (letters, digits, - and _ only), the
+    ; message id is digits and the paths are ours, so nothing in this line can
+    ; break out of its quotes. ?wait=true makes Discord answer with the message
+    ; (for its id).
+    url := cfg.webhook (edit ? "/messages/" liveMsgId : live ? "?wait=true" : "")
+    cmd := '"' A_WinDir '\System32\curl.exe" -s -o ' (live ? '"' body '"' : 'NUL')
+        . ' -w "%{http_code}" --max-time 40' (edit ? ' -X PATCH' : '')
+        . ' -F "payload_json=<' payload ';type=application/json"'
+    if shot != ""
+        cmd .= ' -F "files[0]=@' shot ';type=image/png;filename=status.png"'
+    if chart != ""
+        cmd .= ' -F "files[1]=@' chart ';type=image/png;filename=chart.png"'
+    cmd .= ' "' url '" > "' res '"'
+    try Run(A_ComSpec ' /c "' cmd '"', WORK_DIR, "Hide", &pid)
+    catch as e {
+        Log("webhook " kind " failed: " e.Message)
+        return false
+    }
+    posts.Push({pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body], start: A_TickCount
+        , live: live, edit: edit, body: body})
+    SetTimer(CheckPosts, 300)
+    lastSent := FormatTime(, "HH:mm:ss") " " kind " (sending)"
+    ui.sent.Value := lastSent
+    return true
+}
+
+; Deletes one of our webhook's messages (the old live status message), in the background.
+DeleteMessage(id) {
+    if !RegExMatch(id, "^\d+$") || !ValidWebhook(cfg.webhook)
+        return
+    try Run(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time 30 -X DELETE "'
+        . cfg.webhook '/messages/' id '""', WORK_DIR, "Hide")
+}
+
+; Finishes off uploads that are done: logs them and deletes their files.
+CheckPosts() {
+    global lastSent, liveMsgId, liveBroken, pendingReport
+    i := posts.Length
+    while i >= 1 {
+        p := posts[i]
+        done := !ProcessExist(p.pid)
+        if !done && A_TickCount - p.start > 60000 {
+            try ProcessClose(p.pid)
+            done := true
+        }
+        if done {
+            code := ""
+            try code := Trim(FileRead(p.res), " `r`n")
+            ok := RegExMatch(code, "^2\d\d$")
+            lastSent := FormatTime(, "HH:mm:ss") " " p.kind (ok ? "" : " (failed)")
+            ui.sent.Value := lastSent
+            Log("webhook " p.kind (p.edit ? " (edited)" : "") (ok ? " sent" : " failed: http " (code = "" ? "?" : code)))
+            if p.kind = "test"
+                SetStatus(ok ? "Test message sent - check Discord" : "Test message failed - is the URL right?")
+            if p.live && ok && !p.edit {
+                b := ""
+                try b := FileRead(p.body, "UTF-8")
+                if (id := MessageId(b)) != ""
+                    liveMsgId := id
+            } else if p.live && p.edit && !ok && code != "" {
+                ; Deleted in Discord (404): post a new one. Anything else: editing
+                ; doesn't work here, so post new messages for the rest of this run.
+                liveMsgId := ""
+                if code != "404" {
+                    liveBroken := true
+                    Log("couldn't edit the live status message (http " code ") - posting new ones this run")
+                }
+                if running && pendingReport = ""
+                    pendingReport := "status"
+            }
+            for file in [p.res, p.files*]
+                if file != ""
+                    try FileDelete(file)
+            posts.RemoveAt(i)
+        }
+        i--
+    }
+    if !posts.Length
+        SetTimer(CheckPosts, 0)
+}
+
+; The message id in Discord's answer: the top-level "id" (the attachments,
+; embeds and author inside have ids of their own, so those are cut out first).
+MessageId(body) {
+    s := Trim(body, " `r`n`t")
+    if SubStr(s, 1, 1) != "{"
+        return ""
+    s := SubStr(s, 2, -1)
+    ; empty every string with anything but letters / digits / _ in it (it could
+    ; hold brackets); keys and ids stay
+    out := "", pos := 1
+    while p := RegExMatch(s, '"(?:[^"\\]|\\.)*"', &m, pos) {
+        out .= SubStr(s, pos, p - pos) (RegExMatch(m[0], '^"\w*"$') ? m[0] : '""')
+        pos := p + m.Len
+    }
+    s := out SubStr(s, pos)
+    loop {
+        t := RegExReplace(s, "\{[^{}\[\]]*\}|\[[^{}\[\]]*\]", "0")
+        if t == s
+            break
+        s := t
+    }
+    return RegExMatch(s, '(?:^|,)\s*"id"\s*:\s*"(\d+)"', &m) ? m[1] : ""
+}
+
+BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
+    static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
+                       , "stop", "Macro stopped  ·  session summary", "test", "Test message"
+                       , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session")
+    static colors := Map("status", 5793266, "ascend", 15844367, "start", 5763719, "resume", 5763719, "stop", 15548997
+                       , "test", 5793266, "alert", 15548997, "recovered", 5763719)
+    c := counts
+    fields := []                         ; [name, value, inline]
+    F(name, value, inline := true) => fields.Push([name, value, inline])
+    F("Rebirths",   IsObject(c) ? c.reb " / " c.rebMax : "?")
+    F("Ascensions", IsObject(c) ? c.asc " / " c.ascMax : "?")
+    if kind = "alert" || kind = "recovered" {
+        F("Runtime", Runtime())
+        if cfg.showDoing && activity != ""
+            F("Doing now", activity, false)
+    } else {
+        F("This session", "+" ascGained " ascension" (ascGained = 1 ? "" : "s"))
+        ; Rates, in rows of three: rebirths, then ascensions, then what's ahead.
+        if kind != "start" && startTick {
+            r := Rates()
+            F("Rebirths / min", FmtRate(r.rebMin) (r.recentMin != "" ? " (last 15m: " FmtRate(r.recentMin) ")" : ""))
+            F("Rebirths / hour", FmtRate(r.rebMin = "" ? "" : r.rebMin * 60))
+            F("Rebirths earned", "+" rebGained)
+            F("Ascensions / min", FmtRate(r.ascMin))
+            F("Ascensions / hour", FmtRate(r.ascMin = "" ? "" : r.ascMin * 60))
+            F("Time per ascension", FmtDuration(r.perAsc))
+            if cfg.showEta && IsObject(c) && r.perAsc != "" {
+                left := c.ascMax - c.asc
+                F("To " c.ascMax " ascensions", left <= 0 ? "Done!" : left " left  ·  ~" FmtDuration(left * r.perAsc))
+                if running && ascLog.Length {
+                    due := r.perAsc - (A_TickCount - ascLog[ascLog.Length][1]) / 1000
+                    F("Next ascension", due > 0 ? "in ~" FmtDuration(due) : "any moment (" FmtDuration(-due) " over)")
+                }
+            }
+        }
+        F("Runtime", Runtime())
+        F("Upgrades bought", upgrades)
+        F("Macro", (running ? (paused ? "Paused" : "Running") : "Stopped") "  ·  auto ascend " (cfg.autoAscend ? "on" : "off"))
+        if kind = "status" || kind = "test" {
+            if cfg.showDoing
+                F("Doing now", DoingNow(), false)
+            if cfg.showWeapon && (cfg.autoAttack || weaponState != "") {
+                w := weaponState != "" ? weaponState : "not checked yet"
+                if cfg.autoAttack && lastAttackAt
+                    w .= "`nAttack trick redone " FmtDuration((A_TickCount - lastAttackAt) / 1000) " ago"
+                F("Weapon", w, false)
+            }
+            if cfg.showProblems {
+                pl := ProblemList(problems)
+                if pl != "" && lastDebug != ""
+                    pl .= "`nNewest debug screenshot: " lastDebug
+                F("Problems since the last update", pl = "" ? "None" : pl, false)
+            }
+        }
+        if kind = "stop" && startTick && cfg.stopSummary
+            F("Session summary", SessionSummary(), false)
+    }
+    fs := ""
+    for x in fields
+        fs .= (A_Index > 1 ? "," : "") '{"name":' Json(x[1]) ',"value":' Json(x[2] = "" ? "-" : x[2]) ',"inline":' (x[3] ? "true" : "false") '}'
+    ping := ValidUserId(cfg.userId) && (kind = "ascend" && cfg.pingAscend || kind = "alert" && cfg.pingAlerts)
+    title := kind = "alert" && IsObject(extra) ? "Alert: " extra.title
+           : kind = "stop" && !cfg.stopSummary ? "Macro stopped" : titles[kind]
+    s := '{'
+    if !edit                             ; (an edit can't change the name)
+        s .= '"username":"Unsungfield Macro",'
+    s .= '"content":' Json(ping ? "<@" cfg.userId ">" : "")
+    s .= ',"allowed_mentions":' (ping ? '{"users":[' Json(cfg.userId) ']}' : '{"parse":[]}')
+    s .= ',"embeds":[{"title":' Json(title) ',"color":' colors[kind]
+    if IsObject(extra) && extra.HasProp("text")
+        s .= ',"description":' Json(extra.text)
+    s .= ',"fields":[' fs ']'
+    if hasShot
+        s .= ',"image":{"url":"attachment://status.png"}'
+    s .= ',"footer":{"text":"Unsungfield macro' (edit ? "  ·  updates every " cfg.statusMin " min" : "") '"}'
+    s .= ',"timestamp":' Json(FormatTime(A_NowUTC, "yyyy-MM-dd'T'HH:mm:ss'Z'")) '}'
+    if hasChart
+        s .= ',{"title":"Rates this run","color":' colors[kind] ',"image":{"url":"attachment://chart.png"}}'
+    s .= ']'
+    ; An edit keeps only the attachments listed: the new uploads (by their files[n] number).
+    if edit
+        s .= ',"attachments":[' (hasShot ? '{"id":0,"filename":"status.png"}' : '')
+            . (hasShot && hasChart ? ',' : '') (hasChart ? '{"id":1,"filename":"chart.png"}' : '') ']'
+    s .= '}'
+    return s
+}
+
+; What it's doing, and how far along the buy order is.
+DoingNow() {
+    s := activity != "" ? activity : "-"
+    if !(cfg.autoUpgrade && order.Length)
+        return s
+    done := 0, next := ""
+    for st in order
+        if StepDone(st)
+            done++
+        else if next = ""
+            next := st.name " " LevelText(st.lvl)
+    s .= "`nBuy order: " done " / " order.Length " steps done"
+    if next != ""
+        s .= "  ·  next: " next (waitingFor = next ? " (saving up)" : "")
+    return s
+}
+
+; For the stop message: how the run went.
+SessionSummary() {
+    gaps := []                           ; seconds per ascension, between ascensions
+    loop ascLog.Length - 1
+        gaps.Push((ascLog[A_Index + 1][1] - ascLog[A_Index][1]) / 1000 / Max(1, ascLog[A_Index + 1][2] - ascLog[A_Index][2]))
+    if !gaps.Length && ascLog.Length     ; just one: from the start
+        gaps.Push((ascLog[1][1] - startTick) / 1000 / Max(1, ascLog[1][2]))
+    s := "Ascensions: +" ascGained
+    if gaps.Length {
+        lo := gaps[1], hi := gaps[1], sum := 0
+        for g in gaps
+            lo := Min(lo, g), hi := Max(hi, g), sum += g
+        s .= "  (avg " FmtDuration(sum / gaps.Length)
+        s .= gaps.Length > 1 ? ", fastest " FmtDuration(lo) ", slowest " FmtDuration(hi) ")" : ")"
+    }
+    s .= "`nRebirths earned: +" rebGained "`nUpgrades bought: " upgrades "`nRuntime: " Runtime()
+    if cfg.autoUpgrade && order.Length && (oh := OrderHistory()) != ""
+        s .= "`n" oh
+    pl := ProblemList(sessionProblems, 5)
+    s .= "`nProblems:" (pl = "" ? " none" : "`n" pl)
+    return s
+}
+
+Json(s) {
+    s := StrReplace(String(s), "\", "\\")
+    s := StrReplace(s, '"', '\"')
+    s := StrReplace(s, "`r", "")
+    s := StrReplace(s, "`n", "\n")
+    s := StrReplace(s, "`t", "\t")
+    return '"' s '"'
+}
+
+; ================================================================ helper process
+; unsungfield_helper.ps1 stays running so Windows OCR only loads once.
+
+StartHelper() {
+    global helperPid
+    if helperPid && ProcessExist(helperPid)
+        return true
+    if !FileExist(HELPER_PS1)
+        return false
+    DirCreate(WORK_DIR)
+    try FileDelete(REQ_FILE)
+    try FileDelete(OUT_FILE)
+    Run(Format('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{1}" -Server -Dir "{2}" -ParentPid {3}'
+             , HELPER_PS1, WORK_DIR, ProcessExist()), , "Hide", &helperPid)
+    return true
+}
+
+OnQuit(reason, *) {
+    SaveSession()                        ; still running: start again within 10 min to carry on
+    Log("exit (" reason ")" (running ? " - the session is saved, start within 10 min to carry on" : ""))
+    StopHelper()
+}
+
+StopHelper() {
+    if helperPid && ProcessExist(helperPid)
+        ProcessClose(helperPid)
+}
+
+; Sends one request (fields joined by tabs) and returns the answer, "" on failure.
+; Every request carries a number and the answer starts with "#<number>", so a
+; late answer to a request that timed out is thrown away instead of being
+; taken as the answer to the next one.
+Helper(parts*) {
+    global busy
+    static seq := 0
+    if busy
+        return ""
+    busy := true
+    try {
+        if !StartHelper()
+            return ""
+        id := ++seq
+        line := id
+        for p in parts
+            line .= "`t" p
+        try FileDelete(OUT_FILE)
+        try FileDelete(REQ_FILE ".tmp")
+        FileAppend(line, REQ_FILE ".tmp", "UTF-8-RAW")
+        FileMove(REQ_FILE ".tmp", REQ_FILE, 1)
+        deadline := A_TickCount + (parts[1] = "post" ? 45000 : 20000)   ; the first OCR waits for it to load
+        loop {
+            if A_TickCount > deadline || !ProcessExist(helperPid)
+                return ""
+            if FileExist(OUT_FILE) {
+                text := ""
+                try text := FileRead(OUT_FILE, "UTF-8")
+                nl := InStr(text, "`n")
+                if nl && Trim(SubStr(text, 1, nl - 1), "`r ") = "#" id
+                    return SubStr(text, nl + 1)
+                if nl                    ; an old answer: drop it and keep waiting
+                    try FileDelete(OUT_FILE)
+            }
+            Sleep 10
+        }
+    } finally {
+        busy := false
+    }
+}
+
+; Lines of text in a screen rectangle: [{text, x, y, w, h}, ...]
+Ocr(x, y, w, h, mode, scale := 2) {
+    out := Helper("ocr", Round(x), Round(y), Round(w), Round(h), mode, scale)
+    lines := []
+    loop parse out, "`n", "`r" {
+        f := StrSplit(A_LoopField, "|")
+        if f.Length >= 5 && f[1] != "" && IsInteger(f[2]) {
+            l := {text: f[1], x: Integer(f[2]), y: Integer(f[3]), w: Integer(f[4]), h: Integer(f[5])}
+            if !UnderOverlay(l.x, l.y, l.w, l.h)   ; our own bar's text isn't the game's
+                lines.Push(l)
+        }
+    }
+    return lines
+}
+
+; ================================================================ self test
+
+RunSelfTest() {
+    global counts
+    samples := [
+        "pwR`nSERVER`nAscension`nLV 105`nREBIRTHS 304/2500`nPTS OO`nRP 304`nASCENSIONS 32/100",
+        "REBIRTHS 3O4/25OO`nASCENSIONS 32,' 100",
+        "ASCENSIONS 100`nREBIRTHS 1/2500",
+        "REBIRTHS SS8/2500`nASCENSIONS 32/100",
+        "People`nKills`n324,598"
+    ]
+    for s in samples {
+        c := ParseCounts(s)
+        FileAppend(Format("sample {}: {}`n", A_Index, c ? Format("reb {}/{} asc {}/{}", c.reb, c.rebMax, c.asc, c.ascMax) : "no read"), "*")
+    }
+    for t in ["Midas", "Forwne•s Favor", "Formne•s Favor", "Transcendence", "Memory Expansion", "Godly Precislon", "Ascension", "UNIQUE"]
+        FileAppend(Format("skill '{}' -> '{}'`n", t, MatchSkill(t)), "*")
+    counts := ParseCounts(samples[1])
+    cfg.userId := "123456789012345678", cfg.pingAscend := 1
+    FileAppend(BuildPayload("ascend", true) "`n", "*")
+    FileAppend(BuildPayload("status", false) "`n", "*")
+    ; webhook extras, with a made-up run
+    global startTick, stopTick, ascGained, rebGained, ascLog, rateLog, activity, weaponState, lastDebug
+    startTick := A_TickCount - 3600000, stopTick := A_TickCount, ascGained := 3, rebGained := 4200
+    ascLog := [[startTick + 600000, 1], [startTick + 1500000, 2], [startTick + 3000000, 3]]
+    rateLog := [[startTick, 0], [stopTick, 4200]]
+    activity := "Clicking Ascend  ·  saving up for Phoenix MAX", weaponState := "Ascended Lilac already equipped (slot 5)"
+    lastDebug := "debug\1128_130534_missing_MobileBank.png"
+    problems["upgrade Mobile Bank: not found"] := 2, problems["auto attack: couldn't find the hotbar"] := 1
+    sessionProblems["upgrade Mobile Bank: not found"] := 5
+    FileAppend("problems:`n" ProblemList(problems) "`n", "*")
+    FileAppend(BuildPayload("status", true, true, "", true) "`n", "*")
+    FileAppend(BuildPayload("alert", true, false, {title: "No new rebirths for 10 min", text: "stuck at 52"}) "`n", "*")
+    FileAppend(BuildPayload("recovered", false, false, {title: "Back to normal", text: "Roblox closed - over"}) "`n", "*")
+    FileAppend(BuildPayload("stop", false, true) "`n", "*")
+    ; session: save, wipe, carry on
+    global running, upgrades, liveMsgId
+    running := true, upgrades := 7, liveMsgId := "1234567890", sessionProblems["x: not found"] := 2
+    SaveSession()
+    running := false, ascGained := 0, rebGained := 0, upgrades := 0, liveMsgId := "", ascLog := [], rateLog := []
+    ok := ResumeSession()
+    FileAppend(Format("session resumed: {} -> runtime {}, +{} asc, +{} reb, {} upgrades, live {}, {} rate / {} asc points, problems {}`n"
+        , ok, Runtime(), ascGained, rebGained, upgrades, liveMsgId, rateLog.Length, ascLog.Length, sessionProblems.Count), "*")
+    ; history: two runs of an older order, one of this one
+    try FileDelete(HISTORY_FILE)
+    AddHistory("20261127100000", 3600, 3, 4000, 2160, 2, "Midas:0")
+    AddHistory("20261127120000", 3600, 4, 4100, 3240, 3, "Midas:0")
+    AddHistory("20261128100000", 3600, 5, 4200, 3360, 4, OrderKey())
+    FileAppend("history: " OrderHistory() "`n", "*")
+    try FileDelete(HISTORY_FILE)
+    ; "Need 15 rebirths" button text -> cost
+    for t in ["Need 15 rebiråls", "Need 1 rebirål", "Need l,2OO rebirths"]
+        FileAppend(t " -> " (RegExMatch(t, "i)need\W{0,3}([0-9OoIl|SsB,.]{1,8})", &m) ? FixDigits(RegExReplace(m[1], "[,.]")) : "?") "`n", "*")
+    ; every Extras switch off: back to the plain messages
+    cfg.showEta := cfg.showDoing := cfg.showWeapon := cfg.showProblems := cfg.stopSummary := 0
+    FileAppend(BuildPayload("status", false) "`n", "*")
+    FileAppend(BuildPayload("stop", false) "`n", "*")
+    FileAppend("message id: " MessageId('{"type":0,"content":"a {b} [c] \"q\"","attachments":[{"id":"111","filename":"x.png"}],'
+        . '"embeds":[{"title":"T","fields":[{"name":"n","value":"}{"}]}],"author":{"id":"222","bot":true},"id":"333","channel_id":"444"}') "`n", "*")
+}
+
+; ================================================================ tree upgrades
+; Each skill is a hexagon with a dark level box; the helper finds those boxes.
+; Clicking a skill opens a popup (title = skill name, button = "Upgrade (-N RP)"
+; or "MAXED"); each double click on Upgrade buys one level.
+
+; Stored as "Midas:1|Godly Precision:3|Midas:0" (0 = MAX).
+LoadOrder() {
+    list := []
+    for item in StrSplit(IniRead(INI, "Upgrades", "Order", ""), "|") {
+        parts := StrSplit(item, ":")
+        name := Trim(parts[1])
+        if !IndexOf(SKILLS, name)
+            continue
+        lvl := parts.Length > 1 && IsInteger(parts[2]) ? Integer(parts[2]) : 0
+        list.Push({name: name, lvl: lvl >= MaxLevel(name) ? 0 : Max(0, lvl)})
+    }
+    return list
+}
+
+MaxLevel(name) => MAX_LEVEL.Has(name) ? MAX_LEVEL[name] : 5
+LevelText(lvl) => lvl = 0 ? "MAX" : "Lv " lvl
+
+; Done when the skill is maxed, or known to be at (or past) the step's level.
+StepDone(st) => maxed.Has(st.name) || (st.lvl && levels.Has(st.name) && levels[st.name] >= st.lvl)
+
+; The last step for a skill (and its index), or "".
+LastStep(name, &idx := 0) {
+    i := order.Length
+    while i >= 1 {
+        if order[i].name = name {
+            idx := i
+            return order[i]
+        }
+        i--
+    }
+    return ""
+}
+
+InOrder(name) {
+    for st in order
+        if st.name = name
+            return true
+    return false
+}
+
+IndexOf(list, value) {
+    for item in list
+        if item = value
+            return A_Index
+    return 0
+}
+
+OrderChanged() {
+    s := ""
+    for st in order
+        s .= (A_Index > 1 ? "|" : "") st.name ":" st.lvl
+    IniWrite(s, INI, "Upgrades", "Order")
+    ShowOrder()
+    if IsObject(ed)
+        RedrawTree()
+}
+
+ShowOrder() {
+    if !order.Length {
+        ui.orderText.Value := "Nothing picked yet. Press 'Edit order on the tree' and click the skills in the order you want them."
+        return
+    }
+    s := ""
+    for st in order
+        s .= (A_Index > 1 ? "     " : "") A_Index ". " st.name " " Chr(0x2192) " " LevelText(st.lvl) (StepDone(st) ? " " Chr(0x2713) : "")
+    ui.orderText.Value := s
+}
+
+ForgetTree() {
+    global treeMap, btnOff, maxed, levels, layoutMap, fitCount
+    treeMap := Map(), btnOff := Map(), maxed := Map(), levels := Map(), layoutMap := Map(), fitCount := 0
+    ShowOrder()
+    SetStatus("Forgot where the skills are - they'll be looked up again")
+}
+
+; One upgrade pass: buy levels in your order until something can't be afforded.
+UpgradeStep() {
+    global popupBtn, passTried, curNodes, layoutMap, upgradeState, waitingFor, revealTried, waitCost, lastPassAt
+    upgradeState := "wait", waitingFor := "", revealTried := false, waitCost := "", lastPassAt := A_TickCount
+    todo := false
+    for st in order
+        if !StepDone(st)
+            todo := true
+    if !todo {
+        waitingFor := "(buy order done)"
+        return
+    }
+    SetStatus("Upgrade: looking at the tree")
+    if !EnsureAscTab() {
+        upgradeState := "retry"
+        return
+    }
+    curNodes := ScanTree()
+    if !curNodes.Length {
+        SetStatus("Upgrade: can't see any skills in the tree")
+        upgradeState := "retry"
+        return
+    }
+    ClosePopup(curNodes)
+    popupBtn := ""                       ; the Ascension popup is closed now too
+    curNodes := FitTree(ScanTree())
+    layoutMap := FitLayout(curNodes)
+    passTried := Map()
+    before := upgrades
+    for st in order {
+        if aborting || !running
+            break
+        if StepDone(st)
+            continue
+        r := BuyWithPath(st.name, st.lvl)
+        if r = ""
+            upgradeState := "retry"
+        if r = "maxed" || r = "reached" {
+            Note("step" A_Index, Format("step {}: {} {} done", A_Index, st.name, LevelText(st.lvl)))
+            continue
+        }
+        if r = "broke" && waitingFor = ""
+            waitingFor := st.name " " LevelText(st.lvl), waitCost := brokeCost
+        if cfg.skipBroke
+            continue
+        break                            ; wait: saving up, or not reachable yet
+    }
+    if upgrades > before
+        upgradeState := "progress"
+    ShowOrder()
+    ClosePopup(curNodes)
+}
+
+; Matches the skills on screen to the known tree layout. The purple Ascension
+; node and Transcendence right below it fix the scale and position; every other
+; skill is then where the layout puts it, give or take. Each match is still
+; checked against the popup's title before anything is bought.
+FitLayout(nodes) {
+    found := Map(), asc := "", tr := ""
+    for n in nodes
+        if n.purple
+            asc := n
+    if !asc
+        return found
+    for n in nodes
+        if !n.purple && n.y > asc.y && Abs(n.x - asc.x) < (n.y - asc.y) * 0.35 && (!tr || n.y < tr.y)
+            tr := n
+    if !tr
+        return found
+    la := LayoutPos("Ascension"), lt := LayoutPos("Transcendence")
+    s := (tr.y - asc.y) / (lt.y - la.y)
+    found["Transcendence"] := tr
+    used := Map(tr, true)
+    for nd in TREE_NODES {
+        if nd[1] = "Ascension" || nd[1] = "Transcendence"
+            continue
+        px := asc.x + (nd[2] - la.x) * s, py := asc.y + (nd[3] - la.y) * s
+        best := "", bestD := 45 * s      ; under half the gap between neighbours
+        for n in nodes
+            if !n.purple && !used.Has(n) && (d := Sqrt((n.x - px) ** 2 + (n.y - py) ** 2)) < bestD
+                best := n, bestD := d
+        if best
+            found[nd[1]] := best, used[best] := true
+    }
+    return found
+}
+
+LayoutPos(name) {
+    for nd in TREE_NODES
+        if nd[1] = name
+            return {x: nd[2], y: nd[3]}
+}
+
+; Skills between `name` and the centre, centre first.
+Ancestors(name) {
+    chain := []
+    loop {
+        parent := ""
+        for nd in TREE_NODES
+            if nd[1] = name
+                parent := nd[4]
+        if parent = ""
+            break
+        chain.InsertAt(1, parent)
+        name := parent
+    }
+    return chain
+}
+
+; The tree only opens outward: a skill can be bought once the one before it has
+; a level. So first give 1 level to any not-yet-bought (grey) skill between
+; `name` and the centre, centre first, then buy `name` up to level `lvl`
+; (0 = MAX). Returns "reached", "maxed", "broke" (can't afford), "hidden"
+; (not on screen) or "".
+BuyWithPath(name, lvl) {
+    global curNodes, layoutMap
+    for a in Ancestors(name) {
+        if maxed.Has(a) || (levels.Has(a) && levels[a] >= 1)
+            continue
+        p := LocateSkill(a, curNodes)
+        if !p && !(p := RevealSkill(a)) {
+            Missing(a)
+            return "hidden"
+        }
+        if !p.gray || PeekLevel(a, p) && (maxed.Has(a) || levels[a] >= 1)
+            continue
+        SetStatus("Upgrade: 1 level of " a " first (on the way to " name ")")
+        r := UpgradeSkill(a, p, 1)
+        if r != "reached" && r != "maxed" {
+            if r = "broke"
+                SetStatus("Saving up for " a " (on the way to " name ")")
+            return r
+        }
+        ClosePopup(curNodes)             ; buying it shows the skills behind it
+        curNodes := ScanTree()
+        layoutMap := FitLayout(curNodes)
+    }
+    p := LocateSkill(name, curNodes)
+    if !p && !(p := RevealSkill(name)) {
+        Missing(name)
+        return "hidden"
+    }
+    ; Already there? The level box on the tree says so without opening the skill.
+    if PeekLevel(name, p) {
+        if maxed.Has(name)
+            return "maxed"
+        if lvl && levels[name] >= lvl
+            return "reached"
+    }
+    SetStatus("Upgrading " name " to " LevelText(lvl))
+    r := UpgradeSkill(name, p, lvl)
+    if r = "broke"
+        SetStatus("Saving up for " name " (" LevelText(lvl) ")")
+    return r
+}
+
+; A skill the pass needs isn't on screen: it can sit under the game's bottom bar
+; (SKILLS / TECH / ASCENSION) when the tree is drawn low after an ascension, where
+; no visible skill is near the edge to make FitTree zoom out. So zoom out once
+; per pass (never so far that the level boxes get unreadable) and look again.
+RevealSkill(name) {
+    global treeMap, revealTried
+    if revealTried || aborting || !running || SmallestBox(curNodes) < 34
+        return ""
+    revealTried := true
+    if popupOpen
+        ClosePopup(curNodes)
+    PressKey("-")
+    Sleep 400
+    treeMap := Map(), btnOff.Clear()     ; zooming moves every skill
+    Rescan()
+    Log(Format("zoomed out to look for {}: {} skills on screen", name, curNodes.Length))
+    return LocateSkill(name, curNodes)
+}
+
+; A skill the pass needs isn't on screen (or wouldn't open): say so, log what
+; the scan saw, and keep a screenshot.
+Missing(name) {
+    SetStatus("Upgrade: can't find " name " in the tree")
+    seen := ""
+    for nm, n in layoutMap
+        seen .= (seen = "" ? "" : ", ") nm
+    Note(name, Format("upgrade {}: not found ({} skills on screen; layout matched: {})", name, curNodes.Length, seen = "" ? "none" : seen))
+    DebugShot("missing_" StrReplace(name, " "))
+}
+
+; Skills on screen: [{x, y, purple, gray}] where x, y is a spot to click on the
+; hexagon and gray means not bought yet.
+; A scan that suddenly sees far fewer skills than the last one (a screen flash,
+; e.g. when the game rebirths you) is retried after a moment.
+ScanTree() {
+    static last := 0
+    loop 3 {
+        nodes := ScanTreeOnce()
+        if nodes.Length >= Max(1, last // 2) || aborting
+            break
+        Sleep 400
+    }
+    if nodes.Length
+        last := nodes.Length
+    return nodes
+}
+
+ScanTreeOnce() {
+    nodes := []
+    if !Area(NODE_AREA, &x, &y, &w, &h)
+        return nodes
+    loop parse Helper("nodes", x, y, w, h), "`n", "`r" {
+        f := StrSplit(A_LoopField, "|")
+        ; (nothing under the chat counts: never click there)
+        if f.Length >= 6 && IsInteger(f[1]) && !InChat(Integer(f[1]) + Integer(f[3]) // 2, Integer(f[2]))
+            nodes.Push({x: Integer(f[1]) + Integer(f[3]) // 2, y: Integer(f[2]) - 2 * Integer(f[4])
+                      , bx: Integer(f[1]), by: Integer(f[2]), bw: Integer(f[3]), bh: Integer(f[4])
+                      , purple: f[5] = "1", gray: f[6] = "1"})
+    }
+    return nodes
+}
+
+; Reads the level box under a skill on the tree ("1/5", "MAX") without opening
+; it, and remembers what it says. True when it could be read.
+PeekLevel(name, n) {
+    t := StrReplace(Helper("lv", n.bx, n.by, n.bw, n.bh), "S", "5")
+    if InStr(t, "MAX") {
+        maxed[name] := true
+        return true
+    }
+    if RegExMatch(t, "(\d+)\s*/\s*(\d+)", &m) && Integer(m[1]) <= Integer(m[2]) {
+        levels[name] := Integer(m[1])
+        if Integer(m[1]) >= Integer(m[2])
+            maxed[name] := true
+        return true
+    }
+    return false
+}
+
+; Looks at the tree again: skills further down a branch only appear once the
+; skill before them has a level, so after buying one the old scan is out of date.
+Rescan() {
+    global curNodes, layoutMap
+    if popupOpen
+        ClosePopup(curNodes)
+    curNodes := ScanTree()
+    layoutMap := FitLayout(curNodes)
+}
+
+; Zooms out (the game's "-" key) while skills sit at the edge of the screen,
+; i.e. more of the tree may be hiding past it. Stops when zooming shows no
+; more, and remembers that, so later passes don't keep shrinking the tree
+; (only a newly revealed skill makes it try again). Never zooms so far that the
+; level boxes get too small to read.
+FitTree(nodes) {
+    global treeMap, fitCount
+    loop 4 {
+        if !nodes.Length || aborting || nodes.Length <= fitCount || !NearEdge(nodes) || SmallestBox(nodes) < 34
+            break
+        PressKey("-")
+        Sleep 400
+        more := ScanTree()
+        treeMap := Map(), btnOff.Clear()  ; zooming moves every skill
+        Log(Format("zoomed out: {} -> {} skills on screen", nodes.Length, more.Length))
+        grew := more.Length > nodes.Length
+        nodes := more
+        if !grew {
+            fitCount := nodes.Length
+            break
+        }
+    }
+    return nodes
+}
+
+SmallestBox(nodes) {
+    m := 999
+    for n in nodes
+        m := Min(m, n.bw)
+    return m
+}
+
+; True when a tree skill (one that fits the tree layout, so not some box on the
+; game's HUD) sits at the edge of the screen.
+NearEdge(nodes) {
+    if !Area(NODE_AREA, &x, &y, &w, &h)
+        return false
+    mx := w * 0.03, my := h * 0.04
+    fit := FitLayout(nodes)
+    check := fit.Count ? [] : nodes
+    for name, n in fit
+        check.Push(n)
+    for n in check
+        if n.bx < x + mx || n.bx + n.bw > x + w - mx || n.y - 40 < y + my || n.by + 20 > y + h - my
+            return true
+    return false
+}
+
+; Clicks empty space, as far from every skill as possible, to close a popup.
+; Stays out of the top-left corner where Roblox's chat is.
+ClosePopup(nodes) {
+    global popupOpen
+    popupOpen := false
+    if !Area(NODE_AREA, &x, &y, &w, &h)
+        return
+    best := "", bestD := -1
+    for fx in [0.2, 0.4, 0.6, 0.8] {
+        for fy in [0.1, 0.35, 0.6, 0.85] {
+            px := x + Round(w * fx), py := y + Round(h * fy), d := 100000
+            for n in nodes
+                d := Min(d, Sqrt((n.x - px) ** 2 + (n.y - py) ** 2))
+            if d > bestD
+                bestD := d, best := [px, py]
+        }
+    }
+    ClickAt(best[1], best[2])
+    Sleep 250
+}
+
+; Where `name` is on screen: a spot already confirmed by its popup title, else
+; where the layout predicts it (unless that spot turned out to be another
+; skill), else open unknown skills until it turns up.
+LocateSkill(name, nodes) {
+    global treeMap
+    if treeMap.Has(name) {
+        m := treeMap[name]
+        for n in nodes
+            if Abs(n.x - m.x) < 20 && Abs(n.y - m.y) < 20
+                return n
+        treeMap.Delete(name)             ; it moved (or the tree reset)
+    }
+    if n := FromLayout(name)
+        return n
+    ; Not in this scan: it may have only just appeared (its parent was bought
+    ; since), so look again before opening skills one by one.
+    Rescan()
+    nodes := curNodes
+    if n := FromLayout(name)
+        return n
+    for n in nodes {
+        if n.purple || Known(n)
+            continue
+        if aborting || !running
+            return ""
+        if IdentifySkill(n) = name
+            return n
+    }
+    return ""
+}
+
+; Where the layout puts `name`, unless that spot turned out to be another skill.
+FromLayout(name) {
+    if !layoutMap.Has(name)
+        return ""
+    n := layoutMap[name]
+    for nm, m in treeMap
+        if nm != name && Abs(n.x - m.x) < 20 && Abs(n.y - m.y) < 20
+            return ""
+    return n
+}
+
+Known(n) {
+    if passTried.Has(n.x "," n.y)
+        return true
+    for name, m in treeMap
+        if Abs(n.x - m.x) < 20 && Abs(n.y - m.y) < 20
+            return true
+    return false
+}
+
+; Opens a skill and reads its name off the popup.
+IdentifySkill(n) {
+    global popupOpen
+    passTried[n.x "," n.y] := true
+    if popupOpen
+        ClosePopup(curNodes)
+    ClickAt(n.x, n.y)
+    popupOpen := true
+    Sleep 250
+    btn := OpenedPopupButton(n, "")
+    if !btn
+        return ""
+    info := ReadSkillPopup(btn)
+    if !info || info.name = ""
+        return ""
+    treeMap[info.name] := {x: n.x, y: n.y}
+    btnOff[info.name] := {dx: btn.x - n.x, dy: btn.y - n.y}
+    if info.maxed
+        maxed[info.name] := true
+    if info.lv != ""
+        levels[info.name] := info.lv
+    return info.name
+}
+
+; Buys levels of one skill until it reaches level `target` (0 = until MAXED).
+; The level is read off the popup's "LV a/b" box. Returns "reached", "maxed",
+; "broke" (a double click didn't buy anything: can't afford it yet) or "" when
+; something went wrong.
+UpgradeSkill(name, p, target) {
+    global upgrades, popupOpen, brokeCost
+    brokeCost := ""
+    if popupOpen
+        ClosePopup(curNodes)
+    ClickAt(p.x, p.y)
+    popupOpen := true
+    Sleep 250
+    btn := OpenedPopupButton(p, name)
+    if !btn {
+        Note(name, Format("upgrade {}: clicked it at {},{} but no popup showed up", name, p.x, p.y))
+        DebugShot("no_popup_" StrReplace(name, " "))
+        return ""
+    }
+    info := ReadSkillPopup(btn)
+    if !info {
+        Note(name, "upgrade " name ": couldn't read its popup")
+        DebugShot("unreadable_" StrReplace(name, " "))
+        return ""
+    }
+    ; An unreadable title (something drawn over it, an odd font render) is fine
+    ; when the tree layout or an earlier popup already put this skill here.
+    trusted := treeMap.Has(name) || (layoutMap.Has(name) && layoutMap[name] = p)
+    if info.name = "" && trusted
+        Note(name "title", "upgrade " name ": title unreadable, going by its place in the tree")
+    else if info.name != name {          ; that spot holds another skill
+        Note(name, Format("upgrade {}: the skill at {},{} turned out to be '{}'", name, p.x, p.y, info.name = "" ? "(title unreadable)" : info.name))
+        if info.name = ""
+            DebugShot("title_" StrReplace(name, " "))
+        if treeMap.Has(name)
+            treeMap.Delete(name)
+        if info.name != ""
+            treeMap[info.name] := {x: p.x, y: p.y}
+        return ""
+    }
+    treeMap[name] := {x: p.x, y: p.y}    ; confirmed
+    ; If the level box can't be read, fall back on what we knew and count.
+    cur := info.lv != "" ? info.lv : (levels.Has(name) ? levels[name] : (p.gray ? 0 : 1))
+    loop 30 {
+        levels[name] := cur
+        if info.maxed || (info.max != "" && cur >= info.max) {
+            maxed[name] := true
+            return "maxed"
+        }
+        if target && cur >= target
+            return "reached"
+        if info.need {                   ; grey "Need N rebirths": no point clicking
+            brokeCost := info.cost
+            Note(name, Format("can't afford {} level {} yet (the game says it needs {} rebirths)"
+                , name, cur + 1, info.cost = "" ? "more" : info.cost))
+            return "broke"
+        }
+        if aborting || !running
+            return ""
+        SetStatus(Format("Upgrading {}: level {} -> {}", name, cur, cur + 1))
+        ; Rebirths pay for levels, so the count dropping proves a buy when the
+        ; level box can't be read (when it can, it says so by itself, faster).
+        rebBefore := info.lv = "" && (c := ReadCounts()) ? c.reb : ""
+        after := ""
+        bought := TryBuy(&btn, info, rebBefore, &after, p)
+        if !bought && after {
+            ; Nothing changed: either it can't be afforded, or the game missed
+            ; the click. One more try settles which.
+            bought := TryBuy(&btn, info, rebBefore, &after, p)
+        }
+        if !after {
+            ; The popup closed after the click (TryBuy already looked for it
+            ; elsewhere): open the skill again and let its level box say.
+            ClickAt(p.x, p.y)
+            popupOpen := true
+            Sleep 250
+            if (nb := OpenedPopupButton(p, name)) && (after := ReadSkillPopup(nb, true)) {
+                btn := nb
+                bought := after.lv != "" && info.lv != "" ? after.lv > info.lv : after.maxed && !info.maxed
+            }
+        }
+        if !after {
+            DebugShot("popup_gone")
+            Note(name, "upgrade " name ": its popup closed or changed while buying")
+            return ""
+        }
+        if !bought {
+            Note(name, Format("can't afford {} level {} yet (tried twice, LV box {})", name, cur + 1, info.lv = "" ? "unreadable" : "read"))
+            return "broke"
+        }
+        upgrades++
+        cur := after.lv != "" ? after.lv : cur + 1
+        ShowCounts()
+        Log(Format("upgraded {} to level {}", name, cur))
+        info := after
+    }
+    return ""
+}
+
+; Double-clicks Upgrade once and says whether a level was bought, judged by the
+; level box (or the effect line), else by the rebirth count going down. Waits
+; up to ~1.5 s for the game to answer. `after` gets the popup read afterwards
+; ("" if the popup is gone). After a buy the game can redraw the popup somewhere
+; else (it jumped from beside Phoenix to the top-left corner once it was MAXED),
+; so when it isn't where it was, it's looked for again near the skill at p and
+; `btn` moves with it.
+TryBuy(&btn, info, rebBefore, &after, p := "") {
+    DoubleClickAt(btn.x, btn.y)
+    Sleep 300
+    loop 3 {
+        after := ReadSkillPopup(btn, true)
+        if !after && IsObject(p) && (nb := FindSkillPopup(p)) && (after := ReadSkillPopup(nb, true)) {
+            Log(Format("  the popup moved after the click: button now at {},{}", nb.x, nb.y))
+            btn := nb
+        }
+        if !after
+            return false
+        if after.lv != "" && info.lv != "" {
+            if after.lv > info.lv
+                return true
+        } else if after.now != "" && info.now != "" && after.now != info.now {
+            return true
+        }
+        if after.maxed && !info.maxed
+            return true
+        if rebBefore != "" && (c := ReadCounts()) && c.reb < rebBefore
+            return true
+        Sleep 400
+    }
+    return false
+}
+
+; Logs `msg` unless it's what was last logged about `topic` (no repeats every pass).
+Note(topic, msg) {
+    if noted.Has(topic) && noted[topic] == msg
+        return
+    noted[topic] := msg
+    Log(msg)
+}
+
+; Saves a screenshot of Roblox to the debug folder next to the script, for
+; working out what went wrong. At most one per reason every 2 minutes, and
+; only the newest 30 are kept.
+DebugShot(reason) {
+    if lastShot.Has(reason) && A_TickCount - lastShot[reason] < 120000
+        return
+    if !Client(&cx, &cy, &cw, &ch)
+        return
+    lastShot[reason] := A_TickCount
+    dir := A_ScriptDir "\debug"
+    DirCreate(dir)
+    files := []
+    loop files dir "\*.png"
+        files.Push(A_LoopFileFullPath)
+    if files.Length >= 30 {
+        names := ""
+        for f in files
+            names .= f "`n"
+        names := Sort(RTrim(names, "`n"))
+        loop parse names, "`n"
+            if A_Index <= files.Length - 29
+                try FileDelete(A_LoopField)
+    }
+    file := dir "\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"
+    if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1
+        Log("  saved " "debug\" FormatTime(, "MMdd_HHmmss") "_" reason ".png")
+}
+
+; The popup's button (green "Upgrade" or grey "MAXED") under a teal title bar.
+; Checked left of the button text, and the title bar 197 px above.
+SkillButtonShown(b) => ButtonKind(PixelGetColor(b.x - 120, b.y)) != "" && PopupTitleAt(b)
+
+; The teal title bar 197 px above the button, checked on its right side (the
+; skill's name is on the left and could be in the way).
+PopupTitleAt(b) => Near(PixelGetColor(b.x + 110, b.y - 197), POPUP_TEAL, 45)
+    || Near(PixelGetColor(b.x + 140, b.y - 197), POPUP_TEAL, 45)
+
+; What a popup button pixel is: "green" (Upgrade), "gray" (MAXED) or "". Judged
+; by colour family, not one exact colour: the button goes darker while the
+; mouse is on it (#216F37 instead of #2F9E4F, as right after a double click),
+; and effects like the red rebirth/bleed tint shift every colour a bit.
+ButtonKind(c) {
+    r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+    if g - Max(r, b) >= 25 && g >= 80
+        return "green"
+    ; (the red tint turns grey C9C5BC into C7AEA6..C5918C: red on top, spread up to 0x40)
+    spread := Max(r, g, b) - Min(r, g, b)
+    if (spread <= 40 || r = Max(r, g, b) && spread <= 0x40 && g >= b - 4) && r >= 120 && r <= 235
+        return "gray"
+    return ""
+}
+
+; The button of the popup that just opened for the skill at p: where it was for
+; this skill before, else found by the helper from the popup's teal title bar
+; (any button: Upgrade, MAXED or "Need 1 rebirth"). Never by reading text, so
+; nothing else on screen (like the chat) can pass for a popup.
+OpenedPopupButton(p, name) {
+    if name != "" && btnOff.Has(name) {
+        b := {x: p.x + btnOff[name].dx, y: p.y + btnOff[name].dy}
+        if SkillButtonShown(b)
+            return b
+    }
+    b := ""
+    loop 3 {                             ; it may still be opening
+        if b := FindSkillPopup(p)
+            break
+        Sleep 150
+    }
+    if b && name != ""
+        btnOff[name] := {dx: b.x - p.x, dy: b.y - p.y}
+    return b
+}
+
+; Asks the helper for a skill popup within 500 px of p: {x, y} of its button.
+FindSkillPopup(p) {
+    if !Client(&cx, &cy, &cw, &ch)
+        return ""
+    x1 := Max(cx, p.x - 500), y1 := Max(cy, p.y - 500)
+    x2 := Min(cx + cw, p.x + 500), y2 := Min(cy + ch, p.y + 500)
+    f := StrSplit(Trim(Helper("popup", x1, y1, x2 - x1, y2 - y1), " `r`n"), "|")
+    if f.Length >= 3 && IsInteger(f[1]) && IsInteger(f[2])
+        return {x: Integer(f[1]), y: Integer(f[2])}
+    return ""
+}
+
+; Reads the popup around its button. The layout is fixed: the title sits about
+; 197 px above and 151 px left of the button's centre, the "LV a/b" box 173 px
+; above and right of it. `now` is the effect line ("Now: +9% money..."), which
+; changes with every level bought.
+; Quick: only the button colour (green = can buy, grey = MAXED or "Need N
+; rebirths") and the level box; with `quick` off it also reads the title. The
+; effect line ("Now: ...") is read only when the level box can't be.
+; need = the button is grey because you can't afford the next level yet.
+ReadSkillPopup(btn, quick := false) {
+    info := {name: "", now: "", maxed: false, need: false, lv: "", max: "", cost: ""}
+    kind := ButtonKind(PixelGetColor(btn.x - 120, btn.y))
+    if kind = "" || !PopupTitleAt(btn)
+        return ""                        ; no popup there
+    if !quick
+        for scale in [2, 3]
+            for l in Ocr(btn.x - 170, btn.y - 213, 300, 32, "light", scale)
+                if info.name = ""
+                    info.name := MatchSkill(l.text)
+    ; "LV 1/5" (the pixel font's 5 can come back as S)
+    lvText := StrReplace(RegExReplace(Helper("lv", btn.x + 45, btn.y - 174, 110, 22), "i)^\s*LV\s*"), "S", "5")
+    if RegExMatch(lvText, "(\d+)\s*/\s*(\d+)", &m)
+        info.lv := Integer(m[1]), info.max := Integer(m[2])
+    else
+        for l in Ocr(btn.x - 175, btn.y - 170, 350, 140, "light", 2)
+            if info.now = "" && RegExMatch(l.text, "i)^\W*(now|next)\b")
+                info.now := RegExReplace(StrLower(l.text), "[^a-z0-9%]")
+    ; A grey button is either MAXED or "Need 1 rebirth": the level box says
+    ; which (LV 0/5 = not maxed), else the button's own words.
+    if kind = "gray" {
+        btnText := ""
+        if info.lv != "" && info.max != ""
+            info.maxed := info.lv >= info.max
+        else {
+            btnText := OcrText(btn.x - 150, btn.y - 22, 300, 44, "light", 2)
+            info.maxed := !RegExMatch(btnText, "i)need|rebirth")
+        }
+        info.need := !info.maxed
+        ; "Need 15 rebirths": what the next level costs, so the macro can wait for
+        ; the rebirth count instead of opening the skill again and again
+        if info.need && !quick {
+            if btnText = ""
+                btnText := OcrText(btn.x - 150, btn.y - 22, 300, 44, "light", 2)
+            if RegExMatch(btnText, "i)need\W{0,3}([0-9OoIl|SsB,.]{1,8})", &m)
+                && (n := FixDigits(RegExReplace(m[1], "[,.]"))) != ""
+                info.cost := Integer(n)
+        }
+    }
+    return info
+}
+
+; OCR'd title -> the skill's real name (OCR mangles some letters: "Forwne•s Favor").
+MatchSkill(text) {
+    t := RegExReplace(StrLower(text), "[^a-z]")
+    if StrLen(t) < 3
+        return ""
+    best := "", bestD := 99
+    for s in SKILLS {
+        d := Lev(t, RegExReplace(StrLower(s), "[^a-z]"))
+        if d < bestD
+            bestD := d, best := s
+    }
+    return bestD <= Max(2, StrLen(t) * 0.3) ? best : ""
+}
+
+; Edit distance between two strings.
+Lev(a, b) {
+    la := StrLen(a), lb := StrLen(b)
+    if !la
+        return lb
+    if !lb
+        return la
+    prev := []
+    loop lb + 1
+        prev.Push(A_Index - 1)
+    loop la {
+        ca := SubStr(a, A_Index, 1)
+        cur := [A_Index]
+        loop lb
+            cur.Push(Min(prev[A_Index + 1] + 1, cur[A_Index] + 1, prev[A_Index] + (ca == SubStr(b, A_Index, 1) ? 0 : 1)))
+        prev := cur
+    }
+    return prev[lb + 1]
+}
+
+; ================================================================ order editor
+; A drawing of the ascension tree: click skills in the order to buy them.
+
+OpenTreeEditor() {
+    global ed
+    if IsObject(ed) {
+        RedrawTree()
+        ed.win.Show()
+        return
+    }
+    ed := {}
+    win := Gui("+Owner" ui.win.Hwnd, "Upgrade order")
+    win.BackColor := "14171C"
+    win.MarginX := 14, win.MarginY := 12
+    win.SetFont("s10 cD8DEE6", "Segoe UI")
+    ed.win := win
+    ; the tree on the left, the list of steps on the right
+    ed.tw := Round(560 * A_ScreenDPI / 96), ed.w := Round(800 * A_ScreenDPI / 96), ed.h := Round(600 * A_ScreenDPI / 96)
+    ed.layout := TreeLayout(ed.tw, ed.h)
+    ed.pic := win.Add("Picture", "xm ym w800 h600")
+    ed.pic.OnEvent("Click", TreeClick)
+    ed.pic.OnEvent("DoubleClick", TreeClick)
+    win.OnEvent("ContextMenu", TreeRightClick)
+    win.OnEvent("Close", (*) => win.Hide())
+    OnMessage(0x020A, TreeWheel)          ; WM_MOUSEWHEEL
+    win.Add("Text", "xm y+10 w800 h40 Background" TH.bg
+        , "Click a skill to add a step (each click = its next level). Scroll on a skill to change its last step's level, "
+        . "right-click to remove it. Skills on the way to one you picked (dim blue) get 1 level first.").SetFont("s9 c" TH.dim)
+    EdBtn(opts, text, fn, accent := false) {
+        b := win.Add("Text", opts " Center 0x200 Background" (accent ? TH.accent : TH.line), text)
+        b.SetFont(accent ? "s10 bold c" TH.onAccent : "s10 c" TH.text)
+        b.OnEvent("Click", fn)
+    }
+    EdBtn("xm y+10 w140 h36", "Undo last", (*) => (order.Length && order.Pop(), OrderChanged()))
+    EdBtn("x+10 yp w140 h36", "Clear all", ClearOrder)
+    EdBtn("x+360 yp w150 h36", "Done", (*) => win.Hide(), true)
+    RedrawTree()
+    win.Show()
+}
+
+ClearOrder(*) {
+    if order.Length && MsgBox("Clear the whole order?", "Upgrade order", "YesNo Owner" ed.win.Hwnd) = "Yes" {
+        order.Length := 0
+        OrderChanged()
+    }
+}
+
+; Click: a new step for that skill, one level past its last step.
+TreeClick(ctrl, *) {
+    name := TreeHit(ctrl)
+    if name = "" || name = "Ascension"
+        return
+    last := LastStep(name)
+    if last && last.lvl = 0 {
+        ToolTip(name " already goes to MAX - scroll on it to lower that step")
+        SetTimer(() => ToolTip(), -1800)
+        return
+    }
+    lvl := last ? last.lvl + 1 : 1
+    order.Push({name: name, lvl: lvl >= MaxLevel(name) ? 0 : lvl})
+    OrderChanged()
+}
+
+; Right-click: remove that skill's last step.
+TreeRightClick(gui, ctrl, *) {
+    if !IsObject(ed) || ctrl != ed.pic
+        return
+    if LastStep(TreeHit(ctrl), &i) {
+        order.RemoveAt(i)
+        OrderChanged()
+    }
+}
+
+; Scroll on a skill: change the level of its last step, between one past its
+; earlier steps and MAX.
+TreeWheel(wParam, lParam, msg, hwnd) {
+    if !IsObject(ed) || !WinActive("ahk_id " ed.win.Hwnd)
+        return
+    name := TreeHit(ed.pic)
+    if name = "" || !(st := LastStep(name, &idx))
+        return
+    lo := 1
+    for other in order
+        if A_Index != idx && other.name = name && A_Index < idx
+            lo := Max(lo, other.lvl + 1)
+    top := MaxLevel(name)
+    v := (st.lvl = 0 ? top : st.lvl) + ((wParam >> 16) & 0x8000 ? -1 : 1)
+    v := Max(Min(v, top), Min(lo, top))
+    st.lvl := v >= top ? 0 : v
+    OrderChanged()
+    return 0
+}
+
+; The skill under the mouse, in the editor's picture.
+TreeHit(ctrl) {
+    pt := Buffer(8)
+    DllCall("GetCursorPos", "ptr", pt)
+    DllCall("ScreenToClient", "ptr", ctrl.Hwnd, "ptr", pt)
+    x := NumGet(pt, 0, "int"), y := NumGet(pt, 4, "int")
+    for name, p in ed.layout.pos
+        if (x - p.x) ** 2 + (y - p.y) ** 2 <= ed.layout.r ** 2
+            return name
+    return ""
+}
+
+; Step numbers for a skill, e.g. "1,4".
+StepNumbers(name) {
+    s := ""
+    for st in order
+        if st.name = name
+            s .= (s = "" ? "" : ",") A_Index
+    return s
+}
+
+; Fits the game's layout into a w x h picture.
+TreeLayout(w, h) {
+    x1 := 99999, y1 := 99999, x2 := 0, y2 := 0
+    for nd in TREE_NODES
+        x1 := Min(x1, nd[2]), y1 := Min(y1, nd[3]), x2 := Max(x2, nd[2]), y2 := Max(y2, nd[3])
+    r := Round(w * 0.054), top := Round(h * 0.07), m := r + 10
+    s := Min((w - 2 * m) / (x2 - x1), (h - top - 2 * m) / (y2 - y1))
+    ox := (w - (x2 - x1) * s) / 2, oy := top + m
+    pos := Map()
+    for nd in TREE_NODES
+        pos[nd[1]] := {x: Round(ox + (nd[2] - x1) * s), y: Round(oy + (nd[3] - y1) * s)}
+    return {pos: pos, r: r}
+}
+
+RedrawTree() {
+    ed.pic.Value := "HBITMAP:" DrawTree()
+}
+
+DrawTree() {
+    W := ed.w, H := ed.h, L := ed.layout, r := L.r
+    sdc := DllCall("GetDC", "ptr", 0, "ptr")
+    hdc := DllCall("CreateCompatibleDC", "ptr", sdc, "ptr")
+    hbm := DllCall("CreateCompatibleBitmap", "ptr", sdc, "int", W, "int", H, "ptr")
+    DllCall("ReleaseDC", "ptr", 0, "ptr", sdc)
+    obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
+    DllCall("SetBkMode", "ptr", hdc, "int", 1)
+    FillBox(hdc, 0, 0, W, H, 0x14171C)
+
+    titleFont := MakeFont(Round(r * 0.5), 700)
+    nameFont  := MakeFont(Round(r * 0.32), 600)
+    smallFont := MakeFont(Round(r * 0.26), 600)
+    badgeFont := MakeFont(Round(r * 0.42), 800)
+    levelFont := MakeFont(Round(r * 0.3), 800)
+    DrawLabel(hdc, titleFont, "ASCENSION TREE", Round(ed.tw * 0.5), Round(r * 0.75), ed.tw, 0xD8DEE6)
+
+    needed := Map()                       ; not picked, but on the way to a picked skill
+    for st in order
+        for a in Ancestors(st.name)
+            if !InOrder(a)
+                needed[a] := true
+    for nd in TREE_NODES {                ; connections first, under the hexagons
+        if nd[4] = ""
+            continue
+        a := L.pos[nd[1]], b := L.pos[nd[4]]
+        lit := InOrder(nd[1]) || needed.Has(nd[1]) || nd[1] = "Ascension"
+        pen := DllCall("CreatePen", "int", 0, "int", Max(3, r // 7), "uint", BGR(lit ? 0x4FB3CC : 0x34434E), "ptr")
+        op := DllCall("SelectObject", "ptr", hdc, "ptr", pen, "ptr")
+        DllCall("MoveToEx", "ptr", hdc, "int", a.x, "int", a.y, "ptr", 0)
+        DllCall("LineTo", "ptr", hdc, "int", b.x, "int", b.y)
+        DllCall("SelectObject", "ptr", hdc, "ptr", op)
+        DllCall("DeleteObject", "ptr", pen)
+    }
+    for nd in TREE_NODES {
+        p := L.pos[nd[1]], last := LastStep(nd[1])
+        if nd[1] = "Ascension"
+            fill := 0xC973EA, edge := 0xF2D27A, txt := 0xFFFFFF
+        else if last
+            fill := StepDone(last) ? 0xF2D27A : 0x76DAEF, edge := 0xEAF9FD, txt := 0x0B1820
+        else if needed.Has(nd[1])
+            fill := 0x24505C, edge := 0x4FB3CC, txt := 0xD8F4FA
+        else
+            fill := 0x27303A, edge := 0x56636F, txt := 0xAEB8C2
+        Hexagon(hdc, p.x, p.y, r, fill, edge, Max(2, r // 12))
+        long := false
+        for word in StrSplit(nd[1], " ")
+            long := long || StrLen(word) > 9
+        if last {
+            DrawLabel(hdc, long ? smallFont : nameFont, nd[1], p.x, p.y - Round(r * 0.16), r * 2 - 8, txt)
+            DrawLabel(hdc, levelFont, LevelText(last.lvl), p.x, p.y + Round(r * 0.5), r * 2, 0x0B4A5C)
+            nums := StepNumbers(nd[1])          ; gold badge with its step number(s)
+            bh := Round(r * 0.36), bw := Max(bh * 2, StrLen(nums) * Round(r * 0.24) + bh)
+            bx := p.x + Round(r * 0.72), by := p.y - Round(r * 0.72)
+            Pill(hdc, bx - bw // 2, by - bh, bw, bh * 2, 0xF2B33D, 0x14171C)
+            DrawLabel(hdc, badgeFont, nums, bx, by, bw + 10, 0x1A1205)
+        } else
+            DrawLabel(hdc, long ? smallFont : nameFont, nd[1], p.x, p.y, r * 2 - 8, txt)
+    }
+    DrawSteps(hdc, ed.tw, W, H, r)
+    for f in [titleFont, nameFont, smallFont, badgeFont, levelFont]
+        DllCall("DeleteObject", "ptr", f)
+    DllCall("SelectObject", "ptr", hdc, "ptr", obm)
+    DllCall("DeleteDC", "ptr", hdc)
+    return hbm
+}
+
+; The step list beside the tree.
+DrawSteps(hdc, x0, W, H, r) {
+    FillBox(hdc, x0, 0, W - x0, H, 0x181C22)
+    FillBox(hdc, x0, 0, 2, H, 0x262C35)
+    head := MakeFont(Round(r * 0.36), 700), row := MakeFont(Round(r * 0.34), 600), num := MakeFont(Round(r * 0.3), 800)
+    pad := Round(r * 0.45), rowH := Round(r * 0.78), lw := W - x0 - 2 * pad
+    DrawText(hdc, head, "BUY STEPS", x0 + pad, Round(r * 0.55), lw, 0x7D8794)
+    y := Round(r * 1.35)
+    if !order.Length
+        DrawText(hdc, row, "Click a skill on the tree to add the first step.", x0 + pad, y, lw, 0x7D8794, true)
+    room := (H - y - rowH) // rowH
+    for st in order {
+        if A_Index > room {
+            DrawText(hdc, row, "+ " (order.Length - room) " more", x0 + pad, y, lw, 0x7D8794)
+            break
+        }
+        done := StepDone(st), cy := y + rowH // 2
+        Circle(hdc, x0 + pad + Round(r * 0.28), cy, Round(r * 0.28), done ? 0x3A4250 : 0xF2B33D, 0x181C22, 1)
+        DrawLabel(hdc, num, A_Index, x0 + pad + Round(r * 0.28), cy, Round(r * 0.8), done ? 0x9AA4AE : 0x1A1205)
+        tx := x0 + pad + Round(r * 0.75)
+        DrawText(hdc, row, st.name, tx, cy - Round(r * 0.2), lw - Round(r * 2.2), done ? 0x6B7480 : 0xD8DEE6)
+        DrawText(hdc, row, (done ? Chr(0x2713) " " : "") LevelText(st.lvl), W - pad - Round(r * 1.5), cy - Round(r * 0.2), Round(r * 1.5), done ? 0x6B7480 : 0x76DAEF)
+        y += rowH
+    }
+    for f in [head, row, num]
+        DllCall("DeleteObject", "ptr", f)
+}
+
+; Left-aligned single-line text at (x, y).
+DrawText(hdc, font, text, x, y, w, color, wrap := false) {
+    of := DllCall("SelectObject", "ptr", hdc, "ptr", font, "ptr")
+    DllCall("SetTextColor", "ptr", hdc, "uint", BGR(color))
+    rc := Buffer(16)
+    NumPut("int", x, "int", y, "int", x + w, "int", y + 200, rc)
+    DllCall("DrawText", "ptr", hdc, "str", String(text), "int", -1, "ptr", rc, "uint", wrap ? 0x10 : (0x20 | 0x8000))   ; wordbreak, or single line + end ellipsis
+    DllCall("SelectObject", "ptr", hdc, "ptr", of)
+}
+
+Pill(hdc, x, y, w, h, fill, edge) {
+    br := DllCall("CreateSolidBrush", "uint", BGR(fill), "ptr")
+    pen := DllCall("CreatePen", "int", 0, "int", 2, "uint", BGR(edge), "ptr")
+    ob := DllCall("SelectObject", "ptr", hdc, "ptr", br, "ptr")
+    op := DllCall("SelectObject", "ptr", hdc, "ptr", pen, "ptr")
+    DllCall("RoundRect", "ptr", hdc, "int", x, "int", y, "int", x + w, "int", y + h, "int", h, "int", h)
+    DllCall("SelectObject", "ptr", hdc, "ptr", ob)
+    DllCall("SelectObject", "ptr", hdc, "ptr", op)
+    DllCall("DeleteObject", "ptr", br)
+    DllCall("DeleteObject", "ptr", pen)
+}
+
+BGR(c) => ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
+
+MakeFont(px, weight) => DllCall("CreateFont", "int", -px, "int", 0, "int", 0, "int", 0, "int", weight
+    , "uint", 0, "uint", 0, "uint", 0, "uint", 1, "uint", 0, "uint", 0, "uint", 5, "uint", 0, "str", "Segoe UI", "ptr")
+
+FillBox(hdc, x, y, w, h, color) {
+    rc := Buffer(16)
+    NumPut("int", x, "int", y, "int", x + w, "int", y + h, rc)
+    br := DllCall("CreateSolidBrush", "uint", BGR(color), "ptr")
+    DllCall("FillRect", "ptr", hdc, "ptr", rc, "ptr", br)
+    DllCall("DeleteObject", "ptr", br)
+}
+
+; Flat-topped hexagon, like the game's.
+Hexagon(hdc, cx, cy, r, fill, edge, width) {
+    pts := Buffer(48)
+    loop 6 {
+        a := (A_Index - 1) * 3.14159265 / 3
+        NumPut("int", Round(cx + r * Cos(a)), "int", Round(cy + r * Sin(a) * 0.9), pts, (A_Index - 1) * 8)
+    }
+    br := DllCall("CreateSolidBrush", "uint", BGR(fill), "ptr")
+    pen := DllCall("CreatePen", "int", 0, "int", width, "uint", BGR(edge), "ptr")
+    ob := DllCall("SelectObject", "ptr", hdc, "ptr", br, "ptr")
+    op := DllCall("SelectObject", "ptr", hdc, "ptr", pen, "ptr")
+    DllCall("Polygon", "ptr", hdc, "ptr", pts, "int", 6)
+    DllCall("SelectObject", "ptr", hdc, "ptr", ob)
+    DllCall("SelectObject", "ptr", hdc, "ptr", op)
+    DllCall("DeleteObject", "ptr", br)
+    DllCall("DeleteObject", "ptr", pen)
+}
+
+Circle(hdc, cx, cy, r, fill, edge, width) {
+    br := DllCall("CreateSolidBrush", "uint", BGR(fill), "ptr")
+    pen := DllCall("CreatePen", "int", 0, "int", width, "uint", BGR(edge), "ptr")
+    ob := DllCall("SelectObject", "ptr", hdc, "ptr", br, "ptr")
+    op := DllCall("SelectObject", "ptr", hdc, "ptr", pen, "ptr")
+    DllCall("Ellipse", "ptr", hdc, "int", cx - r, "int", cy - r, "int", cx + r, "int", cy + r)
+    DllCall("SelectObject", "ptr", hdc, "ptr", ob)
+    DllCall("SelectObject", "ptr", hdc, "ptr", op)
+    DllCall("DeleteObject", "ptr", br)
+    DllCall("DeleteObject", "ptr", pen)
+}
+
+; Text centred on (cx, cy), wrapped to width w.
+DrawLabel(hdc, font, text, cx, cy, w, color) {
+    text := String(text)
+    of := DllCall("SelectObject", "ptr", hdc, "ptr", font, "ptr")
+    DllCall("SetTextColor", "ptr", hdc, "uint", BGR(color))
+    rc := Buffer(16)
+    NumPut("int", cx - w // 2, "int", 0, "int", cx + w // 2, "int", 0, rc)
+    DllCall("DrawText", "ptr", hdc, "str", text, "int", -1, "ptr", rc, "uint", 0x1 | 0x10 | 0x400)   ; measure
+    th := NumGet(rc, 12, "int") - NumGet(rc, 4, "int")
+    NumPut("int", cx - w // 2, "int", cy - th // 2, "int", cx + w // 2, "int", cy - th // 2 + th, rc)
+    DllCall("DrawText", "ptr", hdc, "str", text, "int", -1, "ptr", rc, "uint", 0x1 | 0x10 | 0x100)
+    DllCall("SelectObject", "ptr", hdc, "ptr", of)
+}

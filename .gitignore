@@ -1,0 +1,14 @@
+# Your settings: holds your Discord webhook URL and user ID
+unsungfield_macro.ini
+
+# Made while the macro runs
+*.log
+logs/
+debug/
+unsungfield_session.txt
+unsungfield_session.txt.tmp
+unsungfield_history.csv
+
+# Scratch files
+base.ahk
+*.bak
