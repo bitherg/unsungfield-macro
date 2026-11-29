@@ -14,6 +14,7 @@
 #   nodes <x> <y> <w> <h>              skill nodes of the tech tree in that rectangle
 #        -> one line per node: x|y|w|h|purple|gray   (its dark level box, screen px;
 #           purple = 1 for the Ascension node, gray = 1 for a skill not bought yet)
+#   px <x> <y> [<x> <y> ...]          colours there, as they look -> "RRGGBB RRGGBB ..."
 #   lv <x> <y> <w> <h>                 the game's pixel-font text there ("LV 1/5")
 #   popup <x> <y> <w> <h>              an open skill popup there -> x|y|green or x|y|gray
 #                                      (its button's centre, screen px), or nothing
@@ -51,13 +52,224 @@ $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @"
 using System.Runtime.InteropServices;
 public static class UfDpi {
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(System.IntPtr v);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
 }
 "@
+# (per-monitor v2 first: DXGI's HDR capture needs it; the same physical pixels as
+# the plain "DPI aware" below on this machine, which is what older Windows gets)
+try { [UfDpi]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null } catch { }
 [UfDpi]::SetProcessDPIAware() | Out-Null
 [UfDpi]::timeBeginPeriod(1) | Out-Null
 Add-Type -AssemblyName System.Drawing
+
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
+
+// Screen capture that's right with Windows HDR on. With HDR the desktop is composed
+// in linear 16-bit float (scRGB, 1.0 = 80 nits) and SDR content sits at the "SDR
+// content brightness" level (e.g. 356 nits = 4.45). A plain GDI capture reads that
+// as if 1.0 were white, so it comes out ~4.45x too bright and clips. Here the
+// desktop is read with DXGI Desktop Duplication in R16G16B16A16_FLOAT, divided by
+// the SDR white level and encoded as sRGB: the colours as they look on screen.
+public static class UfHdrGrab {
+    [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags,
+        IntPtr levels, uint nLevels, uint sdk, out IntPtr device, out int level, out IntPtr context);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int QIFn(IntPtr self, ref Guid iid, out IntPtr obj);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint RelFn(IntPtr self);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetAdapterFn(IntPtr self, out IntPtr adapter);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int EnumOutputsFn(IntPtr self, uint i, out IntPtr output);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetDescFn(IntPtr self, IntPtr desc);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DupOut1Fn(IntPtr self, IntPtr device, uint flags, uint n, int[] formats, out IntPtr dup);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int AcquireFn(IntPtr self, uint timeout, IntPtr info, out IntPtr res);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int ReleaseFrameFn(IntPtr self);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int CreateTex2DFn(IntPtr self, ref TexDesc d, IntPtr init, out IntPtr tex);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void TexGetDescFn(IntPtr self, out TexDesc d);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void CopyResFn(IntPtr self, IntPtr dst, IntPtr src);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int MapFn(IntPtr self, IntPtr res, uint sub, int type, uint flags, out Mapped m);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void UnmapFn(IntPtr self, IntPtr res, uint sub);
+    [StructLayout(LayoutKind.Sequential)] struct TexDesc { public uint Width, Height, MipLevels, ArraySize, Format, SampleCount, SampleQuality, Usage, BindFlags, CPUAccessFlags, MiscFlags; }
+    [StructLayout(LayoutKind.Sequential)] struct Mapped { public IntPtr pData; public uint RowPitch, DepthPitch; }
+
+    static T Fn<T>(IntPtr obj, int slot) where T : class {
+        IntPtr vt = Marshal.ReadIntPtr(obj);
+        return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vt, slot * IntPtr.Size), typeof(T));
+    }
+    static void Rel(ref IntPtr p) { if (p != IntPtr.Zero) { Fn<RelFn>(p, 2)(p); p = IntPtr.Zero; } }
+    static IntPtr QI(IntPtr p, string iid) {
+        Guid g = new Guid(iid); IntPtr o;
+        return Fn<QIFn>(p, 0)(p, ref g, out o) == 0 ? o : IntPtr.Zero;
+    }
+
+    static IntPtr dev, ctx, dup, staging;
+    static int outL, outT, outW, outH;
+    static bool haveFrame;
+    static byte[] lut; static double lutWhite;
+    public static string LastError = "";
+
+    static void Reset() { Rel(ref staging); Rel(ref dup); haveFrame = false; }
+
+    // The duplication of the output that holds screen point (px, py).
+    static bool Init(int px, int py) {
+        if (dup != IntPtr.Zero) return true;
+        int lvl; IntPtr adapter = IntPtr.Zero, dxgiDev = IntPtr.Zero;
+        if (dev == IntPtr.Zero) {
+            int hr = D3D11CreateDevice(IntPtr.Zero, 1, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out lvl, out ctx);
+            if (hr != 0) { LastError = "D3D11CreateDevice " + hr.ToString("X8"); return false; }
+        }
+        try {
+            dxgiDev = QI(dev, "54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+            if (dxgiDev == IntPtr.Zero || Fn<GetAdapterFn>(dxgiDev, 7)(dxgiDev, out adapter) != 0) { LastError = "no adapter"; return false; }
+            IntPtr desc = Marshal.AllocHGlobal(128);
+            try {
+                for (uint i = 0; ; i++) {
+                    IntPtr output;
+                    if (Fn<EnumOutputsFn>(adapter, 7)(adapter, i, out output) != 0) { LastError = "no output at " + px + "," + py; return false; }
+                    Fn<GetDescFn>(output, 7)(output, desc);
+                    int l = Marshal.ReadInt32(desc, 64), t = Marshal.ReadInt32(desc, 68), r = Marshal.ReadInt32(desc, 72), b = Marshal.ReadInt32(desc, 76);
+                    if (px >= l && px < r && py >= t && py < b) {
+                        IntPtr o5 = QI(output, "80a07424-ab52-42eb-833c-0c42fd282d98");
+                        Rel(ref output);
+                        if (o5 == IntPtr.Zero) { LastError = "no IDXGIOutput5"; return false; }
+                        int hr = Fn<DupOut1Fn>(o5, 26)(o5, dev, 0, 1, new int[] { 10 }, out dup);   // DXGI_FORMAT_R16G16B16A16_FLOAT
+                        Rel(ref o5);
+                        if (hr != 0) { LastError = "DuplicateOutput1 " + hr.ToString("X8"); dup = IntPtr.Zero; return false; }
+                        outL = l; outT = t; outW = r - l; outH = b - t;
+                        return true;
+                    }
+                    Rel(ref output);
+                }
+            } finally { Marshal.FreeHGlobal(desc); }
+        } finally { Rel(ref adapter); Rel(ref dxgiDev); }
+    }
+
+    // The newest desktop image into the staging texture (kept: the desktop only
+    // sends a frame when something changed).
+    static bool Frame() {
+        IntPtr info = Marshal.AllocHGlobal(64), res;
+        try {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                int hr = Fn<AcquireFn>(dup, 8)(dup, haveFrame ? 0u : 500u, info, out res);
+                if (hr == unchecked((int)0x887A0027)) { if (haveFrame) return true; continue; }     // no new frame
+                if (hr != 0) { LastError = "AcquireNextFrame " + hr.ToString("X8"); Reset(); return false; }
+                try {
+                    IntPtr tex = QI(res, "6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+                    if (tex == IntPtr.Zero) { LastError = "frame isn't a texture"; return false; }
+                    try {
+                        if (staging == IntPtr.Zero) {
+                            TexDesc d; Fn<TexGetDescFn>(tex, 10)(tex, out d);
+                            d.MipLevels = 1; d.ArraySize = 1; d.SampleCount = 1; d.SampleQuality = 0;
+                            d.Usage = 3; d.BindFlags = 0; d.CPUAccessFlags = 0x20000; d.MiscFlags = 0;     // staging, CPU read
+                            if (Fn<CreateTex2DFn>(dev, 5)(dev, ref d, IntPtr.Zero, out staging) != 0) { LastError = "CreateTexture2D"; staging = IntPtr.Zero; return false; }
+                        }
+                        Fn<CopyResFn>(ctx, 47)(ctx, staging, tex);
+                        haveFrame = true;
+                    } finally { Rel(ref tex); }
+                } finally { Rel(ref res); Fn<ReleaseFrameFn>(dup, 14)(dup); }
+                return true;
+            }
+            LastError = "no frame"; return false;
+        } finally { Marshal.FreeHGlobal(info); }
+    }
+
+    static float Half(ushort h) {
+        int s = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023;
+        float v = e == 0 ? m * (1f / 16777216f) : e == 31 ? float.PositiveInfinity : (float)((1024 + m) * Math.Pow(2, e - 25));
+        return s == 1 ? -v : v;
+    }
+    // half-float bits -> sRGB byte, for this SDR white level
+    static void BuildLut(double white) {
+        lut = new byte[65536]; lutWhite = white;
+        for (int h = 0; h < 65536; h++) {
+            double v = Half((ushort)h) / white;
+            if (double.IsNaN(v) || v <= 0) { lut[h] = 0; continue; }
+            if (v >= 1) { lut[h] = 255; continue; }
+            double s = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055;
+            lut[h] = (byte)Math.Round(255 * s);
+        }
+    }
+
+    // The rectangle (screen px) as it looks, or null (LastError says why).
+    public static Bitmap Grab(int x, int y, int w, int h, double sdrWhite) {
+        try {
+            if (!Init(x, y) || !Frame()) return null;
+            if (lut == null || lutWhite != sdrWhite) BuildLut(sdrWhite);
+            int sx = Math.Max(0, x - outL), sy = Math.Max(0, y - outT);
+            w = Math.Min(w, outW - sx); h = Math.Min(h, outH - sy);
+            if (w <= 0 || h <= 0) { LastError = "outside the screen"; return null; }
+            Mapped m;
+            if (Fn<MapFn>(ctx, 14)(ctx, staging, 0, 1, 0, out m) != 0) { LastError = "Map"; return null; }
+            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try {
+                var src = new short[w * 4]; var dst = new byte[w * 4];
+                for (int yy = 0; yy < h; yy++) {
+                    Marshal.Copy(new IntPtr(m.pData.ToInt64() + (long)(sy + yy) * m.RowPitch + (long)sx * 8), src, 0, w * 4);
+                    for (int xx = 0; xx < w; xx++) {
+                        dst[xx * 4 + 2] = lut[(ushort)src[xx * 4]];       // R
+                        dst[xx * 4 + 1] = lut[(ushort)src[xx * 4 + 1]];   // G
+                        dst[xx * 4] = lut[(ushort)src[xx * 4 + 2]];       // B
+                        dst[xx * 4 + 3] = 255;
+                    }
+                    Marshal.Copy(dst, 0, new IntPtr(bd.Scan0.ToInt64() + (long)yy * bd.Stride), w * 4);
+                }
+            } finally { bmp.UnlockBits(bd); Fn<UnmapFn>(ctx, 15)(ctx, staging, 0); }
+            return bmp;
+        } catch (Exception e) { LastError = e.Message; Reset(); return null; }
+    }
+
+    // Colours (0xRRGGBB) at screen points x0,y0,x1,y1,...; -1 where it couldn't read one.
+    public static int[] Points(int[] xy, double sdrWhite) {
+        var res = new int[xy.Length / 2];
+        for (int i = 0; i < res.Length; i++) res[i] = -1;
+        if (res.Length == 0) return res;
+        try {
+            if (!Init(xy[0], xy[1]) || !Frame()) return res;
+            if (lut == null || lutWhite != sdrWhite) BuildLut(sdrWhite);
+            Mapped m;
+            if (Fn<MapFn>(ctx, 14)(ctx, staging, 0, 1, 0, out m) != 0) { LastError = "Map"; return res; }
+            try {
+                var px = new short[4];
+                for (int i = 0; i < res.Length; i++) {
+                    int sx = xy[2 * i] - outL, sy = xy[2 * i + 1] - outT;
+                    if (sx < 0 || sy < 0 || sx >= outW || sy >= outH) continue;
+                    Marshal.Copy(new IntPtr(m.pData.ToInt64() + (long)sy * m.RowPitch + (long)sx * 8), px, 0, 4);
+                    res[i] = lut[(ushort)px[0]] << 16 | lut[(ushort)px[1]] << 8 | lut[(ushort)px[2]];
+                }
+            } finally { Fn<UnmapFn>(ctx, 15)(ctx, staging, 0); }
+        } catch (Exception e) { LastError = e.Message; Reset(); }
+        return res;
+    }
+
+    // ---- Windows' HDR state of the display (DisplayConfig): on / off, SDR white level
+    [StructLayout(LayoutKind.Sequential)] struct LUID { public uint Low; public int High; }
+    [StructLayout(LayoutKind.Sequential)] struct HEADER { public uint type; public uint size; public LUID adapterId; public uint id; }
+    [StructLayout(LayoutKind.Sequential)] struct ADV { public HEADER header; public uint value; public uint enc; public uint bits; }
+    [StructLayout(LayoutKind.Sequential)] struct WHITE { public HEADER header; public uint level; }
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint np, out uint nm);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint np, byte[] p, ref uint nm, byte[] m, IntPtr t);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref ADV r);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref WHITE r);
+    // SDR white level (1.0 = 80 nits) of the first display with HDR on, or 0 if none has it on.
+    public static double HdrWhite() {
+        uint np, nm;
+        if (GetDisplayConfigBufferSizes(2, out np, out nm) != 0) return 0;
+        var p = new byte[np * 72]; var m = new byte[nm * 64];
+        if (QueryDisplayConfig(2, ref np, p, ref nm, m, IntPtr.Zero) != 0) return 0;
+        for (int i = 0; i < np; i++) {
+            var a = new ADV(); a.header.type = 9; a.header.size = (uint)Marshal.SizeOf(a);
+            a.header.adapterId.Low = BitConverter.ToUInt32(p, i * 72 + 20); a.header.adapterId.High = BitConverter.ToInt32(p, i * 72 + 24);
+            a.header.id = BitConverter.ToUInt32(p, i * 72 + 28);
+            if (DisplayConfigGetDeviceInfo(ref a) != 0 || (a.value & 2) == 0) continue;
+            var wl = new WHITE(); wl.header = a.header; wl.header.type = 11; wl.header.size = (uint)Marshal.SizeOf(wl);
+            if (DisplayConfigGetDeviceInfo(ref wl) == 0 && wl.level > 0) return wl.level / 1000.0;
+            return 1.0;
+        }
+        return 0;
+    }
+}
+"@
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 
 # Finds the skill nodes of the tech tree. Every node is a cyan (bought), grey
@@ -151,8 +363,17 @@ public static class UfPopup {
     // so the tree's cyan skills (76DAEF) never pass.
     static bool Teal(int r, int g, int b, int v) {
         if (Math.Abs(r-0x61) <= v && Math.Abs(g-0xAF) <= v && Math.Abs(b-0xBF) <= v) return true;
+        if (Boosted(r, g, b)) return true;
         return r >= 0x50 && r <= 0x9A && g >= 0x90 && g <= 0xC4 && b >= 0xA4 && b <= 0xD0
             && g - r >= 0x10 && b - r >= 0x20 && b >= g + 4;
+    }
+    // Brightened by Windows Auto HDR the title comes out 96FFFF-A6FFFF (the tree's
+    // cyan skills 63FFFF, with less red); the grey button turns white like the body.
+    static bool Boosted(int r, int g, int b) { return r >= 0x80 && r <= 0xB4 && g >= 0xF0 && b >= 0xF0; }
+    // A brightened button's bottom bevel: light grey (BBB6AA; F4BFB4 under the red tint).
+    static bool Bevel(int r, int g, int b) {
+        int mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b));
+        return mx >= 0xB0 && mn < 0xE6 && mx - mn <= 0x45 && (r == mx || mx - mn <= 20);
     }
     // 1 = green button, 2 = grey button, 0 = neither (grey C9C5BC; tinted C7AEA6
     // to C5918C: red on top, spread up to 0x40)
@@ -177,6 +398,16 @@ public static class UfPopup {
             if (!T(x, y, 22)) continue;
             // a title bar is a wide band, not a stray pixel
             if (!T(x, y + 12, 45) || !(T(x + 30, y + 6, 45) || T(x - 30, y + 6, 45))) continue;
+            // Brightened, the tree's cyan skills can be the title's colour (A9FFFF):
+            // a title is a band as wide as the popup (~320 px; a skill is ~130),
+            // with the title's white letters as short gaps in it.
+            int t0 = y * stride + x * 4;
+            if (Boosted(px[t0+2], px[t0+1], px[t0])) {
+                int ty = y + 6, tl = x, tr = x;
+                for (int g = 1; g <= 12 && tl - g >= 0; g++) if (T(tl - g, ty, 45)) { tl -= g; g = 0; }
+                for (int g = 1; g <= 12 && tr + g < W; g++) if (T(tr + g, ty, 45)) { tr += g; g = 0; }
+                if (tr - tl < 250 || tr - tl > 440) continue;
+            }
             // straight down: the button is a run of >= 25 rows of one button colour
             int kind = 0, run = 0, start = -1, bKind = 0, bStart = -1, bRun = 0;
             for (int yy = y + 120; yy <= Math.Min(H - 1, y + 300); yy++) {
@@ -186,7 +417,23 @@ public static class UfPopup {
                 if (run >= 25) { bKind = kind; bStart = start; bRun = run; }
                 else if (bRun > 0) break;
             }
-            if (bRun == 0) continue;
+            if (bRun == 0) {
+                // Brightened title: a white (grey) button shows only by its bottom bevel,
+                // a light grey line 3 rows thick; the button is the 42 rows above it.
+                int to = y * stride + x * 4;
+                if (!Boosted(px[to+2], px[to+1], px[to])) continue;
+                Func<int, int, bool> B = (xx, yy) => { int o = yy * stride + xx * 4; return Bevel(px[o+2], px[o+1], px[o]); };
+                for (int yy = y + 120; yy <= Math.Min(H - 3, y + 300); yy++) {
+                    if (!B(x, yy) || !B(x, yy + 1) || !B(x, yy + 2)) continue;
+                    int bl = x, br = x;
+                    while (bl > 0 && B(bl - 1, yy + 1)) bl--;
+                    while (br < W - 1 && B(br + 1, yy + 1)) br++;
+                    if (br - bl < 200 || br - bl > 420) continue;
+                    int cy = yy - 21;
+                    return new int[] { (bl + br) / 2, cy, K((bl + br) / 2, cy) == 1 ? 1 : 2 };
+                }
+                continue;
+            }
             // its width, along a row near its top (above the button's text)
             int ry = bStart + 3, l = x, r = x;
             while (l > 0 && K(l - 1, ry) == bKind) l--;
@@ -570,7 +817,26 @@ function Save-Shot($bmp, [string]$path, [double]$gamma = 1.0) {
     } else { $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png) }
 }
 
+# Windows HDR: the SDR white level (0 = HDR off), looked up at most every 10 s.
+$script:hdrWhite = 0.0; $script:hdrAt = [datetime]::MinValue; $script:lastGrabHdr = $false
+function Get-HdrWhite {
+    if (((Get-Date) - $script:hdrAt).TotalSeconds -ge 10) {
+        try { $script:hdrWhite = [UfHdrGrab]::HdrWhite() } catch { $script:hdrWhite = 0.0 }
+        $script:hdrAt = Get-Date
+    }
+    $script:hdrWhite
+}
+
+# The screen rectangle as it looks. With Windows HDR on, a plain capture comes out
+# washed out (see UfHdrGrab), so it's read through DXGI instead; plain GDI otherwise
+# or if that fails.
 function Grab([int]$gx, [int]$gy, [int]$gw, [int]$gh) {
+    $script:lastGrabHdr = $false
+    $white = Get-HdrWhite
+    if ($white -gt 0) {
+        $hb = [UfHdrGrab]::Grab($gx, $gy, $gw, $gh, [Math]::Max($white, 1.0))
+        if ($hb) { $script:lastGrabHdr = $true; return $hb }
+    }
     $bmp = New-Object System.Drawing.Bitmap $gw, $gh
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($gx, $gy, 0, 0, $bmp.Size)
@@ -633,6 +899,83 @@ public static class UfHotbar {
         }
         return boxes;
     }
+    // Under Windows Auto HDR the game comes out brightened: the grey line and the
+    // light frame turn white, the dark frame grey (BBB6AA). A boundary between two
+    // slots then reads white | grey 2-4 | white 3-5; the equipped slot's frame is
+    // flipped, so its left boundary reads white 1 | grey 5-7 | white 1 and its right
+    // one has no grey at all (two slots' width between boundaries: split in two).
+    // Used when Find sees no slots. Same output as Find.
+    static bool Wh(Color c) { return Math.Min(c.R, Math.Min(c.G, c.B)) >= 228; }
+    static bool Gr(Color c) {
+        int mx = Math.Max(c.R, Math.Max(c.G, c.B)), mn = Math.Min(c.R, Math.Min(c.G, c.B));
+        return mx - mn <= 20 && mx >= 0xB0 && mx <= 0xE2;
+    }
+    public static List<int[]> FindBoosted(Bitmap bmp, int y) {
+        int W = bmp.Width, H = bmp.Height;
+        var bounds = new List<int[]>();               // {grey start, grey end, left white start, right white end}
+        int x = 1;
+        while (x < W) {
+            if (!Gr(bmp.GetPixel(x, y)) || !Wh(bmp.GetPixel(x - 1, y))) { x++; continue; }
+            int s = x;
+            while (x < W && Gr(bmp.GetPixel(x, y))) x++;
+            int e = x - 1;
+            if (e - s + 1 > 7 || x >= W || !Wh(bmp.GetPixel(x, y))) continue;
+            int lw = s - 1; while (lw > 0 && Wh(bmp.GetPixel(lw - 1, y))) lw--;
+            int rw = x; while (rw < W - 1 && Wh(bmp.GetPixel(rw + 1, y))) rw++;
+            bounds.Add(new int[] { s, e, lw, rw });
+            x = rw + 1;
+        }
+        // the usual slot width: the median gap between boundaries
+        var gaps = new List<int>();
+        for (int k = 1; k < bounds.Count; k++) { int g = bounds[k][2] - bounds[k - 1][3] - 1; if (g >= 20) gaps.Add(g); }
+        var boxes = new List<int[]>();
+        if (gaps.Count == 0) return boxes;
+        gaps.Sort(); int w0 = gaps[gaps.Count / 2];
+        for (int i = 0, j = 1; j < bounds.Count; j++) {
+            int l = bounds[i][3] + 1, r = bounds[j][2] - 1, w = r - l + 1;
+            if (w < w0 * 3 / 4) continue;             // something drawn inside the slot: look further
+            int[] b = bounds[i];
+            int state = b[1] - b[0] + 1 >= 5 && b[3] - b[1] <= 2 ? 1 : 0;
+            int gx = b[0] + 1, t = y, bt = y;         // top / bottom: along the grey (dark) frame
+            while (t > 0 && Gr(bmp.GetPixel(gx, t - 1))) t--;
+            while (bt < H - 1 && Gr(bmp.GetPixel(gx, bt + 1))) bt++;
+            if (w > w0 * 7 / 4 && w < w0 * 9 / 4) {   // the equipped slot and the one after it
+                int mid = (l + r) / 2;
+                boxes.Add(new int[] { l, mid - 5, t, bt, state });
+                boxes.Add(new int[] { mid + 5, r, t, bt, 0 });
+            } else if (w > w0 * 5 / 4) break;          // not a slot any more: the hotbar ended
+            else boxes.Add(new int[] { l, r, t, bt, state });
+            i = j;
+        }
+        return boxes;
+    }
+    // Brightened (Auto HDR): the names' white letters sit on white, but keep their
+    // black outline. The background is what's reachable from the strip's edges
+    // without crossing a dark pixel; everything else (outline + the letters' white
+    // insides) comes out as solid black letters on white, for OCR.
+    public static Bitmap FilledText(Bitmap src, int th) {
+        int W = src.Width, H = src.Height;
+        var dark = new bool[W, H]; var bg = new bool[W, H]; var st = new Stack<int>();
+        for (int yy = 0; yy < H; yy++)
+            for (int xx = 0; xx < W; xx++) {
+                Color c = src.GetPixel(xx, yy);
+                dark[xx, yy] = Math.Max(c.R, Math.Max(c.G, c.B)) < th;
+            }
+        for (int xx = 0; xx < W; xx++) { st.Push(xx); st.Push((H - 1) * W + xx); }
+        for (int yy = 0; yy < H; yy++) { st.Push(yy * W); st.Push(yy * W + W - 1); }
+        while (st.Count > 0) {
+            int k = st.Pop(), xx = k % W, yy = k / W;
+            if (bg[xx, yy] || dark[xx, yy]) continue;
+            bg[xx, yy] = true;
+            if (xx > 0) st.Push(k - 1); if (xx < W - 1) st.Push(k + 1);
+            if (yy > 0) st.Push(k - W); if (yy < H - 1) st.Push(k + W);
+        }
+        var o = new Bitmap(W, H);
+        for (int yy = 0; yy < H; yy++)
+            for (int xx = 0; xx < W; xx++)
+                o.SetPixel(xx, yy, bg[xx, yy] ? Color.White : Color.Black);
+        return o;
+    }
     // Keeps only near-white pixels (the slot names' letters) as black on white, for OCR.
     public static Bitmap WhiteText(Bitmap src, int th) {
         var o = new Bitmap(src.Width, src.Height);
@@ -649,7 +992,8 @@ public static class UfHotbar {
 # Hotbar slots in $src along row $row: "slot|x|y|state|name text" per slot (screen px,
 # the slot's centre; state 1 = equipped, 0 = not, -1 = unsure).
 function Read-Hotbar($src, [int]$ox, [int]$oy, [int]$row) {
-    $boxes = [UfHotbar]::Find($src, $row)
+    $boxes = [UfHotbar]::Find($src, $row); $boosted = $false
+    if ($boxes.Count -eq 0) { $boxes = [UfHotbar]::FindBoosted($src, $row); $boosted = $true }    # (Auto HDR's brightened frames)
     if ($boxes.Count -eq 0) { return }
     $top = $boxes[0][2]; $bot = $boxes[0][3]; $h = $bot - $top
     $sx = $boxes[0][0]; $sw = $boxes[$boxes.Count - 1][1] - $sx
@@ -657,7 +1001,7 @@ function Read-Hotbar($src, [int]$ox, [int]$oy, [int]$row) {
     $words = @()
     if ($h -ge 30 -and $sw -gt 0 -and $sh -gt 4) {
         $strip = $src.Clone((New-Object System.Drawing.Rectangle $sx, $sy, $sw, $sh), $src.PixelFormat)
-        $mask = [UfHotbar]::WhiteText($strip, 190)
+        $mask = if ($boosted) { [UfHotbar]::FilledText($strip, 90) } else { [UfHotbar]::WhiteText($strip, 190) }
         $strip.Dispose()
         $scale = if ($h -lt 110) { 3 } else { 2 }
         try { $words = @(Read-Lines $mask $sx $sy "light" $scale "" -Words) } finally { $mask.Dispose() }
@@ -844,7 +1188,21 @@ function Handle([string]$text) {
         "shot" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
             $gamma = if ($p.Count -gt 6) { [double]::Parse($p[6], [Globalization.CultureInfo]::InvariantCulture) } else { 1.0 }
+            if ($script:lastGrabHdr) { $gamma = 1.0 }       # (already as it looks: nothing to darken)
             try { Save-Shot $src $p[5] $gamma; "OK" } finally { $src.Dispose() }
+        }
+        "px" {
+            # colours at points (x y x y ...), as they look: "RRGGBB ..." (-1 = couldn't read)
+            $xy = [int[]]@($p[1..($p.Count - 1)] | ForEach-Object { [int]$_ })
+            $white = Get-HdrWhite
+            if ($white -gt 0) { $cs = [UfHdrGrab]::Points($xy, [Math]::Max($white, 1.0)) }
+            else {
+                $cs = for ($i = 0; $i + 1 -lt $xy.Count; $i += 2) {
+                    $b1 = Grab $xy[$i] $xy[$i + 1] 1 1
+                    try { $c = $b1.GetPixel(0, 0); ([int]$c.R -shl 16) -bor ([int]$c.G -shl 8) -bor [int]$c.B } finally { $b1.Dispose() }
+                }
+            }
+            (@($cs) | ForEach-Object { if ($_ -lt 0) { "-1" } else { "{0:X6}" -f $_ } }) -join " "
         }
         "nodes" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
