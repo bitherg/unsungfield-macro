@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.4.2"
+VERSION    := "1.4.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -2964,10 +2964,16 @@ AttackStep() {
     } finally Click "Up"
     MouseGetPos(&mx, &my)
     Trace(Format("drag: released at {},{} (wanted {},{})", mx, my, shop.x, shop.y))
-    nextAttack := A_TickCount + cfg.attackMin * 60000
-    nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
     lastAttackAt := A_TickCount
     Log("auto attack: done (" weapon ")")
+    if InStr(weapon, "hotbar not found") {
+        ; No weapon in hand: try again soon, not at the next redo.
+        nextAttack := A_TickCount + 30000
+        SetStatus("Auto attack: hotbar not found - trying the weapon again in 30 s")
+        return sc.Ret(true)
+    }
+    nextAttack := A_TickCount + cfg.attackMin * 60000
+    nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
     SetStatus("Auto attack on - redoing it in " cfg.attackMin " min")
     return sc.Ret(true)
 }
@@ -3046,9 +3052,14 @@ EquipWeaponBody() {
     want := WeaponNames()
     if !want.Length
         return "no weapons listed, left the hotbar alone"
+    ; Not found: a rebirth flash, a popup or the white flash of spawning in may be
+    ; over it (that one lasts a few seconds after DEPLOY), so look again for ~10 s.
     slots := ReadHotbar()
-    if !slots.Length && !aborting {
-        Sleep 1000                       ; a rebirth flash or a popup may be passing over it
+    loop 6 {
+        if slots.Length || aborting
+            break
+        SetStatus("Auto attack: waiting for the hotbar to show (" A_Index " of 6)")
+        Sleep 1500
         slots := ReadHotbar()
     }
     if !slots.Length {
@@ -3437,11 +3448,22 @@ FindAscTab() {
     return ""
 }
 
+; The picked tab is green, the others white. The shade has changed (3FA058 before,
+; 4DE478 now), so any clear green under / beside the label counts (2 of 3 spots).
 TabGreen(t) {
-    ok := PixelSearch(&gx, &gy, t.x - 14, t.y - 6, t.x + t.w + 14, t.y + t.h + 6, GREEN_TAB, 40)
-    if cfg.trace && !ok
-        Trace(Format("TabGreen {},{}: not green (pixel under the label {})", t.x, t.y, PxAt(t.x + t.w // 2, t.y + t.h + 4)))
-    return ok
+    if PixelSearch(&gx, &gy, t.x - 14, t.y - 6, t.x + t.w + 14, t.y + t.h + 6, GREEN_TAB, 40)
+        return true
+    n := 0, s := ""
+    for p in [[t.x + t.w // 2, t.y + t.h + 4], [t.x - 8, t.y + t.h // 2], [t.x + t.w + 8, t.y + t.h // 2]] {
+        c := PixelGetColor(p[1], p[2])
+        s .= " " SubStr(c, 3)
+        n += ButtonKind(c) = "green"
+    }
+    if n >= 2
+        return true
+    if cfg.trace
+        Trace(Format("TabGreen {},{}: not green (under / left / right of the label:{})", t.x, t.y, s))
+    return false
 }
 
 ; Centre of the purple Ascension node, or "" if it isn't on screen.
