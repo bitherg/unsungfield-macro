@@ -674,9 +674,22 @@ function New-Attr([double]$k, [double]$o) {
     $ia.SetColorMatrix($cm)
     $ia
 }
+# out = o + k * (R + G + B) / 3: every hue counts the same, so red / green / purple
+# words come out as bright as white ones do (by brightness they sit right on the
+# dark mode's threshold: the day panel's "BLITZKRIEG", "EASY", "NIGHTMARE")
+function New-AttrEven([double]$k, [double]$o) {
+    $cm = New-Object System.Drawing.Imaging.ColorMatrix
+    foreach ($i in 0..2) { foreach ($j in 0..2) { $cm.("Matrix$i$j") = $k / 3 } }
+    $cm.Matrix33 = 1.0
+    $cm.Matrix40 = $o; $cm.Matrix41 = $o; $cm.Matrix42 = $o
+    $ia = New-Object System.Drawing.Imaging.ImageAttributes
+    $ia.SetColorMatrix($cm)
+    $ia
+}
 # dark:  gray >= 0.42 -> black text, gray <= 0.25 -> white page  (orange/white text on the dark panel)
 # light: plain high-contrast grayscale (dark text on the light popup)
-$attrs = @{ dark = (New-Attr -6.0 2.5); light = (New-Attr 2.0 -0.6) }
+# colour: like dark, by the channels' average: >= 0.31 -> black text, <= 0.19 -> white page
+$attrs = @{ dark = (New-Attr -6.0 2.5); light = (New-Attr 2.0 -0.6); colour = (New-AttrEven -8.0 2.0) }
 
 function Read-Lines($src, [int]$ox, [int]$oy, [string]$mode, [int]$SCALE, [string]$debugPng, [switch]$Words) {
     if ($SCALE -lt 1) { $SCALE = 1 }
@@ -1128,15 +1141,19 @@ public static class UfChart {
     public static string Draw(string data, string png) {
         double end = 0;
         var rt = new List<double>(); var rv = new List<double>(); var at = new List<double>(); var av = new List<double>();
-        var pt = new List<double>(); var pk = new List<char>(); var pd = new List<string>();
+        var pt = new List<double>(); var pk = new List<char>(); var pd = new List<string>(); var pn = new List<string>();
         foreach (string line in File.ReadAllLines(data)) {
             string[] f = line.Trim().Split(' ');
-            if (f.Length < 2) continue;
+            if (f.Length < 2 || f[0] == "start") continue;
             double a = double.Parse(f[1], CI);
             if (f[0] == "end") end = a;
             else if (f.Length >= 3 && f[0] == "r") { rt.Add(a); rv.Add(double.Parse(f[2], CI)); }
             else if (f.Length >= 3 && f[0] == "a") { at.Add(a); av.Add(double.Parse(f[2], CI)); }
-            else if (f.Length >= 3 && f[0] == "d" && f[2].Length > 0) { pt.Add(a); pk.Add(f[2][0]); pd.Add(f.Length >= 4 ? f[3] : ""); }
+            else if (f.Length >= 3 && f[0] == "d" && f[2].Length > 0) {
+                pt.Add(a); pk.Add(f[2][0]);
+                pd.Add(f.Length >= 4 && f[3] != "-" ? f[3] : "");
+                pn.Add(f.Length >= 5 && f[4] != "-" ? f[4].Replace('_', ' ') : "");
+            }
         }
         if (end < 60 || rt.Count < 2) return "ERROR not enough data yet";
         T = rt.ToArray(); V = rv.ToArray();
@@ -1153,7 +1170,24 @@ public static class UfChart {
         double peak = 0; foreach (var b in bars) peak = Math.Max(peak, b[2]);
         double avg = rebs / mins;
 
-        int W = 1000, H = 540, L = 64, R = 24;
+        // Phase stretches (merged across day changes) and rebirths/min in each kind:
+        // "Day", "Eclipse", or the night's type ("Blitzkrieg", "Brutal"...; "Night" if unread).
+        var segs = new List<Tuple<double, double, char, string>>();      // start s, end s, code, label
+        for (int i = 0; i < pt.Count; i++) {
+            double s = Math.Max(0, pt[i]), e = Math.Min(end, i + 1 < pt.Count ? pt[i + 1] : end);
+            if (e <= s || pk[i] == '?') continue;
+            string kind = pk[i] == 'D' ? "Day" : pk[i] == 'E' ? "Eclipse" : (pn[i] != "" ? pn[i] : "Night");
+            if (segs.Count > 0 && segs[segs.Count - 1].Item4 == kind && Math.Abs(segs[segs.Count - 1].Item2 - s) < 1)
+                segs[segs.Count - 1] = Tuple.Create(segs[segs.Count - 1].Item1, e, pk[i], kind);
+            else segs.Add(Tuple.Create(s, e, pk[i], kind));
+        }
+        var kinds = new List<string>(); var kReb = new Dictionary<string, double>(); var kMin = new Dictionary<string, double>();
+        foreach (var sg in segs) {
+            if (!kReb.ContainsKey(sg.Item4)) { kinds.Add(sg.Item4); kReb[sg.Item4] = 0; kMin[sg.Item4] = 0; }
+            kReb[sg.Item4] += Math.Max(0, At(sg.Item2) - At(sg.Item1)); kMin[sg.Item4] += (sg.Item2 - sg.Item1) / 60.0;
+        }
+
+        int W = 1000, H = segs.Count > 0 ? 572 : 540, L = 64, R = 24;
         Color bg = C(0x2B2D31), grid = C(0x3F4147), text = C(0xDBDEE1), dim = C(0x949BA4);
         Color green = C(0x57F287), purple = C(0xB57BFF);
         using (var bmp = new Bitmap(W, H))
@@ -1175,20 +1209,27 @@ public static class UfChart {
             var centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
             float t1 = 96, b1 = 348, t2 = 398, b2 = 498;     // panel 1 (rebirths/min), panel 2 (ascensions)
 
-            // day / night bands behind both panels, the day number where a new day starts
+            // day / night bands behind both panels (Blitzkrieg nights in their own red),
+            // the night type written in each band, the day number where a new day starts
             if (pt.Count > 0) {
-                Color cDay = C(0x4A4630), cNight = C(0x1A1C2A), cEclipse = C(0x4A2A5E);
+                Color cDay = C(0x4A4630), cNight = C(0x1A1C2A), cEclipse = C(0x4A2A5E), cBlitz = C(0x4A1E28);
                 g.SmoothingMode = SmoothingMode.None;
-                for (int i = 0; i < pt.Count; i++) {
-                    double s = Math.Max(0, pt[i]), e = i + 1 < pt.Count ? pt[i + 1] : end;
-                    if (e <= s || pk[i] == '?') continue;
-                    Color c = pk[i] == 'N' ? cNight : pk[i] == 'E' ? cEclipse : cDay;
-                    float bx0 = X(s / 60), bx1 = Math.Min(x1, X(Math.Min(e, end) / 60));
+                foreach (var sg in segs) {
+                    Color c = sg.Item3 == 'D' ? cDay : sg.Item3 == 'E' ? cEclipse : sg.Item4 == "Blitzkrieg" ? cBlitz : cNight;
+                    float bx0 = X(sg.Item1 / 60), bx1 = Math.Min(x1, X(sg.Item2 / 60));
                     if (bx1 <= bx0) continue;
                     using (var b = new SolidBrush(c)) {
                         g.FillRectangle(b, bx0, t1, bx1 - bx0, b1 - t1);
                         g.FillRectangle(b, bx0, t2, bx1 - bx0, b2 - t2);
                     }
+                }
+                foreach (var sg in segs) {                   // the type, at the top of the lower panel
+                    if (sg.Item3 == 'D') continue;
+                    float bx0 = X(sg.Item1 / 60), bx1 = Math.Min(x1, X(sg.Item2 / 60));
+                    string tl = sg.Item4;
+                    if (g.MeasureString(tl, fSmall).Width > bx1 - bx0 - 4) tl = tl.Length > 3 ? tl.Substring(0, 3) : tl;
+                    if (g.MeasureString(tl, fSmall).Width > bx1 - bx0 - 4) continue;
+                    g.DrawString(tl, fSmall, sg.Item4 == "Blitzkrieg" ? bText : bDim, bx0 + 2, t2 + 2);
                 }
                 float lastLbl = -1000; string lastDay = "";
                 for (int i = 0; i < pt.Count; i++) {
@@ -1201,7 +1242,7 @@ public static class UfChart {
                 }
                 // legend, right of the "+N rebirths" line
                 float lx = x1;
-                foreach (var it in new[] { Tuple.Create("eclipse", cEclipse), Tuple.Create("night (spawns)", cNight), Tuple.Create("day (no spawns)", cDay) }) {
+                foreach (var it in new[] { Tuple.Create("eclipse", cEclipse), Tuple.Create("blitzkrieg", cBlitz), Tuple.Create("night (spawns)", cNight), Tuple.Create("day (no spawns)", cDay) }) {
                     SizeF ls = g.MeasureString(it.Item1, fSmall);
                     lx -= ls.Width;
                     g.DrawString(it.Item1, fSmall, bDim, lx, 42);
@@ -1275,12 +1316,333 @@ public static class UfChart {
                 g.DrawLine(pGrid, x, b2, x, b2 + 5);
                 g.DrawString(Clock(m), fSmall, bDim, new RectangleF(x - 40, b2 + 8, 80, 18), centre);
             }
+
+            // rebirths per minute in each kind of phase (best first), with the time spent in it
+            if (kinds.Count > 0) {
+                kinds.Sort((p, q) => (kReb[q] / Math.Max(kMin[q], 1e-9)).CompareTo(kReb[p] / Math.Max(kMin[p], 1e-9)));
+                float tx = L - 2, ty = 540;
+                g.DrawString("REBIRTHS/MIN BY PHASE", fMid, bDim, tx, ty);
+                tx += g.MeasureString("REBIRTHS/MIN BY PHASE", fMid).Width + 12;
+                foreach (string k in kinds) {
+                    if (kMin[k] < 0.5) continue;                     // (a few seconds say nothing)
+                    string v = Num(kReb[k] / kMin[k]), t = " (" + Clock(kMin[k]) + ")";
+                    float wk = g.MeasureString(k + " ", fMid).Width, wv = g.MeasureString(v, fMid).Width, wt = g.MeasureString(t, fSmall).Width;
+                    if (tx + wk + wv + wt > x1) break;
+                    g.DrawString(k + " ", fMid, k == "Blitzkrieg" ? bText : bDim, tx, ty);
+                    g.DrawString(v, fMid, bGreen, tx + wk, ty);
+                    g.DrawString(t, fSmall, bDim, tx + wk + wv, ty + 1);
+                    tx += wk + wv + wt + 18;
+                }
+            }
             bmp.Save(png, ImageFormat.Png);
         }
         return "OK";
     }
 }
 "@
+
+# The interactive copy of the rate chart, attached to Discord status updates as
+# chart.html: one self-contained page (no internet needed) with the run's data in
+# it. Hover for the numbers at any moment, drag to zoom into a stretch, pick the bar
+# width, switch the day / night bands and ascension lines off, and a table of
+# rebirths per minute in each kind of phase. Same data file as UfChart.
+function Write-ChartHtml([string]$data, [string]$html) {
+    $r = New-Object System.Text.StringBuilder; $a = New-Object System.Text.StringBuilder; $d = New-Object System.Text.StringBuilder
+    $end = "0"; $start = ""
+    foreach ($line in [IO.File]::ReadAllLines($data)) {
+        $f = $line.Trim() -split ' '
+        if ($f.Count -lt 2) { continue }
+        switch ($f[0]) {
+            'end'   { $end = $f[1] }
+            'start' { $start = $f[1] }
+            'r'     { if ($f.Count -ge 3) { [void]$r.Append("[$($f[1]),$($f[2])],") } }
+            'a'     { if ($f.Count -ge 3) { [void]$a.Append("[$($f[1]),$($f[2])],") } }
+            'd'     {
+                if ($f.Count -ge 3) {
+                    $day = if ($f.Count -ge 4 -and $f[3] -match '^\d+$') { $f[3] } else { '' }
+                    $type = if ($f.Count -ge 5 -and $f[4] -ne '-') { ($f[4] -replace '_', ' ') -replace '[^A-Za-z0-9 ]', '' } else { '' }
+                    [void]$d.Append("[$($f[1]),`"$($f[2] -replace '[^DNE?]', '?')`",`"$day`",`"$type`"],")
+                }
+            }
+        }
+    }
+    $json = "const D={end:$end,start:`"$($start -replace '[^0-9T:-]', '')`",r:[$($r.ToString().TrimEnd(','))],a:[$($a.ToString().TrimEnd(','))],d:[$($d.ToString().TrimEnd(','))]};"
+    [IO.File]::WriteAllText($html, $script:chartHtml.Replace('/*DATA*/', $json), (New-Object System.Text.UTF8Encoding $false))
+}
+
+$script:chartHtml = @'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unsungfield run</title>
+<style>
+:root{--bg:#2b2d31;--panel:#313338;--grid:#3f4147;--text:#dbdee1;--dim:#949ba4;--green:#57f287;--purple:#b57bff;
+  --day:#4a4630;--night:#1a1c2a;--blitz:#4a1e28;--eclipse:#4a2a5e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0 0 2px}
+.sub{color:var(--dim);margin:0 0 14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:14px}
+.stat{background:var(--panel);border-radius:8px;padding:8px 12px}
+.stat b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.stat span{color:var(--dim);font-size:12px}
+.controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:6px 0 10px;color:var(--dim)}
+.controls label{display:flex;gap:6px;align-items:center;cursor:pointer}
+select,button{background:var(--panel);color:var(--text);border:1px solid var(--grid);border-radius:6px;padding:4px 8px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:var(--dim)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--dim);font-size:12px;margin-bottom:8px}
+.sw{display:inline-block;width:12px;height:12px;border:1px solid var(--dim);vertical-align:-2px;margin-right:5px}
+.card{background:var(--panel);border-radius:8px;padding:10px 8px 6px;margin-bottom:12px}
+.card h2{font-size:12px;letter-spacing:.05em;color:var(--dim);margin:0 6px 6px;font-weight:600}
+svg{display:block;width:100%;touch-action:none;user-select:none;-webkit-user-select:none}
+svg text{font:12px "Segoe UI",system-ui,sans-serif}
+.tip{position:fixed;pointer-events:none;background:#111214;border:1px solid var(--grid);border-radius:6px;padding:7px 9px;
+  font-size:12px;display:none;z-index:9;white-space:nowrap;box-shadow:0 4px 14px #0008}
+.tip b{color:var(--green)}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--grid)}
+th{color:var(--dim);font-weight:600;font-size:12px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.rate{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.rate i{display:inline-block;height:8px;background:var(--green);border-radius:4px;opacity:.75}
+@media (max-width:640px){main{padding:10px}.hide-s{display:none}}
+</style></head><body><main>
+<h1>Unsungfield run</h1><p class="sub" id="sub"></p>
+<div class="stats" id="stats"></div>
+<div class="controls">
+  <label>Bar width <select id="bucket"></select></label>
+  <label><input type="checkbox" id="bands" checked> Day / night bands</label>
+  <label><input type="checkbox" id="ascs" checked> Ascensions</label>
+  <button id="reset" hidden>Show the whole run</button>
+  <span class="hide-s">Drag across a chart to zoom in.</span>
+</div>
+<div class="legend" id="legend"></div>
+<div class="card"><h2>REBIRTHS PER MINUTE</h2><svg id="c1"></svg></div>
+<div class="card"><h2>ASCENSIONS THIS RUN</h2><svg id="c2"></svg></div>
+<div class="card"><h2>BY PHASE</h2><table id="tbl"></table></div>
+</main><div class="tip" id="tip"></div>
+<script>
+/*DATA*/
+const NS = "http://www.w3.org/2000/svg", $ = id => document.getElementById(id);
+const R = D.r, A = D.a, P = D.d, END = Math.max(D.end, 1);
+const START = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(D.start) ? new Date(D.start) : null;
+
+// rebirths earned by second t: straight lines between readings
+function at(t) {
+  if (!R.length) return 0;
+  const n = R.length;
+  if (t <= R[0][0]) return R[0][1];
+  if (t >= R[n - 1][0]) return R[n - 1][1];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (R[m][0] <= t) lo = m; else hi = m; }
+  const s = R[hi][0] - R[lo][0];
+  return s <= 0 ? R[hi][1] : R[lo][1] + (R[hi][1] - R[lo][1]) * (t - R[lo][0]) / s;
+}
+const pad = v => String(v).padStart(2, "0");
+function dur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? h + "h " + pad(m) + "m" : m + "m " + pad(s) + "s";
+}
+function clock(sec) {
+  if (!START) return dur(sec);
+  const d = new Date(START.getTime() + sec * 1000);
+  return pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+const num = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : String(Math.round(v * 100) / 100);
+
+// phase stretches (merged across day changes) and where each day starts
+const segs = [], dayMarks = [];
+for (let i = 0; i < P.length; i++) {
+  const s = Math.max(0, P[i][0]), e = Math.min(END, i + 1 < P.length ? P[i + 1][0] : END);
+  if (P[i][2] !== "" && (!dayMarks.length || dayMarks[dayMarks.length - 1][1] !== P[i][2])) dayMarks.push([s, P[i][2]]);
+  if (e <= s || P[i][1] === "?") continue;
+  const kind = P[i][1] === "D" ? "Day" : P[i][1] === "E" ? "Eclipse" : (P[i][3] || "Night");
+  const last = segs[segs.length - 1];
+  if (last && last.kind === kind && Math.abs(last.e - s) < 1) last.e = e;
+  else segs.push({ s, e, code: P[i][1], kind });
+}
+const segAt = t => segs.find(g => t >= g.s && t < g.e) || null;
+function dayAt(t) { let d = null; for (const m of dayMarks) { if (m[0] <= t) d = m[1]; else break; } return d; }
+const ascAt = t => { let n = 0; for (const p of A) if (p[0] <= t) n = p[1]; return n; };
+const bandColor = g => g.code === "D" ? "var(--day)" : g.code === "E" ? "var(--eclipse)" : g.kind === "Blitzkrieg" ? "var(--blitz)" : "var(--night)";
+const kindLabel = g => g.code === "D" ? "Day (no spawns)" : g.code === "E" ? "Eclipse" : g.kind === "Night" || /night$/i.test(g.kind) ? g.kind : g.kind + " night";
+
+// header, stats, legend
+const mins = END / 60, rebs = at(END), ascs = A.length ? A[A.length - 1][1] : 0;
+$("sub").textContent = (START ? "Started " + START.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + "  \u00b7  " : "") + dur(END) + " of running";
+const blitz = segs.filter(g => g.kind === "Blitzkrieg").reduce((s, g) => s + g.e - g.s, 0);
+const stats = [["Rebirths / min", num(rebs / mins)], ["Rebirths / hour", num(rebs / mins * 60)], ["Rebirths earned", "+" + Math.round(rebs).toLocaleString()],
+  ["Ascensions", "+" + ascs], ["Time per ascension", ascs ? dur(END / ascs) : "-"], ["Time in Blitzkrieg", segs.length ? Math.round(100 * blitz / END) + "%" : "-"]];
+$("stats").innerHTML = stats.map(s => "<div class=stat><b>" + s[1] + "</b><span>" + s[0] + "</span></div>").join("");
+$("legend").innerHTML = [["var(--day)", "Day (no spawns)"], ["var(--night)", "Night"], ["var(--blitz)", "Blitzkrieg night"], ["var(--eclipse)", "Eclipse"]]
+  .map(l => "<span><i class=sw style='background:" + l[0] + "'></i>" + l[1] + "</span>").join("")
+  + "<span><i class=sw style='background:var(--green);border-color:var(--green)'></i>Rebirths / min</span>"
+  + "<span><i class=sw style='background:var(--purple);border-color:var(--purple)'></i>Ascension</span>";
+if (!segs.length) $("bands").parentElement.hidden = true;
+
+// rebirths/min by kind of phase
+(function table() {
+  const k = {};
+  for (const g of segs) { const o = k[g.kind] || (k[g.kind] = { kind: g.kind, label: kindLabel(g), sec: 0, reb: 0 }); o.sec += g.e - g.s; o.reb += Math.max(0, at(g.e) - at(g.s)); }
+  const rows = Object.values(k).filter(o => o.sec >= 30).sort((p, q) => q.reb / q.sec - p.reb / p.sec);
+  const best = Math.max(...rows.map(o => o.reb / o.sec * 60), rebs / mins, 1e-9);
+  const tr = (label, sec, reb) => "<tr><td>" + label + "</td><td class=n>" + dur(sec) + "</td><td class='n hide-s'>" + Math.round(100 * sec / END) + "%</td><td class='n hide-s'>"
+    + Math.round(reb).toLocaleString() + "</td><td class=n><div class=rate><i style='width:" + Math.round(80 * reb / sec * 60 / best) + "px'></i>" + num(reb / sec * 60) + "</div></td></tr>";
+  $("tbl").innerHTML = "<tr><th>Phase</th><th class=n>Time</th><th class='n hide-s'>Share</th><th class='n hide-s'>Rebirths</th><th class=n>Rebirths / min</th></tr>"
+    + rows.map(o => tr(o.label, o.sec, o.reb)).join("") + tr("<b>Whole run</b>", END, rebs);
+  if (!rows.length) $("tbl").parentElement.hidden = true;
+})();
+
+// bar width choices: about 20 to 300 bars over the run
+const choices = [1, 2, 5, 10, 15, 30, 60, 120].filter(b => mins / b <= 300 && (mins / b >= 4 || b === 1));
+const pick = choices.find(b => mins / b <= 80) || choices[choices.length - 1];
+$("bucket").innerHTML = choices.map(b => "<option value=" + b + (b === pick ? " selected" : "") + ">" + (b < 60 ? b + " min" : b / 60 + " h") + "</option>").join("");
+
+let view = [0, END];
+const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+function niceTop(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (k * p >= v) return k * p; return 10 * p; }
+function tickStep(spanMin) { for (const s of [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720]) if (spanMin / s <= 8) return s; return 1440; }
+
+let geo = null, bars = [];
+function render() {
+  const W = Math.max(320, $("c1").clientWidth), L = 46, Rm = 10, x0 = L, x1 = W - Rm;
+  const [v0, v1] = view, X = t => x0 + (x1 - x0) * (t - v0) / (v1 - v0);
+  const bucket = +$("bucket").value * 60, showBands = $("bands").checked && segs.length, showAsc = $("ascs").checked;
+  bars = [];
+  for (let s = Math.floor(v0 / bucket) * bucket; s < v1; s += bucket) {
+    const e = Math.min(END, s + bucket);
+    if (e <= s) break;
+    bars.push({ s, e, v: Math.max(0, (at(e) - at(s)) / ((e - s) / 60)) });
+  }
+  const avg = rebs / mins, top = niceTop(Math.max(avg, ...bars.map(b => b.v), 1) * 1.08);
+  geo = { X, x0, x1, v0, v1 };
+
+  // chart 1: rebirths per minute
+  const H1 = 300, t1 = 18, b1 = H1 - 22, c1 = $("c1");
+  c1.innerHTML = ""; c1.setAttribute("viewBox", "0 0 " + W + " " + H1); c1.setAttribute("height", H1);
+  const Y = v => b1 - (b1 - t1) * v / top;
+  drawBands(c1, X, t1, b1, true, showBands);
+  for (let i = 0; i <= 4; i++) {
+    const y = b1 - (b1 - t1) * i / 4;
+    el("line", { x1: x0, x2: x1, y1: y, y2: y, stroke: "var(--grid)" }, c1);
+    el("text", { x: x0 - 6, y: y + 4, "text-anchor": "end", fill: "var(--dim)" }, c1).textContent = num(top * i / 4);
+  }
+  for (const b of bars) {
+    const bx0 = Math.max(x0, X(b.s)), bx1 = Math.min(x1, X(b.e)), w = Math.max(1, bx1 - bx0 - (bx1 - bx0 > 6 ? 2 : 0));
+    el("rect", { x: bx0 + (bx1 - bx0 > 6 ? 1 : 0), y: Y(b.v), width: w, height: Math.max(0, b1 - Y(b.v)), fill: "var(--green)", opacity: showBands ? .78 : .95 }, c1);
+  }
+  const ya = Y(avg);
+  el("line", { x1: x0, x2: x1, y1: ya, y2: ya, stroke: "var(--text)", "stroke-dasharray": "5 4", opacity: .8 }, c1);
+  const al = "average " + num(avg) + "/min", aw = al.length * 6.6 + 10;
+  el("rect", { x: x1 - aw, y: ya - 9, width: aw, height: 18, rx: 4, fill: "#111214", opacity: .85 }, c1);
+  el("text", { x: x1 - 5, y: ya + 4, "text-anchor": "end", fill: "var(--text)" }, c1).textContent = al;
+  if (showAsc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("line", { x1: X(p[0]), x2: X(p[0]), y1: t1, y2: b1, stroke: "var(--purple)", "stroke-dasharray": "2 3" }, c1);
+  axis(c1, X, b1, v0, v1);
+
+  // chart 2: ascensions so far
+  const H2 = 130, t2 = 14, b2 = H2 - 22, c2 = $("c2");
+  c2.innerHTML = ""; c2.setAttribute("viewBox", "0 0 " + W + " " + H2); c2.setAttribute("height", H2);
+  drawBands(c2, X, t2, b2, false, showBands);
+  const top2 = Math.max(1, ascs), Y2 = v => b2 - (b2 - t2) * v / top2;
+  for (const v of [0, top2]) {
+    el("line", { x1: x0, x2: x1, y1: Y2(v), y2: Y2(v), stroke: "var(--grid)" }, c2);
+    el("text", { x: x0 - 6, y: Y2(v) + 4, "text-anchor": "end", fill: "var(--dim)" }, c2).textContent = v;
+  }
+  let d = "M" + x0 + " " + Y2(ascAt(v0)), prev = ascAt(v0);
+  for (const p of A) if (p[0] > v0 && p[0] < v1) { d += " H" + X(p[0]) + " V" + Y2(p[1]); prev = p[1]; }
+  d += " H" + x1;
+  el("path", { d, fill: "none", stroke: "var(--purple)", "stroke-width": 2.5 }, c2);
+  if (showAsc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("circle", { cx: X(p[0]), cy: Y2(p[1]), r: 4, fill: "var(--purple)" }, c2);
+  if (!A.length) el("text", { x: x0 + 8, y: b2 - 8, fill: "var(--dim)" }, c2).textContent = "no ascensions yet";
+  axis(c2, X, b2, v0, v1);
+  for (const c of [c1, c2]) { c._cross = el("line", { y1: 0, y2: c === c1 ? H1 - 22 : H2 - 22, stroke: "var(--text)", opacity: 0 }, c); c._sel = el("rect", { y: 0, height: c === c1 ? b1 : b2, fill: "var(--text)", opacity: 0 }, c); }
+  $("reset").hidden = view[0] === 0 && view[1] === END;
+}
+
+function drawBands(svg, X, top, bottom, labels, show) {
+  if (!show) return;
+  for (const g of segs) {
+    if (g.e <= geo.v0 || g.s >= geo.v1) continue;
+    const bx0 = Math.max(geo.x0, X(g.s)), bx1 = Math.min(geo.x1, X(g.e));
+    const r = el("rect", { x: bx0, y: top, width: Math.max(0, bx1 - bx0), height: bottom - top }, svg);
+    r.style.fill = bandColor(g);
+    if (!labels && g.code !== "D" && bx1 - bx0 > 30) {
+      const t = el("text", { x: bx0 + 4, y: top + 13, fill: g.kind === "Blitzkrieg" ? "var(--text)" : "var(--dim)" }, svg);
+      t.textContent = bx1 - bx0 > g.kind.length * 7 + 8 ? g.kind : g.kind.slice(0, 3);
+    }
+  }
+  if (labels) {
+    let lastX = -1e9;
+    for (const m of dayMarks) {
+      if (m[0] < geo.v0 || m[0] > geo.v1) continue;
+      const x = X(m[0]);
+      if (x - lastX < 34 || x > geo.x1 - 24) continue;
+      el("text", { x: x + 3, y: top + 13, fill: "var(--dim)" }, svg).textContent = "D" + m[1];
+      lastX = x;
+    }
+  }
+}
+
+function axis(svg, X, bottom, v0, v1) {
+  const step = tickStep((v1 - v0) / 60) * 60;
+  for (let t = Math.ceil(v0 / step) * step; t <= v1 + 1e-6; t += step) {
+    const x = X(t);
+    el("line", { x1: x, x2: x, y1: bottom, y2: bottom + 5, stroke: "var(--grid)" }, svg);
+    el("text", { x, y: bottom + 17, "text-anchor": x > geo.x1 - 22 ? "end" : x < geo.x0 + 22 ? "start" : "middle", fill: "var(--dim)" }, svg).textContent = clock(t);
+  }
+}
+
+// hover and drag-to-zoom (pointer events: mouse and touch alike)
+const tip = $("tip");
+let drag = null;
+function tAt(svg, clientX) {
+  const box = svg.getBoundingClientRect(), W = +svg.getAttribute("viewBox").split(" ")[2];
+  const x = (clientX - box.left) * W / box.width;
+  return { x, t: geo.v0 + (geo.v1 - geo.v0) * (x - geo.x0) / (geo.x1 - geo.x0) };
+}
+function hover(svg, e) {
+  const { x, t } = tAt(svg, e.clientX);
+  if (t < geo.v0 || t > geo.v1) { hideTip(); return; }
+  for (const c of [$("c1"), $("c2")]) { c._cross.setAttribute("x1", x); c._cross.setAttribute("x2", x); c._cross.setAttribute("opacity", .35); }
+  const b = bars.find(b => t >= b.s && t < b.e), g = segAt(t), day = dayAt(t);
+  let h = "<div><b>" + clock(t) + "</b>" + (START ? "  \u00b7  " + dur(t) + " in" : "") + "</div>";
+  if (b) h += "<div>" + num(b.v) + " rebirths/min  <span style='color:var(--dim)'>(" + clock(b.s) + "\u2013" + clock(b.e) + ")</span></div>";
+  h += "<div>" + Math.round(at(t)).toLocaleString() + " rebirths earned so far</div>";
+  h += "<div>" + ascAt(t) + " ascension" + (ascAt(t) === 1 ? "" : "s") + " so far</div>";
+  if (day !== null || g) h += "<div style='color:var(--dim)'>" + (day !== null ? "Day " + day : "") + (day !== null && g ? "  \u00b7  " : "") + (g ? kindLabel(g) : "") + "</div>";
+  tip.innerHTML = h; tip.style.display = "block";
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = Math.min(window.innerWidth - tw - 8, e.clientX + 14) + "px";
+  tip.style.top = Math.max(8, Math.min(window.innerHeight - th - 8, e.clientY - th - 10)) + "px";
+}
+function hideTip() { tip.style.display = "none"; for (const c of [$("c1"), $("c2")]) if (c._cross) c._cross.setAttribute("opacity", 0); }
+for (const id of ["c1", "c2"]) {
+  const svg = $(id);
+  svg.addEventListener("pointerdown", e => { drag = { svg, x: tAt(svg, e.clientX).x }; try { svg.setPointerCapture(e.pointerId); } catch (_) {} });
+  svg.addEventListener("pointermove", e => {
+    hover(svg, e);
+    if (drag && drag.svg === svg) {
+      const x = tAt(svg, e.clientX).x, lo = Math.max(geo.x0, Math.min(x, drag.x)), hi = Math.min(geo.x1, Math.max(x, drag.x));
+      svg._sel.setAttribute("x", lo); svg._sel.setAttribute("width", Math.max(0, hi - lo)); svg._sel.setAttribute("opacity", .12);
+    }
+  });
+  svg.addEventListener("pointerup", e => {
+    if (!drag) return;
+    const x = tAt(svg, e.clientX).x, lo = Math.max(geo.x0, Math.min(x, drag.x)), hi = Math.min(geo.x1, Math.max(x, drag.x));
+    drag = null;
+    const T = px => geo.v0 + (geo.v1 - geo.v0) * (px - geo.x0) / (geo.x1 - geo.x0);
+    if (hi - lo >= 8 && T(hi) - T(lo) >= 60) view = [Math.max(0, T(lo)), Math.min(END, T(hi))];   // (a click, or under a minute: no zoom)
+    render();
+  });
+  svg.addEventListener("pointerleave", () => { if (!drag) hideTip(); });
+}
+$("reset").onclick = () => { view = [0, END]; render(); };
+for (const id of ["bucket", "bands", "ascs"]) $(id).onchange = render;
+window.addEventListener("resize", render);
+render();
+</script></body></html>
+'@
 
 # "x|y|green" / "x|y|gray" (screen px) for UfPopup's answer, or nothing.
 function Format-Popup($r, [int]$ox, [int]$oy) {
@@ -1351,7 +1713,14 @@ function Handle([string]$text) {
             $sc = if ($p.Count -gt 5) { [int]$p[5] } else { 2 }
             try { @(Read-Counts $src $sc) } finally { $src.Dispose() }
         }
-        "chart" { [UfChart]::Draw($p[1], $p[2]) }
+        "chart" {
+            $res = [UfChart]::Draw($p[1], $p[2])
+            # (the interactive copy: only when asked for, and a failure there doesn't spoil the picture)
+            if ($res -eq "OK" -and $p.Count -ge 4 -and $p[3]) {
+                try { Write-ChartHtml $p[1] $p[3] } catch { $res = "OK (no html: $($_.Exception.Message))" }
+            }
+            $res
+        }
         "sum" {
             # a checksum per rectangle (x y w h x y w h ...): "8 hex digits ..."
             $out = for ($i = 1; $i + 3 -lt $p.Count; $i += 4) {

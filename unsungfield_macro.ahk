@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.9.5"
+VERSION    := "1.10"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1541,7 +1541,7 @@ Start() {
     rebGained := 0, lastReb := "", lastRebAt := 0, pendingReb := "", rateLog := [], ascLog := []
     phaseLog := [], nextPhase := 0, lowReads := 0, lowDayNext := 0, lowDayFloor := 0, lowDayCheck := false
     if phase != ""                       ; (the phase read before the start carries on)
-        phaseLog.Push([A_TickCount, SubStr(phase, 1, 1), phaseDay])
+        phaseLog.Push([A_TickCount, SubStr(phase, 1, 1), phaseDay, phaseNote])
     equipPending := cfg.equipOnStart
     lastGainAt := lastReadOk := lastBuyAt := activeSince := A_TickCount
     alertOn := Map(), nextDcCheck := 0, problems := Map(), sessionProblems := Map()
@@ -1612,7 +1612,7 @@ SaveSession() {
     for p in ascLog
         s .= "a " (p[1] - startTick) " " p[2] "`n"
     for p in phaseLog
-        s .= "d " (p[1] - startTick) " " p[2] " " (p[3] = "" ? "-" : p[3]) "`n"
+        s .= "d " (p[1] - startTick) " " p[2] " " (p[3] = "" ? "-" : p[3]) " " PhaseTypeTok(p) "`n"
     for k, n in sessionProblems
         s .= "p " n " " k "`n"
     try {
@@ -1639,8 +1639,8 @@ ResumeSession() {
                 r.Push([Integer(f[2]), Integer(f[3])])
             else if f[1] = "a" && f.Length = 3
                 a.Push([Integer(f[2]), Integer(f[3])])
-            else if f[1] = "d" && f.Length = 3 && RegExMatch(f[3], "^([DNE?]) (\d+|-)$", &dm)
-                d.Push([Integer(f[2]), dm[1], dm[2] = "-" ? "" : Integer(dm[2])])
+            else if f[1] = "d" && f.Length = 3 && RegExMatch(f[3], "^([DNE?]) (\d+|-)(?: (\S+))?$", &dm)
+                d.Push([Integer(f[2]), dm[1], dm[2] = "-" ? "" : Integer(dm[2]), dm[3] = "-" ? "" : StrReplace(dm[3], "_", " ")])
             else if f[1] = "p" && f.Length = 3
                 pr[f[3]] := Integer(f[2])
             else
@@ -1671,8 +1671,8 @@ ResumeSession() {
     ; (the gap while the macro was closed: phase unknown, then whatever it reads now)
     phaseLog := []
     for p in d
-        phaseLog.Push([startTick + p[1], p[2], p[3]])
-    phaseLog.Push([startTick + Integer(m["elapsed"]), "?", ""])
+        phaseLog.Push([startTick + p[1], p[2], p[3], p[4]])
+    phaseLog.Push([startTick + Integer(m["elapsed"]), "?", "", ""])
     sessionProblems := pr
     Log(Format("carried on with the last session ({} in, +{} ascensions; it was saved {} ago)"
         , Runtime(), ascGained, FmtDuration(age)))
@@ -3733,13 +3733,18 @@ CheckCounts() {
 ; rates drop), "NIGHT - <difficulty> ..." (spawns) or "ECLIPSE - ..." (an event in the
 ; day, with spawns). Read in dark mode (light mode misses it); the phase line has to
 ; sit under the "Day N" line at its left edge, so chat text can't pass for it. The
-; coloured difficulty word only reads now and then. (All 30 debug shots of 11/29,
-; dimmed by the tree and red-tinted ones too, gave the day and the phase.)
+; night type after it ("BLITZKRIEG", "EASY", "NIGHTMARE") is coloured and by
+; brightness sits on the dark mode's threshold, so the panel is read a second time
+; in the helper's "colour" mode (all hues alike): 28 of 28 debug shots of 11/29 gave
+; the type that way, where dark mode got the "Day N" line the colour read missed on
+; 3 red-tinted ones. Both reads together: day, phase and type on all of them.
 ReadPhase() {
     global phase, phaseNote, phaseDay, phaseSince, phaseSeen, lowReads, lowDayFloor, lowDayCheck
     if !Client(&cx, &cy, &cw, &ch)
         return false
     lines := Ocr(cx + cw * 0.008, cy + ch * 0.326, cw * 0.152, ch * 0.18, "dark", 2)
+    for l in Ocr(cx + cw * 0.008, cy + ch * 0.326, cw * 0.152, ch * 0.18, "colour", 2)
+        lines.Push(l)
     res := PhaseFromLines(lines)
     if !res {
         lowReads := 0
@@ -3769,15 +3774,18 @@ ReadPhase() {
         Trace(Format("phase: {} -> {} (day {}{})", phase = "" ? "unknown" : phase, res.phase, res.day, res.note != "" ? ", " res.note : ""))
         phaseSince := phase = "" ? 0 : A_TickCount
         phaseNote := ""
-    }
+    } else if res.note != "" && res.note != phaseNote && phaseNote != ""
+        Trace(Format("phase: {} type {} -> {}", phase, phaseNote, res.note))
     phase := res.phase, phaseDay := res.day
-    if res.note != ""
+    if res.note != ""                    ; (a read without the type keeps the one we had)
         phaseNote := res.note
-    PhaseMark(SubStr(phase, 1, 1), phaseDay)
+    PhaseMark(SubStr(phase, 1, 1), phaseDay, phaseNote)
     return true
 }
 
 ; {phase, day, note} from the OCR lines of the day panel, or "" when it isn't there.
+; note = the night type (NightType), "" if none read. Of several phase lines (the
+; dark and the colour read), the one that gave a type wins.
 PhaseFromLines(lines) {
     dayL := ""
     for l in lines
@@ -3785,19 +3793,40 @@ PhaseFromLines(lines) {
             dayL := l, day := Integer(m[1])
     if !dayL
         return ""
+    best := ""
     for l in lines {
         ; (case matters: "Day 75" is the header, "DAY" the phase)
         if l.y < dayL.y + dayL.h * 3 || Abs(l.x - dayL.x) > 40
             || !RegExMatch(l.text, "^\W*(DAY|NIGHT|NIGH|IGHT|ECLIPSE|ECLIP)\b\s*(.*)$", &m)
             continue
         p := SubStr(m[1], 1, 1) = "E" ? "Eclipse" : m[1] = "DAY" ? "Day" : "Night"
-        note := Trim(RegExReplace(m[2], "^[-–·•.\s]+"), " -–·•.")
-        return {phase: p, day: day, note: TitleCase(note)}
+        r := {phase: p, day: day, note: p = "Day" ? "" : NightType(m[2])}
+        if !best || best.note = "" && r.note != ""
+            best := r
     }
-    return ""
+    return best
 }
 
 TitleCase(s) => RegExReplace(s, "(\w+)", "$T1")
+
+; The night type from what follows "NIGHT -" / "ECLIPSE -" on the panel ("BLITZKRIEG",
+; "BRUTAL • DAWN", "DARKEST NIGHT - FOURTH", "ARtvlAGEDDON" as OCR read it): one of the
+; types seen in the game, allowing for OCR slips; else its first word; "" if none.
+NightType(rest) {
+    s := StrUpper(Trim(RegExReplace(rest, "^[-–·•.\s]+"), " -–·•."))
+    if s = ""
+        return ""
+    if InStr(s, "DARKEST")
+        return "Darkest Night"
+    RegExMatch(s, "^[A-Z0-9]+", &w)
+    word := w ? w[0] : ""
+    for t in ["Blitzkrieg", "Easy", "Normal", "Hard", "Brutal", "Nightmare", "Armageddon"] {
+        u := StrUpper(t)
+        if word = u || StrLen(word) >= 4 && Abs(StrLen(word) - StrLen(u)) <= 3 && Lev(word, u) <= Max(1, StrLen(u) // 3)
+            return t
+    }
+    return word = "" ? "" : TitleCase(StrLower(word))
+}
 
 ; Low-day restart: on a day below the start day (two panel reads in a row agreeing),
 ; in the day or an eclipse (MAIN MENU only works then), press MAIN MENU and walk the
@@ -3858,16 +3887,20 @@ FindMainMenu() {
     return ""
 }
 
-; A change of phase or day, for the chart (only while running, never twice the same).
-PhaseMark(code, day) {
+; A change of phase, day or night type, for the chart (only while running, never
+; twice the same). Entries: [tick, "D"/"N"/"E"/"?", day, night type].
+PhaseMark(code, day, type := "") {
     if !running
         return
-    if phaseLog.Length && phaseLog[phaseLog.Length][2] = code && phaseLog[phaseLog.Length][3] = day
+    if phaseLog.Length && (l := phaseLog[phaseLog.Length])[2] = code && l[3] = day && (l.Length >= 4 ? l[4] : "") = type
         return
-    phaseLog.Push([A_TickCount, code, day])
+    phaseLog.Push([A_TickCount, code, day, type])
     if phaseLog.Length > 3000
         phaseLog.RemoveAt(1)
 }
+
+; A phaseLog entry's night type as one word for the files ("Darkest_Night", "-" if none).
+PhaseTypeTok(p) => p.Length >= 4 && p[4] != "" ? StrReplace(p[4], " ", "_") : "-"
 
 ; For the status update: "Day 75 · Night (Blitzkrieg) · 3m 10s in".
 PhaseText() {
@@ -3966,8 +3999,10 @@ WriteChartData(path) {
         s .= "r " Round((p[1] - startTick) / 1000) " " p[2] "`n"
     for p in ascLog
         s .= "a " Round((p[1] - startTick) / 1000) " " p[2] "`n"
-    for p in phaseLog                    ; day / night bands
-        s .= "d " Round((p[1] - startTick) / 1000) " " p[2] " " p[3] "`n"
+    for p in phaseLog                    ; day / night bands (with the night type)
+        s .= "d " Round((p[1] - startTick) / 1000) " " p[2] " " (p[3] = "" ? "-" : p[3]) " " PhaseTypeTok(p) "`n"
+    ; (when the run began, as a local clock time, for the HTML chart's times of day)
+    s .= "start " FormatTime(DateAdd(A_Now, -Round((A_TickCount - startTick) / 1000), "Seconds"), "yyyy-MM-ddTHH:mm:ss") "`n"
     f := FileOpen(path, "w", "UTF-8-RAW")
     f.Write(s)
     f.Close()
@@ -4413,14 +4448,23 @@ SendReport(kind, extra := "") {
             shot := file
     }
     ; The rate chart needs a few minutes of readings first.
-    chart := "", data := ""
+    ; With it, chart.html: the same chart to open in a browser, hover and zoom
+    ; (a webhook message itself can't be interactive).
+    chart := "", data := "", html := ""
     if cfg.attachChart && (kind = "status" || kind = "ascend" || kind = "stop") && startTick && rateLog.Length >= 2 {
         data := WORK_DIR "\chart" n ".txt"
         file := WORK_DIR "\chart" n ".png"
+        page := WORK_DIR "\chart" n ".html"
         try {
             WriteChartData(data)
-            if InStr(Helper("chart", data, file), "OK") = 1
+            try FileDelete(page)
+            if InStr(r := Helper("chart", data, file, page), "OK") = 1 {
                 chart := file
+                if FileExist(page)
+                    html := page
+                else
+                    Trace("chart: no html (" Trim(r, " `r`n") ")")
+            }
         }
     }
     payload := WORK_DIR "\payload" n ".json"
@@ -4428,7 +4472,7 @@ SendReport(kind, extra := "") {
     body := live ? WORK_DIR "\body" n ".json" : ""
     try FileDelete(res)
     f := FileOpen(payload, "w", "UTF-8-RAW")
-    f.Write(BuildPayload(kind, shot != "", chart != "", extra, edit))
+    f.Write(BuildPayload(kind, shot != "", chart != "", extra, edit, html != ""))
     f.Close()
     if kind = "status"
         problems := Map()                ; listed in this one: start counting afresh
@@ -4444,6 +4488,8 @@ SendReport(kind, extra := "") {
         cmd .= ' -F "files[0]=@' shot ';type=image/jpeg;filename=status.jpg"'
     if chart != ""
         cmd .= ' -F "files[1]=@' chart ';type=image/png;filename=chart.png"'
+    if html != ""
+        cmd .= ' -F "files[2]=@' html ';type=text/html;filename=chart.html"'
     cmd .= ' "' url '" > "' res '"'
     try Run(A_ComSpec ' /c "' cmd '"', WORK_DIR, "Hide", &pid)
     catch as e {
@@ -4453,7 +4499,7 @@ SendReport(kind, extra := "") {
     Trace(Format("webhook {} queued: {}, screenshot {}, chart {}, curl pid {}", kind
         , edit ? "editing live message " liveMsgId : live ? "new live message" : "new message"
         , cfg.attachShot ? (shot != "" ? "ok" : "FAILED") : "off", cfg.attachChart ? (chart != "" ? "ok" : "none yet") : "off", pid))
-    posts.Push({pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body], start: A_TickCount
+    posts.Push({pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body, html], start: A_TickCount
         , live: live, edit: edit, body: body})
     SetTimer(CheckPosts, 300)
     lastSent := FormatTime(, "HH:mm:ss") " " kind " (sending)"
@@ -4549,7 +4595,7 @@ MessageId(body) {
     return RegExMatch(s, '(?:^|,)\s*"id"\s*:\s*"(\d+)"', &m) ? m[1] : ""
 }
 
-BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
+BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHtml := false) {
     static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
                        , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
@@ -4631,12 +4677,24 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     s .= ',"footer":{"text":"Unsungfield macro v' VERSION (edit ? "  ·  updates every " cfg.statusMin " min" : "") '"}'
     s .= ',"timestamp":' Json(FormatTime(A_NowUTC, "yyyy-MM-dd'T'HH:mm:ss'Z'")) '}'
     if hasChart
-        s .= ',{"title":"Rates this run","color":' color ',"image":{"url":"attachment://chart.png"}}'
+        s .= ',{"title":"Rates this run","color":' color
+            . (hasHtml ? ',"description":' Json("Open **chart.html** (attached) in your browser for the interactive version: hover for the numbers, drag to zoom, rebirths/min by phase.") : '')
+            . ',"image":{"url":"attachment://chart.png"}}'
     s .= ']'
     ; An edit keeps only the attachments listed: the new uploads (by their files[n] number).
-    if edit
-        s .= ',"attachments":[' (hasShot ? '{"id":0,"filename":"status.jpg"}' : '')
-            . (hasShot && hasChart ? ',' : '') (hasChart ? '{"id":1,"filename":"chart.png"}' : '') ']'
+    if edit {
+        att := []
+        if hasShot
+            att.Push('{"id":0,"filename":"status.jpg"}')
+        if hasChart
+            att.Push('{"id":1,"filename":"chart.png"}')
+        if hasHtml
+            att.Push('{"id":2,"filename":"chart.html"}')
+        a := ""
+        for x in att
+            a .= (A_Index > 1 ? "," : "") x
+        s .= ',"attachments":[' a ']'
+    }
     s .= '}'
     return s
 }
@@ -5038,6 +5096,7 @@ RunSelfTest() {
     FileAppend(Format("roblox log: {:-34} -> {} {}`n", "(read from the end)", st.where, st.place), "*")
     FileDelete(lf)
     FileAppend(BuildPayload("status", true, true, "", true) "`n", "*")
+    FileAppend(BuildPayload("status", true, true, "", true, true) "`n", "*")      ; (with chart.html)
     FileAppend(BuildPayload("alert", true, false, {title: "No new rebirths for 10 min", text: "stuck at 52"}) "`n", "*")
     FileAppend(BuildPayload("recovered", false, false, {title: "Back to normal", text: "Roblox closed - over"}) "`n", "*")
     FileAppend(BuildPayload("stop", false, true) "`n", "*")
@@ -5100,7 +5159,12 @@ RunSelfTest() {
               , [PanelLn("Day 78", 36, 494, 58, 18), PanelLn("DAY", 42, 626)]
               , [PanelLn("Day 75", 36, 494, 57, 18), PanelLn("NIGHT - DARKEST NIGHT - FOURTH", 42, 626)]
               , [PanelLn("Day 5 night soon", 36, 420), PanelLn("NIGHT is coming", 40, 440)]
-              , [PanelLn("Day 70", 36, 494, 57, 18), PanelLn("night - easy", 42, 626)]] {
+              , [PanelLn("Day 70", 36, 494, 57, 18), PanelLn("night - easy", 42, 626)]
+              , [PanelLn("Day 77", 36, 494, 58, 18), PanelLn("NIGHT -", 42, 658), PanelLn("NIGHT ARtvlAGEDDON", 42, 658)]
+              , [PanelLn("Day 71", 36, 494, 56, 18), PanelLn("ECLIPSE - ARMAGEDDON • DUSK VIOLET", 42, 626)]
+              , [PanelLn("Day 73", 36, 494, 58, 18), PanelLn("NIGHT - BRUTAL • DAWI", 42, 658)]
+              , [PanelLn("Day 66", 36, 494, 58, 18), PanelLn("NIGHT - NIGHTMARE NOOF", 42, 658)]
+              , [PanelLn("Day 76", 36, 494, 58, 18), PanelLn("NIGHT - EASY MIDNIGY", 42, 658)]] {
         r := PhaseFromLines(set)
         FileAppend(Format("day panel {}: {}`n", A_Index, r ? Format("day {} {} '{}'", r.day, r.phase, r.note) : "not read"), "*")
     }
