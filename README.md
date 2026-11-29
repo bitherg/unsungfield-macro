@@ -28,7 +28,14 @@ files or memory: it only presses keys and clicks the way you would.
   - A session summary when you stop.
 - **Alerts.** A pinged message if rebirths stop coming in, an ascension is long
   overdue, Roblox shows its "Disconnected" box, or the Roblox window closes. A "Back
-  to normal" message follows when it's fixed. It can also click Reconnect for you.
+  to normal" message follows when it's fixed.
+- **Reconnect and rejoin.** After a disconnect it clicks Reconnect, then clicks
+  through the game's menus into a new code-only Dawn of the Armageddon room starting
+  on day 15, and deploys. Because the save has to be loaded first, it takes this route:
+  STAY HERE, PLAY, slot 1 PLAY, BACK, SERVERS, NEW GAME, Dawn, CONTINUE, CODE ONLY,
+  day 15, START GAME, PLAY, slot 1 PLAY, DEPLOY. It also does this whenever it finds
+  itself on those menus while rebirths have stopped. The start day is `RejoinStartDay`
+  in the `[Alerts]` section of the `.ini`.
 - **Pause and resume.** F3 pauses. If you quit and restart within 10 minutes (for
   example to load an update), it carries on the same session, with the same runtime,
   rates and chart.
@@ -69,6 +76,7 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 | F3 | Pause / carry on. Paused time doesn't count against your rates. |
 | F4 | Send a Discord status update now. |
 | F6 | Save a position, after pressing a "Set" button in the window. |
+| F7 | Mark "something just went wrong" in the detailed log, with a screenshot. |
 
 ## Settings
 
@@ -84,7 +92,8 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 - **Extras.** Each alert, and each part of the status update, can be switched on or
   off here.
 - **Settings.** The tech tree key (default `k`), the delay after each click, how
-  often to read the counts, and manual positions if auto-detection ever misses.
+  often to read the counts, manual positions if auto-detection ever misses, and
+  the detailed debug log.
 
 To get a webhook URL in Discord, open your channel's settings, go to Integrations,
 then Webhooks, and create a new webhook. To get your user ID, turn on Developer Mode,
@@ -99,6 +108,7 @@ keeps them out of the repository.
 | --- | --- |
 | `unsungfield_macro.ini` | Your settings. **It holds your webhook URL, so don't share it.** |
 | `unsungfield_macro.log` | Today's log. Older days move to `logs\`, and the last 7 days are kept. |
+| `unsungfield_trace.log` | The detailed debug log (Settings tab): every decision, click, key press, pixel check and screen read, to the millisecond. At 20 MB it moves to `unsungfield_trace.old.log`. The webhook token, your user ID and your Windows user folder are blanked out, so it's safe to share. |
 | `debug\` | Screenshots taken when something goes wrong. The newest 30 are kept. |
 | `unsungfield_session.txt` | The running session, so a restart can carry on. |
 | `unsungfield_history.csv` | One line per run, used for the buy order comparison. |
@@ -106,16 +116,21 @@ keeps them out of the repository.
 ## Troubleshooting
 
 - **Something isn't clicked or found.** The log says what went wrong, and `debug\`
-  has a screenshot from that moment. The game's red rebirth/bleed flash and the
+  has a screenshot from that moment. For the full story, turn on the detailed
+  debug log, press F7 the moment you see the problem, and look around the
+  `MARK` line in `unsungfield_trace.log`. The game's red rebirth/bleed flash and the
   player list (Tab) are both handled, but new UI changes in the game can break the
   detection.
 - **The counts read wrong.** They come from the top-right "Ascension" panel, so keep
   the tech tree reachable with your tree key.
 - **Nothing happens on F1.** Roblox has to be open. The macro waits while another
   window is active.
-- **After a disconnect,** it clicks Reconnect, but it can't click through the game's
-  menu after rejoining yet. You'll get the "No new rebirths" alert so you know to
-  step in.
+- **Rejoining gets stuck on a menu.** Each step is in the log (`rejoin: title -> PLAY
+  (public server)` and so on). If a screen doesn't move on after 6 tries, a screenshot
+  goes to `debug\`. After 10 minutes it gives up, and the "No new rebirths" alert tells
+  you to step in. To check what it would click on your own screenshots, run
+  `AutoHotkey64.exe unsungfield_macro.ahk /menutest 1.png 2.png ...`, giving the
+  screenshots in the order the screens come up.
 
 ## Disclaimer
 
