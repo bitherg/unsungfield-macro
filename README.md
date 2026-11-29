@@ -103,7 +103,7 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 
 | Key | What it does |
 | --- | --- |
-| F1 | Start / stop. Stopping ends the session and sends the summary. |
+| F1 | Start / stop. If Roblox isn't open, starting opens Unsungfield (and, with "Reconnect, relaunch and rejoin" on, walks the menus into a room). Stopping ends the session and sends the summary. |
 | F2 | Quit (while Roblox or the macro's window is active). Start again within 10 minutes to carry on the same session. |
 | F3 | Pause / carry on. Paused time doesn't count against your rates. |
 | F4 | Send a Discord status update now. |
