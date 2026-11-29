@@ -38,7 +38,7 @@
 # Discord bot mode (started by the macro when a bot token is set):
 #   -Bot -Dir <work dir> -ParentPid <macro pid> -Channel <channel id> -Owner <user id>
 #   Stays connected to Discord's gateway and takes the button taps / slash commands
-#   (/status /screenshot /newroom /reloadroblox) from the owner only. Each one goes
+#   (/start /status /screenshot /newroom /reloadroblox) from the owner only. Each one goes
 #   to <Dir>\bot_cmds.txt as "command<TAB>application id<TAB>interaction token<TAB>user"
 #   for the macro, which does it and answers. The token is read from <Dir>\bot_auth.txt
 #   ("Authorization: Bot <token>", the file curl uses too), never from the command line.
@@ -82,10 +82,11 @@ if ($Bot) {
     $ua = "DiscordBot (https://github.com/bitherg/unsungfield-macro, 1.11)"
     $auth = @{ Authorization = "Bot $token" }
     # slash command -> the macro's name for it; the two that leave the game ask "are you sure?" first
-    $map = @{ "status" = "status"; "screenshot" = "shot"; "newroom" = "newroom"; "reloadroblox" = "reload" }
+    $map = @{ "start" = "start"; "status" = "status"; "screenshot" = "shot"; "newroom" = "newroom"; "reloadroblox" = "reload" }
     $sure = @{ "newroom" = "Make a new room? This leaves the room you're in: MAIN MENU, then the walk into a new room at the start day (only works in the day)."
                "reload"  = "Reload Roblox? This closes Roblox and relaunches it into a new room." }
     $slash = @(
+        @{ name = "start";        description = "Start the macro, or carry on if it's paused" },
         @{ name = "status";       description = "Send a status update now (screenshot and chart included)" },
         @{ name = "screenshot";   description = "Send a screenshot of the game now" },
         @{ name = "newroom";      description = "Leave this room: MAIN MENU, then a new room at the start day" },

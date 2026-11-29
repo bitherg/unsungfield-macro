@@ -118,11 +118,13 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 ### Control it from your phone (Discord bot)
 
 With a bot instead of a plain webhook, the messages come with buttons you can tap on
-your phone: **Status** (a status update now), **Screenshot**, **New room** (MAIN MENU,
-then a new room at the start day; in the day only) and **Reload Roblox** (close it and
-relaunch into a new room). The last two ask "are you sure?" first. The same four are
-slash commands: `/status`, `/screenshot`, `/newroom`, `/reloadroblox`. Only your
-Discord user ID (Discord page) is obeyed, and only while the macro is open on your PC.
+your phone: **Start / Resume** (start it, or carry on if it's paused), **Status** (a
+status update now), **Screenshot** (only while Roblox is the window in front),
+**New room** (MAIN MENU, then a new room at the start day; in the day only) and
+**Reload Roblox** (close it and relaunch into a new room). The last two ask "are you
+sure?" first. The same five are slash commands: `/start`, `/status`, `/screenshot`,
+`/newroom`, `/reloadroblox`. Only your Discord user ID (Discord page) is obeyed, and
+only while the macro is open on your PC (stopped is fine: Start works then).
 
 1. Go to https://discord.com/developers/applications, **New Application**, any name.
 2. **Bot** page: **Reset Token**, copy it, and paste it into the macro's Discord page
