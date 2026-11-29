@@ -25,6 +25,8 @@ files or memory: it only presses keys and clicks the way you would.
   - Rebirth and ascension rates, with a chart. The chart shades day (no spawns),
     night and eclipse, and marks each new in-game day.
   - The day number and whether it's day or night, read off the panel on the left.
+- **Low-day restart.** On a day below the rejoin start day, it waits for the day (or
+  an eclipse), presses MAIN MENU and walks the menus into a new room at the start day.
   - The time left to 100 ascensions.
   - What it's doing right now, and the problems it hit.
   - A session summary when you stop.
