@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.11.6"
+VERSION    := "1.11.7"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -535,6 +535,8 @@ BotTick() {
     if !BotOn() || !ValidUserId(cfg.userId) {
         if botPid && ProcessExist(botPid)
             ProcessClose(botPid)
+        if botPid || FileExist(WORK_DIR "\bot_auth.txt")
+            try FileDelete(WORK_DIR "\bot_auth.txt")    ; (no bot: no token lying around)
         botPid := 0
     } else {
         if botPid && ProcessExist(botPid) && cfg.botToken cfg.botChannel cfg.userId != tokenUsed
@@ -562,8 +564,13 @@ BotTick() {
     }
     loop parse text, "`n", "`r" {
         p := StrSplit(A_LoopField, "`t")
-        if p.Length >= 4 && p[4] = cfg.userId && RegExMatch(p[2], "^\d+$") && RegExMatch(p[3], "^[\w.-]+$")
+        ; (only your user ID, only the four commands, and ids / tokens that can't break out
+        ; of the curl line: nothing from Discord is ever run, only matched against these)
+        if p.Length >= 4 && ValidUserId(cfg.userId) && p[4] == cfg.userId && RegExMatch(p[1], "^(status|shot|newroom|reload)$")
+            && RegExMatch(p[2], "^\d{15,21}$") && RegExMatch(p[3], "^[\w.-]{20,}$")
             BotCommand(p[1], p[2], p[3])
+        else if A_LoopField != ""
+            Trace("discord: ignored a command line that isn't from you or isn't one of the four")
     }
 }
 
@@ -572,6 +579,8 @@ BotTick() {
 BotCommand(cmd, app, tok) {
     global pendingReport, pendingNewRoom
     Log("discord: '" cmd "' from your phone")
+    if cmd = "shot" && !WinActive(ROBLOX)
+        return BotReply(app, tok, "Roblox isn't the window in front on your PC, so no screenshot: it would show whatever is in front of it instead.")
     if cmd = "status" || cmd = "shot" {
         if running {
             pendingReport := cmd = "shot" ? "shot" : "status"
@@ -4719,7 +4728,11 @@ SendReport(kind, extra := "") {
         liveStale := false
     edit := live && liveMsgId != ""
     shot := ""
-    if (cfg.attachShot || kind = "shot") && Client(&cx, &cy, &cw, &ch) {
+    ; (only with Roblox in front: the capture is that patch of the screen, so another
+    ; window covering it, a browser or a chat, would go to Discord instead)
+    if (cfg.attachShot || kind = "shot") && !WinActive(ROBLOX)
+        Trace("screenshot left out: Roblox isn't the window in front (" ActiveWindowName() ")")
+    else if (cfg.attachShot || kind = "shot") && Client(&cx, &cy, &cw, &ch) {
         file := WORK_DIR "\shot" n ".jpg"     ; JPEG: much smaller than a PNG, so a quicker upload
         if InStr(Helper("shot", cx, cy, cw, ch, file, HdrBoosted() ? "1.6" : "1"), "OK") = 1
             shot := file
@@ -5066,6 +5079,7 @@ OnQuit(reason, *) {
         SendExitReport(reason)
     KeepAwake(false)
     StopHelper()
+    try FileDelete(WORK_DIR "\bot_auth.txt")   ; (the bot token's copy for curl: only while the macro runs)
 }
 
 ; While running, Windows mustn't sleep or turn the screen off: a dark or locked

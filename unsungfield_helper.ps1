@@ -113,7 +113,7 @@ if ($Bot) {
         if ($i.type -eq 2) { $cmd = $map[[string]$i.data.name] }                                   # slash command
         elseif ($i.type -eq 3 -and ([string]$i.data.custom_id) -like 'uf:*') { $cmd = ([string]$i.data.custom_id).Substring(3) }   # button
         if (-not $cmd) { return }
-        if ($Owner -and $user -ne $Owner) {
+        if (-not ($Owner -match '^\d{15,21}$') -or $user -ne $Owner) {               # (no owner set = nobody is obeyed)
             Send-Callback $i @{ type = 4; data = @{ content = "Only the macro's owner can use these."; flags = 64 } }
             return
         }
@@ -157,7 +157,7 @@ if ($Bot) {
             try { $m = [Text.Encoding]::UTF8.GetString($msg.ToArray()) | ConvertFrom-Json } catch { }
             $msg.SetLength(0)
             if (-not $m) { continue }
-            if ($m.s -ne $null) { $seq = $m.s }
+            if ($null -ne $m.s) { $seq = $m.s }
             if ($m.op -eq 10) {                                              # hello: start the heartbeat, identify
                 $interval = [int]$m.d.heartbeat_interval
                 $nextBeat = [DateTime]::UtcNow.AddMilliseconds($interval * (Get-Random -Minimum 0.1 -Maximum 0.9))
