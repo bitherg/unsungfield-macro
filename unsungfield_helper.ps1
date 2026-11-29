@@ -8,7 +8,7 @@
 #                                           light = dark text on a light background
 #                                     scale: upscale before reading (default 2)
 #        -> one line per OCR line: text|x|y|w|h   (screen px)
-#   shot <x> <y> <w> <h> <png path>    -> OK | ERROR <msg>
+#   shot <x> <y> <w> <h> <path>        -> OK | ERROR <msg>   (.jpg path = JPEG, else PNG)
 #   (Discord uploads are done by the macro itself, with curl.exe.)
 #   nodes <x> <y> <w> <h>              skill nodes of the tech tree in that rectangle
 #        -> one line per node: x|y|w|h|purple|gray   (its dark level box, screen px;
@@ -380,7 +380,6 @@ function Find-Nodes($src, [int]$ox, [int]$oy) {
 
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
-$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.IRandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
 
@@ -413,8 +412,6 @@ function New-Attr([double]$k, [double]$o) {
 # light: plain high-contrast grayscale (dark text on the light popup)
 $attrs = @{ dark = (New-Attr -6.0 2.5); light = (New-Attr 2.0 -0.6) }
 
-$tmp = Join-Path $env:TEMP ("unsungfield_ocr_" + $PID + ".png")
-
 function Read-Lines($src, [int]$ox, [int]$oy, [string]$mode, [int]$SCALE, [string]$debugPng, [switch]$Words) {
     if ($SCALE -lt 1) { $SCALE = 1 }
     $ia = $attrs[$mode]; if (-not $ia) { $ia = $attrs["dark"] }
@@ -424,16 +421,20 @@ function Read-Lines($src, [int]$ox, [int]$oy, [string]$mode, [int]$SCALE, [strin
     $rect = New-Object System.Drawing.Rectangle 0, 0, $dst.Width, $dst.Height
     $g.DrawImage($src, $rect, 0, 0, $src.Width, $src.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
     $g.Dispose()
-    $dst.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
     if ($debugPng) { $dst.Save($debugPng, [System.Drawing.Imaging.ImageFormat]::Png) }
+    # Handed to the OCR in memory as a BMP (no file, no compressing): the same
+    # pixels a PNG on disk would give it, only quicker.
+    $ms = New-Object System.IO.MemoryStream
+    $dst.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp)
     $dst.Dispose()
-
-    $file    = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($tmp)) ([Windows.Storage.StorageFile])
-    $stream  = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-    $bitmap  = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-    $result  = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-    $bitmap.Dispose(); $stream.Dispose()
+    $ms.Position = 0
+    $stream  = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($ms)
+    try {
+        $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $bitmap  = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $result  = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+        $bitmap.Dispose()
+    } finally { $stream.Dispose(); $ms.Dispose() }
 
     if ($Words) {
         foreach ($line in $result.Lines) {
@@ -511,6 +512,18 @@ function Read-Counts($src, [int]$scale) {
         $(if ($lbl.t -match '^(?i)REB') { "REBIRTHS " } else { "ASCENSIONS " }) + (& $fix $oa $pa) + "/" + (& $fix $ob $pb)
     }
     ($words | ForEach-Object { $_.t }) -join ' '
+}
+
+# Saves a screenshot: JPEG (quality 85) for a .jpg path, which is what Discord
+# gets (much smaller than a PNG), else PNG (debug\ shots: the pixel-colour
+# checks are tested on those, so they keep every pixel exact).
+function Save-Shot($bmp, [string]$path) {
+    if ($path -match '\.jpe?g$') {
+        $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+        $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
+        $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]85)
+        try { $bmp.Save($path, $codec, $ep) } finally { $ep.Dispose() }
+    } else { $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png) }
 }
 
 function Grab([int]$gx, [int]$gy, [int]$gw, [int]$gh) {
@@ -786,7 +799,7 @@ function Handle([string]$text) {
         }
         "shot" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
-            try { $src.Save($p[5], [System.Drawing.Imaging.ImageFormat]::Png); "OK" } finally { $src.Dispose() }
+            try { Save-Shot $src $p[5]; "OK" } finally { $src.Dispose() }
         }
         "nodes" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
@@ -843,7 +856,6 @@ if ($Server) {
         [System.Threading.Thread]::Sleep(5)
         if ((++$n % 200) -eq 0 -and $parent -and $parent.HasExited) { break }
     }
-    Remove-Item $tmp -ErrorAction SilentlyContinue
     exit
 }
 
@@ -860,5 +872,4 @@ if ($ImagePath) {
     elseif ($Counts) { Read-Counts $src $Scale }
     else { Read-Lines $src $X $Y $Mode $Scale $Debug }
     $src.Dispose()
-    Remove-Item $tmp -ErrorAction SilentlyContinue
 }
