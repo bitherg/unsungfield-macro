@@ -3134,6 +3134,7 @@ EquipWeaponBody() {
             break
         SetStatus("Auto attack: waiting for the hotbar to show (" A_Index " of 6)")
         Sleep 1500
+        CloseTree()                      ; (the tree's tabs cover the hotbar: it may have been open after all)
         slots := ReadHotbar()
     }
     if slots.Length < 3 {
