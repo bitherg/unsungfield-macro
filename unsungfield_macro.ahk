@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.4.3"
+VERSION    := "1.4.4"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1487,6 +1487,9 @@ Start() {
     ShowCounts()
     UpdateButtons()
     Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
+    if HdrOn()
+        Problem("Windows HDR is on: screen captures come out too bright (Discord screenshots), and colour checks"
+            . " like the Ascension node may miss - turn HDR off while macroing (Win+Alt+B)")
     if opening
         Log("Roblox isn't open - opening Unsungfield")
     SetStatus(opening ? "Opening Unsungfield" : "Running")
@@ -2282,6 +2285,27 @@ RobloxFrozen() {
     }
     since := 0
     return 2
+}
+
+; True when Windows HDR is on for a display. Screen captures (OCR, the pixel
+; colour checks, Discord screenshots) then come out washed out and too bright,
+; and colours like the purple Ascension node no longer match.
+HdrOn() {
+    np := 0, nm := 0
+    if DllCall("GetDisplayConfigBufferSizes", "uint", 2, "uint*", &np, "uint*", &nm)    ; (QDC_ONLY_ACTIVE_PATHS)
+        return false
+    paths := Buffer(np * 72, 0), modes := Buffer(nm * 64, 0)
+    if DllCall("QueryDisplayConfig", "uint", 2, "uint*", &np, "ptr", paths, "uint*", &nm, "ptr", modes, "ptr", 0)
+        return false
+    loop np {
+        o := (A_Index - 1) * 72          ; DISPLAYCONFIG_PATH_INFO; its target info starts at +20
+        info := Buffer(32, 0)            ; DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
+        NumPut("uint", 9, "uint", 32, info, 0)
+        NumPut("int64", NumGet(paths, o + 20, "int64"), "uint", NumGet(paths, o + 28, "uint"), info, 8)
+        if !DllCall("DisplayConfigGetDeviceInfo", "ptr", info) && (NumGet(info, 20, "uint") & 2)
+            return true
+    }
+    return false
 }
 
 ; ---------------------------------------------------------------- where Roblox is

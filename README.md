@@ -87,6 +87,11 @@ resolutions (or with Roblox in a smaller window) those may be missed. The positi
 you set with F6 are saved as a share of the Roblox window, so they stay right if the
 window moves. If something is missed, check the `debug` folder (see [Troubleshooting](#troubleshooting)).
 
+**Turn Windows HDR off** while it runs (Win+Alt+B toggles it). With HDR (or Auto HDR)
+on, screen captures come out washed out and too bright. That affects the Discord
+screenshots and what the macro reads: the purple Ascension node and the green tab
+colours no longer match. The macro logs a warning when it starts with HDR on.
+
 ## Setup
 
 1. Download `unsungfield_macro.ahk` and `unsungfield_helper.ps1` and **keep them in
