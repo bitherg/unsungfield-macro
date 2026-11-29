@@ -30,8 +30,12 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.1"
+VERSION    := "1.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
+; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
+; Opening this link starts Roblox in a public server of the game (relaunching).
+GAME_LINK  := "roblox://experiences/start?placeId=94376490993311"
+RELAUNCH_TRIES := 5
 INI        := A_ScriptDir "\unsungfield_macro.ini"
 LOG_FILE   := A_ScriptDir "\unsungfield_macro.log"
 HELPER_PS1 := A_ScriptDir "\unsungfield_helper.ps1"
@@ -65,8 +69,9 @@ OVERLAY_AREA := [0.006, 0.935, 0.235, 0.055]
 
 
 ; Window colours.
-TH := {bg: "14171C", card: "1E232B", line: "262C35", text: "D8DEE6", dim: "7D8794"
-     , accent: "4FB3CC", onAccent: "0B1820", good: "3DD68C", bad: "FF6B6B", stop: "E5484D"}
+TH := {bg: "14171C", side: "0F1216", card: "1C2129", field: "11151A", line: "29303A", text: "D8DEE6", dim: "7D8794"
+     , accent: "4FB3CC", accentHi: "6CC6DC", onAccent: "0B1820", good: "3DD68C", bad: "FF6B6B", warn: "E5B84F"
+     , stop: "E5484D", stopHi: "F06368", lineHi: "36404C", navOn: "1C222B", navHi: "171C23"}
 
 ; The ascension tree: name, position (from a 2000-wide screenshot, only used to
 ; draw the order editor) and the skill it hangs off.
@@ -233,6 +238,7 @@ lockCheckNow := false     ; check the game's Ctrl mouse lock is off on the next 
 traceDepth := 0           ; nesting of the steps in the detailed log
 ignoreInputBefore := 0    ; your mouse / keyboard input before this (the F1 / F3 press) doesn't hold the macro up
 userHold   := false       ; holding off: you're using the mouse / keyboard
+rl         := NewRelaunch() ; Roblox gone (closed, crashed, frozen, server shut down) and relaunching it
 
 ; `AutoHotkey.exe unsungfield_macro.ahk /test` checks the parsing and exits.
 if A_Args.Length && A_Args[1] = "/test" {
@@ -256,6 +262,10 @@ StartHelper()                       ; loading Windows OCR takes a few seconds
 OnExit(OnQuit)
 SetTimer(UpdateRuntime, 1000)
 SetTimer(WatchUserInput, 250)
+A_TrayMenu.Insert("1&", "Show the window", ShowMainWindow)
+A_TrayMenu.Insert("2&")
+A_TrayMenu.Default := "Show the window"
+A_IconTip := "Unsungfield macro " VERSION
 
 F1::ToggleRun()
 F3::TogglePause()
@@ -384,214 +394,435 @@ WebhookUrl(path := "", query := "") {
 ValidUserId(id) => RegExMatch(id, "^\d{15,21}$")
 
 ; ================================================================ window
-; Dark, flat layout: a header, page buttons, and custom ON/OFF switches and
-; buttons (plain text controls) so nothing falls back to the grey Windows look.
+; Two windows. Stopped: the settings, with a sidebar of pages on the left and
+; the page on the right. Running: a small dashboard (counts, rates, what it's
+; doing, stop / pause) instead, with a button that opens the settings again.
+; Everything is drawn with plain text controls (custom switches and buttons),
+; so nothing falls back to the grey Windows look.
 
 BuildGui() {
-    win := Gui(, "Unsungfield Macro " VERSION)
+    win := Gui("-MaximizeBox", "Unsungfield Macro " VERSION)
     win.BackColor := TH.bg
     win.MarginX := 0, win.MarginY := 0
     win.SetFont("s10 c" TH.text, "Segoe UI")
-    win.OnEvent("Close", (*) => ExitApp())
+    win.OnEvent("Close", (*) => running ? HideSettings() : ExitApp())
     ui.win := win
-    ui.pages := Map()
-    pg := ""
+    ui.pages := Map(), ui.navItems := Map(), ui.hoverOf := Map(), ui.hand := Map()
+    L := {pg: "", y: 0, bg: TH.bg, card: "", cardY: 0}   ; the page being built and where the next row goes
+    CX := 218, CW := 444                 ; the page's left edge and width (the sidebar is 0..190)
 
     Reg(ctrl) {
-        ui.pages[pg].Push(ctrl)
+        if L.pg != ""
+            ui.pages[L.pg].Push(ctrl)
         return ctrl
     }
     Txt(opts, text := "", font := "") {
-        c := Reg(win.Add("Text", opts " Background" TH.bg, text))
+        c := Reg(win.Add("Text", opts " Background" L.bg, text))
         if font != ""
             c.SetFont(font)
         return c
     }
-    Caption(y, text) => Txt("x20 y" y " w440 h18", text, "s8 bold c" TH.dim)
-    Btn(opts, text, fn, accent := false) {
-        b := Reg(win.Add("Text", opts " Center 0x200 Background" (accent ? TH.accent : TH.line), text))
-        b.SetFont(accent ? "s10 bold c" TH.onAccent : "s10 norm c" TH.text)
-        b.OnEvent("Click", fn)
-        return b
+    ; A page: its title and a line about what it's for.
+    Page(name, title, sub) {
+        L.pg := name, L.bg := TH.bg, ui.pages[name] := []
+        Txt(Format("x{} y22 w{} h34", CX, CW), title, "s16 bold cFFFFFF")
+        Txt(Format("x{} y58 w{} h20", CX, CW), sub, "s9 c" TH.dim)
+        L.y := 98
     }
-    Input(x, y, w, value, opts := "") {
-        Reg(win.Add("Text", Format("x{} y{} w{} h32 Background{}", x, y, w, TH.card)))
-        e := Reg(win.Add("Edit", Format("x{} y{} w{} r1 -E0x200 Background{} c{} {}", x + 10, y + 6, w - 20, TH.card, TH.text, opts), value))
+    ; A card: the rows after it go inside, until CardEnd sizes it.
+    Card(caption := "") {
+        if caption != "" {
+            Txt(Format("x{} y{} w{} h18", CX + 2, L.y, CW), StrUpper(caption), "s8 bold c" TH.dim)
+            L.y += 22
+        }
+        L.card := Reg(win.Add("Text", Format("x{} y{} w{} h10 Background{}", CX, L.y, CW, TH.card)))
+        L.cardY := L.y, L.bg := TH.card, L.y += 8
+    }
+    CardEnd() {
+        L.y += 8
+        L.card.Move(, , , L.y - L.cardY)
+        L.bg := TH.bg, L.y += 18
+    }
+    Hint(text, lines := 1) {
+        Txt(Format("x{} y{} w{} h{}", CX + 16, L.y - 6, CW - 32, 17 * lines), text, "s8 c" TH.dim)
+        L.y += 17 * lines
+    }
+    Toggle(label, value, note := "", noteLines := 1) {
+        t := UiToggle(win, CX + 16, L.y, CW - 32, label, value, L.bg)
+        Reg(t.lbl), Reg(t.pill)
+        L.y += 36
+        if note != ""
+            Hint(note, noteLines)
+        return t
+    }
+    ; An edit box on a darker field.
+    Field(x, y, w, value, opts := "") {
+        Reg(win.Add("Text", Format("x{} y{} w{} h30 Background{}", x, y, w, TH.field)))
+        e := Reg(win.Add("Edit", Format("x{} y{} w{} r1 -E0x200 Background{} c{} {}", x + 10, y + 6, w - 20, TH.field, TH.text, opts), value))
         e.OnEvent("Change", SaveSettings)
         e.OnEvent("LoseFocus", ShowValuesInUse)
         return e
     }
-    Toggle(y, label, value, labelW := 340) {
-        t := UiToggle(win, y, label, value, labelW)
-        Reg(t.lbl), Reg(t.pill)
+    NumRow(label, value, note := "", opts := "Number Right") {
+        Txt(Format("x{} y{} w{} h32 0x200", CX + 16, L.y, CW - 140), label)
+        e := Field(CX + CW - 112, L.y + 1, 96, value, opts)
+        L.y += 36
+        if note != ""
+            Hint(note)
+        return e
+    }
+    ; A label, then a box the width of the card under it.
+    TextRow(label, value, opts := "") {
+        Txt(Format("x{} y{} w{} h20", CX + 16, L.y, CW - 32), label, "s9 c" TH.dim)
+        e := Field(CX + 16, L.y + 22, CW - 32, value, opts)
+        L.y += 60
+        return e
+    }
+    Btn(opts, text, fn, accent := false) {
+        b := Reg(win.Add("Text", opts " Center 0x200 Background" (accent ? TH.accent : TH.line), text))
+        b.SetFont(accent ? "s10 bold c" TH.onAccent : "s10 norm c" TH.text)
+        b.OnEvent("Click", fn)
+        Hoverable([b], accent ? TH.accent : TH.line, accent ? TH.accentHi : TH.lineHi)
+        return b
+    }
+    ; A row of buttons across the page: [text, function, accent?] each.
+    Buttons(specs*) {
+        gap := 10, w := (CW - gap * (specs.Length - 1)) // specs.Length, x := CX
+        for s in specs {
+            Btn(Format("x{} y{} w{} h38", x, L.y, w), s[1], s[2], s.Length > 2 && s[3])
+            x += w + gap
+        }
+        L.y += 50
+    }
+    ; Text on the left of a card row, small buttons on its right: [text, function] each.
+    PosRow(buttons*) {
+        bw := buttons.Length > 1 ? 72 : 100, x := CX + CW - 16 - buttons.Length * (bw + 8) + 8
+        t := Txt(Format("x{} y{} w{} h30 0x200", CX + 16, L.y, x - CX - 24))
+        for b in buttons {
+            Btn(Format("x{} y{} w{} h30", x, L.y, bw), b[1], b[2])
+            x += bw + 8
+        }
+        L.y += 38
         return t
     }
-    NumRow(y, label, value) {
-        Txt("x20 y" y " w340 h32 0x200", label)
-        return Input(370, y, 90, value, "Number Right")
-    }
-    Card(x, y, caption) {
-        Reg(win.Add("Text", Format("x{} y{} w214 h66 Background{}", x, y, TH.card)))
-        c := Reg(win.Add("Text", Format("x{} y{} w190 h16 Background{}", x + 14, y + 10, TH.card), caption))
-        c.SetFont("s8 bold c" TH.dim)
-        v := Reg(win.Add("Text", Format("x{} y{} w190 h28 Background{}", x + 14, y + 28, TH.card), "-"))
-        v.SetFont("s14 bold c" TH.text)
+    Stat(x, y, w, caption) {
+        Reg(win.Add("Text", Format("x{} y{} w{} h70 Background{}", x, y, w, TH.card)))
+        Reg(win.Add("Text", Format("x{} y{} w{} h16 Background{}", x + 16, y + 11, w - 32, TH.card), caption)).SetFont("s8 bold c" TH.dim)
+        v := Reg(win.Add("Text", Format("x{} y{} w{} h30 Background{}", x + 16, y + 29, w - 32, TH.card), "-"))
+        v.SetFont("s15 bold c" TH.text)
         return v
     }
 
-    ; ---- header and page buttons (always visible)
-    win.Add("Text", "x20 y16 w260 h30 Background" TH.bg, "UNSUNGFIELD").SetFont("s15 bold cFFFFFF")
-    ui.state := win.Add("Text", "x280 y22 w180 h22 Right Background" TH.bg, "")
-    ui.nav := Map(), ui.navBar := Map()
-    x := 20
-    tabW := Map("Main", 58, "Upgrades", 90, "Attack", 72, "Webhook", 86, "Extras", 64, "Settings", 70)
-    for name in ["Main", "Upgrades", "Attack", "Webhook", "Extras", "Settings"] {
-        w := tabW[name]                     ; six tabs in 440 px: as wide as their names
-        n := win.Add("Text", Format("x{} y58 w{} h30 0x200 Background{}", x, w - 4, TH.bg), name)
-        n.OnEvent("Click", ShowPage.Bind(name))
-        ui.nav[name] := n
-        ui.navBar[name] := win.Add("Text", Format("x{} y88 w{} h3 Background{}", x, StrLen(name) * 9, TH.accent))
-        ui.pages[name] := []
-        x += w
+    ; ---- sidebar (always visible)
+    win.Add("Text", "x0 y0 w190 h716 Background" TH.side)
+    win.Add("Text", "x24 y24 w150 h28 Background" TH.side, "UNSUNGFIELD").SetFont("s14 bold cFFFFFF")
+    win.Add("Text", "x24 y52 w150 h18 Background" TH.side, "macro v" VERSION).SetFont("s8 c" TH.dim)
+    ui.state := win.Add("Text", "x24 y78 w150 h20 Background" TH.side)
+    ny := 120
+    for nd in [["Ascend", 0xE80F], ["Upgrades", 0xE74A], ["Attack", 0xE945], ["Discord", 0xE715]
+             , ["Updates", 0xE9D9], ["Alerts", 0xE7BA], ["Advanced", 0xE713]] {
+        name := nd[1]
+        bg := win.Add("Text", Format("x0 y{} w190 h40 Background{}", ny, TH.side))
+        bar := win.Add("Text", Format("x0 y{} w3 h40 Background{}", ny, TH.accent))
+        ic := win.Add("Text", Format("x24 y{} w24 h40 0x200 Background{}", ny, TH.side), Chr(nd[2]))
+        ic.SetFont("s11 c" TH.dim, "Segoe MDL2 Assets")
+        lb := win.Add("Text", Format("x56 y{} w120 h40 0x200 Background{}", ny, TH.side), name == "Updates" ? "Status updates" : name)
+        for c in [bg, ic, lb]
+            c.OnEvent("Click", ShowPage.Bind(name))
+        ui.navItems[name] := {bar: bar, ic: ic, lb: lb, grp: Hoverable([bg, ic, lb], TH.side, TH.navHi)}
+        ny += 42
     }
-    win.Add("Text", "x0 y91 w480 h1 Background" TH.line)
+    ui.startBtn := win.Add("Text", "x16 y604 w158 h46 Center 0x200 Background" TH.accent)
+    ui.startBtn.OnEvent("Click", (*) => ToggleRun())
+    ui.startGrp := Hoverable([ui.startBtn], TH.accent, TH.accentHi)
+    q := win.Add("Text", "x16 y658 w158 h36 Center 0x200 Background" TH.line, "QUIT  ·  F2")
+    q.SetFont("s9 bold c" TH.text)
+    q.OnEvent("Click", (*) => ExitApp())
+    Hoverable([q], TH.line, TH.lineHi)
 
-    ; ---- Main
-    pg := "Main"
-    ui.reb     := Card(20, 110, "REBIRTHS")
-    ui.asc     := Card(246, 110, "ASCENSIONS")
-    ui.session := Card(20, 186, "THIS SESSION")
-    ui.upg     := Card(246, 186, "UPGRADES BOUGHT")
-    ui.runtime := Card(20, 262, "RUNTIME")
-    ui.sent    := Card(246, 262, "LAST MESSAGE")
-    ui.auto    := Toggle(348, "Auto ascend when the game allows it", cfg.autoAscend)
-    ui.clickMs := NumRow(390, "Click Ascend every (ms)", cfg.clickMs)
+    ; ---- Ascend
+    Page("Ascend", "Ascend", "Your counts, this session, and auto ascend.")
+    ui.reb     := Stat(CX, 98, 217, "REBIRTHS")
+    ui.asc     := Stat(CX + 227, 98, 217, "ASCENSIONS")
+    ui.session := Stat(CX, 178, 217, "THIS SESSION")
+    ui.upg     := Stat(CX + 227, 178, 217, "UPGRADES BOUGHT")
+    ui.runtime := Stat(CX, 258, 217, "RUNTIME")
+    ui.sent    := Stat(CX + 227, 258, 217, "LAST DISCORD MESSAGE")
+    ui.sent.SetFont("s10 bold")
+    L.y := 350
+    Card("Auto ascend")
+    ui.auto    := Toggle("Ascend as soon as the game allows it", cfg.autoAscend)
+    ui.clickMs := NumRow("Click Ascend every (ms)", cfg.clickMs, "Opens the tree on ASCENSION and double-clicks the node's button.")
+    CardEnd()
 
     ; ---- Upgrades
-    pg := "Upgrades"
-    ui.autoUpg   := Toggle(110, "Upgrade the ascension tree for me", cfg.autoUpgrade)
-    ui.skipBroke := Toggle(150, "Skip skills I can't afford yet", cfg.skipBroke)
-    ui.upgSec    := NumRow(190, "Look for upgrades every (seconds)", cfg.upgradeSec)
-    Caption(240, "BUY ORDER")
-    Reg(win.Add("Text", "x20 y262 w440 h132 Background" TH.card))
-    ui.orderText := Reg(win.Add("Text", "x34 y274 w412 h110 Background" TH.card))
-    Btn("x20 y408 w270 h38", "Edit order on the tree", (*) => OpenTreeEditor(), true)
-    Btn("x300 y408 w160 h38", "Forget positions", (*) => ForgetTree())
+    Page("Upgrades", "Upgrades", "Buys ascension-tree skills in your order.")
+    Card("Auto upgrade")
+    ui.autoUpg   := Toggle("Upgrade the ascension tree for me", cfg.autoUpgrade)
+    ui.skipBroke := Toggle("Skip skills I can't afford yet", cfg.skipBroke, "Off: waits for each step in turn, saving up for it.")
+    ui.upgSec    := NumRow("Look for upgrades every (seconds)", cfg.upgradeSec)
+    CardEnd()
+    Card("Buy order")
+    ui.orderText := Txt(Format("x{} y{} w{} h150", CX + 16, L.y, CW - 32))
+    L.y += 150
+    CardEnd()
+    Buttons(["Edit order on the tree", (*) => OpenTreeEditor(), true], ["Forget positions", (*) => ForgetTree()])
 
     ; ---- Attack
-    pg := "Attack"
-    ui.autoAtk := Toggle(106, "Auto attack (hold, drag onto Remote Shop)", cfg.autoAttack)
-    ui.equipStart := Toggle(140, "Equip the weapon when starting", cfg.equipOnStart)
-    Caption(180, "WEAPONS, BY NAME  (FIRST = PREFERRED, COMMA BETWEEN)")
-    ui.weapons := Input(20, 200, 440, cfg.weapons)
-    ui.atkMin  := NumRow(242, "Redo it every (minutes)", cfg.attackMin)
-    ui.wpnMin  := NumRow(280, "Check the weapon every (min, 0 = off)", cfg.weaponCheckMin)
-    Caption(324, "REMOTE SHOP BUTTON")
-    ui.shopPos := Txt("x20 y344 w260 h30 0x200")
-    Btn("x290 y344 w170 h30", "Set", (*) => ArmCapture("shop"))
-    Txt("x20 y382 w440 h100", "Finds these weapons on the hotbar by name, wherever they are. If none "
-        . "of them is equipped it presses the first one's slot key. Then it holds the mouse on the "
-        . "game, drags onto Remote Shop and lets go there so the weapon keeps swinging. In between, "
-        . "the weapon check redoes all that early if the weapon was put away (say, after dying). "
-        . "Set: hover over Remote Shop in Roblox and press F6.", "s9 c" TH.dim)
-    Btn("x20 y490 w440 h36", "Try it now", (*) => TryAttack())
+    Page("Attack", "Auto attack", "Keeps your weapon swinging without clicking.")
+    Card("Auto attack")
+    ui.autoAtk    := Toggle("Auto attack", cfg.autoAttack, "Holds the mouse on the game and lets go over Remote Shop, so it keeps swinging.")
+    ui.equipStart := Toggle("Equip the weapon when starting", cfg.equipOnStart)
+    ui.atkMin     := NumRow("Redo it every (minutes)", cfg.attackMin)
+    ui.wpnMin     := NumRow("Check the weapon every (minutes)", cfg.weaponCheckMin, "Redoes it early if the weapon was put away (say, after dying). 0 = off.")
+    CardEnd()
+    Card("Weapons")
+    ui.weapons := TextRow("By name, first = preferred, a comma between them", cfg.weapons)
+    CardEnd()
+    Card("Remote Shop button")
+    ui.shopPos := PosRow(["Set", (*) => ArmCapture("shop")])
+    Hint("Press Set, hover over Remote Shop in Roblox, then press F6.")
+    CardEnd()
+    Buttons(["Try it now", (*) => TryAttack()])
 
-    ; ---- Webhook
-    pg := "Webhook"
-    Caption(110, "DISCORD WEBHOOK URL")
-    ui.url := Input(20, 130, 440, cfg.webhook)
-    ui.urlStatus := Txt("x20 y166 w440 h20", "", "s9")
-    Caption(194, "YOUR DISCORD USER ID  (FOR PINGS)")
-    ui.userId := Input(20, 214, 440, cfg.userId, "Number")
-    ui.notifyAsc := Toggle(250, "Message me when I ascend", cfg.notifyAscend)
-    ui.ping      := Toggle(282, "Ping me in that message", cfg.pingAscend)
-    ui.startStop := Toggle(314, "Message me on start / stop", cfg.notifyStartStop)
-    ui.shot      := Toggle(346, "Attach a screenshot", cfg.attachShot)
-    ui.chart     := Toggle(378, "Attach a rebirth / ascension rate chart", cfg.attachChart)
-    ui.statusMin := NumRow(412, "Status update every (min, 0 = off)", cfg.statusMin)
-    Btn("x20 y452 w214 h34", "Send test", (*) => SendTest())
-    Btn("x246 y452 w214 h34", "Send status now  ·  F4", (*) => RequestStatus())
+    ; ---- Discord
+    Page("Discord", "Discord", "Messages to a channel through a webhook.")
+    Card("Webhook")
+    ui.url       := TextRow("Webhook URL (for a thread, add ?thread_id=<id> at the end)", cfg.webhook)
+    ui.urlStatus := Txt(Format("x{} y{} w{} h18", CX + 16, L.y - 4, CW - 32), "", "s9")
+    L.y += 18
+    ui.userId    := TextRow("Your Discord user ID, for pings", cfg.userId, "Number")
+    Hint("Developer Mode on, then right-click your name, Copy User ID.")
+    CardEnd()
+    Card("Messages")
+    ui.notifyAsc := Toggle("Message me when I ascend", cfg.notifyAscend)
+    ui.ping      := Toggle("Ping me in that message", cfg.pingAscend)
+    ui.startStop := Toggle("Message me on start / stop", cfg.notifyStartStop)
+    CardEnd()
+    Buttons(["Send test", (*) => SendTest()], ["Send status now  ·  F4", (*) => RequestStatus()])
 
-    ; ---- Extras: alerts, and what goes in the status update
-    pg := "Extras"
-    Caption(102, "ALERTS  ·  NEW MESSAGES, THEN 'BACK TO NORMAL' WHEN IT'S OVER")
-    ui.alStuck    := Toggle(120, "No new rebirths (stuck)", cfg.alertStuck)
-    ui.stallMin   := NumRow(152, "Stuck after (minutes)", cfg.stallMin)
-    ui.overdue    := Toggle(188, "Ascension long overdue", cfg.ascOverdue)
-    ui.alDc       := Toggle(218, "Roblox's 'Disconnected' box", cfg.alertDc)
-    ui.rejoin     := Toggle(248, "Reconnect, rejoin a Dawn room on day", cfg.autoRejoin, 270)
-    ui.rejoinDay  := Input(296, 247, 84, cfg.rejoinDay, "Number Right")
-    ui.alClosed   := Toggle(278, "Roblox window closed", cfg.alertClosed)
-    ui.pingAlerts := Toggle(308, "Ping me in alerts", cfg.pingAlerts)
-    Caption(346, "STATUS UPDATES")
-    ui.live    := Toggle(364, "One live message, edited in place", cfg.liveStatus)
-    ui.eta     := Toggle(394, "Time left to 100 ascensions / next one", cfg.showEta)
-    ui.doing   := Toggle(424, "What it's doing + buy order progress", cfg.showDoing)
-    ui.weapon  := Toggle(454, "Weapon + last auto attack", cfg.showWeapon)
-    ui.probs   := Toggle(484, "Problems since the last update", cfg.showProblems)
-    ui.summary := Toggle(514, "Session summary in the stop message", cfg.stopSummary)
+    ; ---- Status updates
+    Page("Updates", "Status updates", "A regular message with how the run is going.")
+    Card("Status updates")
+    ui.statusMin := NumRow("Send one every (minutes, 0 = off)", cfg.statusMin)
+    ui.live      := Toggle("One live message, edited in place", cfg.liveStatus)
+    ui.shot      := Toggle("Attach a screenshot", cfg.attachShot)
+    ui.chart     := Toggle("Attach a rebirth / ascension rate chart", cfg.attachChart)
+    CardEnd()
+    Card("What they show")
+    ui.eta     := Toggle("Time left to 100 ascensions / next one", cfg.showEta)
+    ui.doing   := Toggle("What it's doing + buy order progress", cfg.showDoing)
+    ui.weapon  := Toggle("Weapon + last auto attack", cfg.showWeapon)
+    ui.probs   := Toggle("Problems since the last update", cfg.showProblems)
+    ui.summary := Toggle("Session summary in the stop message", cfg.stopSummary)
+    CardEnd()
 
-    ; ---- Settings
-    pg := "Settings"
-    Txt("x20 y110 w340 h32 0x200", "Tech tree key")
-    ui.key := Input(370, 110, 90, cfg.key, "Limit1 Center")
-    ui.delay := NumRow(150, "Wait after each key / click (ms)", cfg.delay)
-    ui.readSec := NumRow(190, "Read the counts every (seconds)", cfg.readSec)
-    Caption(244, "MANUAL POSITIONS")
-    Txt("x20 y264 w440 h36", "Only if auto-detect keeps missing: press Set, hover over it in Roblox, press F6.", "s9 c" TH.dim)
-    ui.btnPos := Txt("x20 y308 w260 h30 0x200")
-    Btn("x290 y308 w80 h30", "Set", (*) => ArmCapture("btn"))
-    Btn("x380 y308 w80 h30", "Auto", (*) => ResetPos("btn"))
-    ui.nodePos := Txt("x20 y346 w260 h30 0x200")
-    Btn("x290 y346 w80 h30", "Set", (*) => ArmCapture("node"))
-    Btn("x380 y346 w80 h30", "Auto", (*) => ResetPos("node"))
-    ui.showBar := Toggle(400, "Show what it's doing in a corner of Roblox", cfg.showBar)
-    ui.trace   := Toggle(436, "Detailed debug log (for finding bugs)", cfg.trace)
-    Btn("x20 y476 w214 h32", "Open detailed log", (*) => OpenTrace())
-    Btn("x246 y476 w214 h32", "Mark a problem  ·  F7", (*) => MarkTrace())
-    Txt("x20 y514 w440 h40", "unsungfield_trace.log, next to the script. Safe to share: the webhook "
-        . "token and your user ID are blanked out. Saw something go wrong? Press F7 right away.", "s9 c" TH.dim)
+    ; ---- Alerts
+    Page("Alerts", "Alerts and recovery", "New messages when something's wrong, 'Back to normal' when it's over.")
+    Card("Alerts")
+    ui.alStuck    := Toggle("No new rebirths (stuck)", cfg.alertStuck)
+    ui.stallMin   := NumRow("Stuck after (minutes)", cfg.stallMin)
+    ui.overdue    := Toggle("Ascension long overdue", cfg.ascOverdue)
+    ui.alDc       := Toggle("Roblox's 'Disconnected' box (and rejoin results)", cfg.alertDc)
+    ui.alClosed   := Toggle("Roblox closed or frozen", cfg.alertClosed)
+    ui.pingAlerts := Toggle("Ping me in alerts", cfg.pingAlerts)
+    CardEnd()
+    Card("Recovery")
+    ui.rejoin    := Toggle("Reconnect, relaunch and rejoin", cfg.autoRejoin
+        , "Clicks Reconnect; relaunches Roblox if it closes, crashes or freezes; then walks the menus into a new code-only Dawn room.", 2)
+    ui.rejoinDay := NumRow("Start day of the new room", cfg.rejoinDay)
+    CardEnd()
 
-    ; ---- bottom (always visible)
-    win.Add("Text", "x0 y560 w480 h1 Background" TH.line)
-    ui.startBtn := win.Add("Text", "x20 y576 w300 h44 Center 0x200 Background" TH.accent)
-    ui.startBtn.OnEvent("Click", (*) => ToggleRun())
-    q := win.Add("Text", "x330 y576 w130 h44 Center 0x200 Background" TH.line, "QUIT  ·  F2")
-    q.SetFont("s10 bold c" TH.text)
-    q.OnEvent("Click", (*) => ExitApp())
-    ; what it's doing right now: a coloured stripe (green = upgrading, purple =
-    ; ascending, ...) next to the current step
-    win.Add("Text", "x20 y632 w440 h34 Background" TH.card)
-    ui.actStripe := win.Add("Text", "x20 y632 w6 h34 Background" TH.dim)
-    ui.status := win.Add("Text", "x38 y632 w416 h34 0x200 Background" TH.card, "Ready. Open Roblox, then press F1.")
+    ; ---- Advanced
+    Page("Advanced", "Advanced", "Keys, timing, manual positions and the debug log.")
+    Card("Game")
+    ui.key     := NumRow("Tech tree key", cfg.key, , "Limit1 Center")
+    ui.delay   := NumRow("Wait after each key / click (ms)", cfg.delay)
+    ui.readSec := NumRow("Read the counts every (seconds)", cfg.readSec)
+    CardEnd()
+    Card("Manual positions")
+    Hint("Only if auto-detect keeps missing: press Set, hover over it in Roblox, press F6.")
+    L.y += 4
+    ui.btnPos  := PosRow(["Set", (*) => ArmCapture("btn")], ["Auto", (*) => ResetPos("btn")])
+    ui.nodePos := PosRow(["Set", (*) => ArmCapture("node")], ["Auto", (*) => ResetPos("node")])
+    CardEnd()
+    Card("Display and log")
+    ui.showBar := Toggle("Show what it's doing in a corner of Roblox", cfg.showBar)
+    ui.trace   := Toggle("Detailed debug log (for finding bugs)", cfg.trace
+        , "unsungfield_trace.log, next to the script. Saw something go wrong? Press F7 right away.")
+    CardEnd()
+    Buttons(["Open detailed log", (*) => OpenTrace()], ["Mark a problem  ·  F7", (*) => MarkTrace()])
+
+    ; ---- status bar (always visible): a coloured stripe (green = upgrading,
+    ; purple = ascending, ...) next to the current step
+    L.pg := "", L.bg := TH.card
+    win.Add("Text", Format("x{} y664 w{} h36 Background{}", CX, CW, TH.card))
+    ui.actStripe := win.Add("Text", Format("x{} y664 w4 h36 Background{}", CX, TH.dim))
+    ui.status := win.Add("Text", Format("x{} y664 w{} h36 0x200 Background{}", CX + 16, CW - 24, TH.card), "Ready. Open Roblox, then press F1.")
     ui.status.SetFont("s9 c" TH.text)
-    win.Add("Text", "x0 y676 w480 h1 Background" TH.bg)
 
-    ShowPage("Main")
+    ; the hand cursor and hover shades on everything clickable
+    OnMessage(0x0200, GuiMouseMove)      ; WM_MOUSEMOVE
+    OnMessage(0x0020, GuiSetCursor)      ; WM_SETCURSOR
+    BuildDash()
+    ShowPage("Ascend")
     ShowWebhookStatus()
     ShowPositions()
     ShowOrder()
     UpdateButtons()
+    win.Show("w" CX + CW + 28 " h716 Hide")
 }
+
+; The dashboard while running: counts, rates, what it's doing, and the controls.
+BuildDash() {
+    d := Gui("-MaximizeBox", "Unsungfield " VERSION)
+    d.BackColor := TH.bg
+    d.MarginX := 0, d.MarginY := 0
+    d.SetFont("s10 c" TH.text, "Segoe UI")
+    d.OnEvent("Close", (*) => ExitApp())
+    ui.dash := d
+    Tile(x, y, w, h, caption, big := true) {
+        d.Add("Text", Format("x{} y{} w{} h{} Background{}", x, y, w, h, TH.card))
+        d.Add("Text", Format("x{} y{} w{} h16 Background{}", x + 14, y + 10, w - 28, TH.card), caption).SetFont("s8 bold c" TH.dim)
+        v := d.Add("Text", Format("x{} y{} w{} h{} Background{}", x + 14, y + 27, w - 28, big ? 30 : 22, TH.card), "-")
+        v.SetFont(big ? "s15 bold c" TH.text : "s11 bold c" TH.text)
+        return v
+    }
+    ui.dState := d.Add("Text", "x20 y18 w280 h22 Background" TH.bg)
+    g := d.Add("Text", "x346 y12 w34 h32 Center 0x200 Background" TH.bg, Chr(0xE713))
+    g.SetFont("s12 c" TH.dim, "Segoe MDL2 Assets")
+    g.OnEvent("Click", ShowSettings)
+    Hoverable([g], TH.bg, TH.lineHi)
+    ui.dReb := Tile(20, 52, 175, 84, "REBIRTHS")
+    ui.dRebSub := d.Add("Text", "x34 y111 w147 h18 Background" TH.card)
+    ui.dRebSub.SetFont("s8 c" TH.dim)
+    ui.dAsc := Tile(205, 52, 175, 84, "ASCENSIONS")
+    ui.dAscSub := d.Add("Text", "x219 y111 w147 h18 Background" TH.card)
+    ui.dAscSub.SetFont("s8 c" TH.dim)
+    ui.dSession := Tile(20, 146, 113, 60, "SESSION", false)
+    ui.dNext    := Tile(143, 146, 114, 60, "NEXT ASCEND", false)
+    ui.dUpg     := Tile(267, 146, 113, 60, "UPGRADES", false)
+    d.Add("Text", "x20 y216 w360 h54 Background" TH.card)
+    ui.dStripe := d.Add("Text", "x20 y216 w4 h54 Background" TH.dim)
+    ui.dStatus := d.Add("Text", "x36 y225 w336 h40 Background" TH.card, "-")      ; (two lines: long steps wrap)
+    ui.dStatus.SetFont("s9 c" TH.text)
+    ui.dStop := d.Add("Text", "x20 y282 w175 h42 Center 0x200 Background" TH.stop, "STOP  ·  F1")
+    ui.dStop.SetFont("s10 bold cFFFFFF")
+    ui.dStop.OnEvent("Click", (*) => ToggleRun())
+    Hoverable([ui.dStop], TH.stop, TH.stopHi)
+    ui.dPause := d.Add("Text", "x205 y282 w175 h42 Center 0x200 Background" TH.line, "PAUSE  ·  F3")
+    ui.dPause.SetFont("s10 bold c" TH.text)
+    ui.dPause.OnEvent("Click", (*) => TogglePause())
+    Hoverable([ui.dPause], TH.line, TH.lineHi)
+    ui.dSent := d.Add("Text", "x20 y334 w360 h18 Background" TH.bg)
+    ui.dSent.SetFont("s8 c" TH.dim)
+    d.Show("w400 h362 Hide")
+}
+
+; Running: the dashboard instead of the settings (not taking the focus off Roblox).
+ShowDash() {
+    ui.win.Hide()
+    UpdateDash()
+    ui.dash.Show("NoActivate")
+}
+
+; The gear on the dashboard: the settings, on top.
+ShowSettings(*) => ui.win.Show()
+
+; Closing the settings while running: back to the dashboard.
+HideSettings() {
+    ui.win.Hide()
+    if running
+        ui.dash.Show("NoActivate")
+}
+
+; Stopped: the settings again (not taking the focus off Roblox).
+ShowStopped() {
+    ui.dash.Hide()
+    ui.win.Show(WinActive(ROBLOX) ? "NoActivate" : "")
+}
+
+; Tray menu: brings back whichever window fits.
+ShowMainWindow(*) => running ? ui.dash.Show() : ui.win.Show()
 
 ShowPage(name, *) {
     for page, list in ui.pages
         for c in list
             c.Visible := page = name
-    for page, n in ui.nav {
-        n.SetFont(page = name ? "bold cFFFFFF" : "norm c" TH.dim)
-        ui.navBar[page].Visible := page = name
+    for page, n in ui.navItems {
+        on := page = name
+        n.bar.Visible := on
+        n.lb.SetFont(on ? "bold cFFFFFF" : "norm c" TH.dim)
+        n.ic.SetFont("c" (on ? TH.accent : TH.dim))
+        n.grp.normal := on ? TH.navOn : TH.side
+        PaintGroup(n.grp, false)
+    }
+}
+
+; Hover shades: the controls of one button change colour together while the
+; mouse is on any of them (and get the hand cursor). Returns the group, whose
+; .normal can change later (the selected page, START / STOP).
+Hoverable(ctrls, normal, hi) {
+    g := {ctrls: ctrls, normal: normal, hi: hi}
+    for c in ctrls
+        ui.hoverOf[c.Hwnd] := g, ui.hand[c.Hwnd] := true
+    return g
+}
+
+PaintGroup(g, hover) {
+    for c in g.ctrls {
+        c.Opt("+Background" (hover ? g.hi : g.normal))
+        c.Redraw()
+    }
+}
+
+GuiMouseMove(wParam, lParam, msg, hwnd) {
+    if !ui.HasProp("hoverOf")
+        return
+    g := ui.hoverOf.Has(hwnd) ? ui.hoverOf[hwnd] : ""
+    cur := ui.HasProp("hoverCur") ? ui.hoverCur : ""
+    if IsObject(g) && IsObject(cur) && g == cur
+        return
+    if IsObject(cur)
+        PaintGroup(cur, false)
+    ui.hoverCur := g
+    if IsObject(g) {
+        PaintGroup(g, true)
+        SetTimer(HoverLeft, 100)
+    }
+}
+
+; The mouse left the hovered button (no message comes for that): unshade it.
+HoverLeft() {
+    if !IsObject(g := ui.hoverCur) {
+        SetTimer(HoverLeft, 0)
+        return
+    }
+    MouseGetPos(, , , &h, 2)
+    for c in g.ctrls
+        if c.Hwnd = h
+            return
+    PaintGroup(g, false)
+    ui.hoverCur := ""
+    SetTimer(HoverLeft, 0)
+}
+
+GuiSetCursor(wParam, lParam, msg, hwnd) {
+    if ui.HasProp("hand") && ui.hand.Has(wParam) {
+        DllCall("SetCursor", "ptr", DllCall("LoadCursor", "ptr", 0, "ptr", 32649, "ptr"))   ; IDC_HAND
+        return true
     }
 }
 
 ; An ON/OFF switch: a label and a pill, both clickable.
 class UiToggle {
-    __New(win, y, label, value, labelW := 340) {
+    __New(win, x, y, w, label, value, bg) {
         this.on := value ? 1 : 0
-        this.lbl := win.Add("Text", "x20 y" y " w" labelW " h30 0x200 Background" TH.bg, label)
-        this.pill := win.Add("Text", "x396 y" (y + 2) " w64 h26 Center 0x200", "")
+        this.lbl := win.Add("Text", Format("x{} y{} w{} h30 0x200 Background{}", x, y, w - 80, bg), label)
+        this.pill := win.Add("Text", Format("x{} y{} w60 h26 Center 0x200", x + w - 60, y + 2), "")
         this.lbl.OnEvent("Click", (*) => this.Flip())
         this.pill.OnEvent("Click", (*) => this.Flip())
+        ui.hand[this.lbl.Hwnd] := true, ui.hand[this.pill.Hwnd] := true
         this.Paint()
     }
     Value {
@@ -608,7 +839,7 @@ class UiToggle {
     }
     Paint() {
         this.pill.Opt("+Background" (this.on ? TH.accent : TH.line))
-        this.pill.SetFont(this.on ? "s9 bold c" TH.onAccent : "s9 bold c" TH.dim)
+        this.pill.SetFont(this.on ? "s8 bold c" TH.onAccent : "s8 bold c" TH.dim)
         this.pill.Text := this.on ? "ON" : "OFF"
     }
 }
@@ -616,22 +847,22 @@ class UiToggle {
 ShowWebhookStatus() {
     if cfg.webhook = "" {
         ui.urlStatus.SetFont("c" TH.dim)
-        ui.urlStatus.Value := "Paste a webhook URL to get messages on your phone"
+        ui.urlStatus.Value := "Paste a webhook URL to get messages on your phone."
     } else if ValidWebhook(cfg.webhook) {
         ui.urlStatus.SetFont("c" TH.good)
-        ui.urlStatus.Value := "Webhook looks good"
+        ui.urlStatus.Value := Chr(0x2713) " Webhook looks good" (InStr(cfg.webhook, "thread_id") ? " (posts in a thread)" : "")
     } else {
         ui.urlStatus.SetFont("c" TH.bad)
-        ui.urlStatus.Value := "That isn't a Discord webhook URL"
+        ui.urlStatus.Value := "That isn't a Discord webhook URL."
     }
 }
 
 ; Positions as a share of the Roblox window ("7.3% across, 76.3% down").
 ShowPositions() {
     W(what, none) => cfg.%what "X"% = "" ? none : Format("{:.1f}% across, {:.1f}% down", cfg.%what "X"% * 100, cfg.%what "Y"% * 100)
-    ui.btnPos.Value  := "Popup button:  " W("btn", "Auto")
-    ui.nodePos.Value := "Ascension node:  " W("node", "Auto")
-    ui.shopPos.Value := "Remote Shop:  " W("shop", "not set")
+    ui.btnPos.Value  := "Popup button:  " W("btn", "auto")
+    ui.nodePos.Value := "Ascension node:  " W("node", "auto")
+    ui.shopPos.Value := W("shop", "Not set yet")
 }
 
 ShowCounts() {
@@ -641,22 +872,63 @@ ShowCounts() {
     }
     ui.session.Value := "+" ascGained " ascension" (ascGained = 1 ? "" : "s")
     ui.upg.Value := upgrades
+    UpdateDash()
+}
+
+; The last Discord message, in both windows.
+ShowLastSent() {
+    ui.sent.Value := lastSent
+    SetText(ui.dSent, "Last Discord message: " lastSent)
 }
 
 UpdateButtons() {
-    ui.startBtn.Opt("+Background" (running ? TH.stop : TH.accent))
     ui.startBtn.SetFont("s11 bold c" (running ? "FFFFFF" : TH.onAccent))
     ui.startBtn.Text := running ? "STOP  ·  F1" : "START  ·  F1"
-    ui.state.SetFont("s9 bold c" (!running ? TH.dim : paused ? "E5B84F" : TH.good))
-    ui.state.Text := !running ? "●  STOPPED" : paused ? "●  PAUSED  ·  F3" : "●  RUNNING"
+    ui.startGrp.normal := running ? TH.stop : TH.accent, ui.startGrp.hi := running ? TH.stopHi : TH.accentHi
+    PaintGroup(ui.startGrp, false)
+    ui.state.SetFont("s9 bold c" (!running ? TH.dim : paused ? TH.warn : TH.good))
+    ui.state.Text := !running ? "●  STOPPED" : paused ? "●  PAUSED" : "●  RUNNING"
+    ui.dPause.Text := paused ? "CARRY ON  ·  F3" : "PAUSE  ·  F3"
+    UpdateDash()
 }
 
 UpdateRuntime() {
     ui.runtime.Value := Runtime()
+    UpdateDash()
 }
 
-; Shows what the macro is doing: in the window's bar and (while running) in a
-; small bar at the top of the Roblox screen. The colour says what kind of step.
+SetText(ctl, v) {
+    if ctl.Value != v
+        ctl.Value := v
+}
+
+; The dashboard's numbers (every second while it shows).
+UpdateDash() {
+    if !ui.HasProp("dash") || !running
+        return
+    static wasPaused := ""
+    SetText(ui.dState, (paused ? "●  PAUSED" : "●  RUNNING") "   " Runtime())
+    if paused != wasPaused               ; (a new font every second would flicker)
+        ui.dState.SetFont("s9 bold c" (paused ? TH.warn : TH.good)), wasPaused := paused
+    r := Rates()
+    if IsObject(counts) {
+        SetText(ui.dReb, counts.reb " / " counts.rebMax)
+        SetText(ui.dAsc, counts.asc " / " counts.ascMax)
+    }
+    SetText(ui.dRebSub, r.rebMin = "" ? "rate after the first minute" : FmtRate(r.rebMin) " / min  ·  +" rebGained " this run")
+    SetText(ui.dAscSub, r.perAsc = "" ? "time per ascension: -" : FmtDuration(r.perAsc) " per ascension")
+    SetText(ui.dSession, "+" ascGained " asc")
+    nxt := "-"
+    if r.perAsc != "" && ascLog.Length {
+        due := r.perAsc - (A_TickCount - ascLog[ascLog.Length][1]) / 1000
+        nxt := due > 0 ? "~" FmtDuration(due) : "any moment"
+    }
+    SetText(ui.dNext, nxt)
+    SetText(ui.dUpg, upgrades)
+}
+
+; Shows what the macro is doing: in both windows, the tray icon's tip and (while
+; running) a small bar over Roblox. The colour says what kind of step.
 SetStatus(msg) {
     global activity
     static last := ""
@@ -670,6 +942,10 @@ SetStatus(msg) {
     ui.status.Value := msg
     ui.actStripe.Opt("+Background" color)
     ui.actStripe.Redraw()
+    ui.dStatus.Value := msg
+    ui.dStripe.Opt("+Background" color)
+    ui.dStripe.Redraw()
+    A_IconTip := SubStr("Unsungfield: " msg, 1, 127)
     ShowOverlay(msg, color)
 }
 
@@ -1059,7 +1335,7 @@ Start() {
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
     global rj, dcSeen, menuCheckNow, lockCheckNow
-    global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold
+    global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold, rl
     if running
         return
     SaveSettings()
@@ -1094,6 +1370,7 @@ Start() {
     counts := "", hotbarAt := "", lastPassAt := 0, passTried := Map(), brokeCost := "", curNodes := [], revealTried := false
     nextStatus := A_TickCount + cfg.statusMin * 60000
     ignoreInputBefore := A_TickCount, userHold := false    ; (pressing F1 isn't "using the PC")
+    rl := NewRelaunch()
     KeepAwake(true)
     resumed := ResumeSession()           ; restarted within 10 min: same session
     TraceHeader(resumed ? "STARTED AGAIN (same session)" : "STARTED")
@@ -1102,6 +1379,7 @@ Start() {
     UpdateButtons()
     Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
     SetStatus("Running")
+    ShowDash()
     WinActivate(ROBLOX)
     SetTimer(Tick, -300)
 }
@@ -1121,6 +1399,7 @@ Stop() {
     try FileDelete(SESSION_FILE)          ; F1 ends the session...
     RecordRun()                           ; ...and it goes into the history
     SetStatus("Stopped")
+    ShowStopped()
     if cfg.notifyStartStop && ValidWebhook(cfg.webhook)
         SetTimer(SendStopReport, -100)
 }
@@ -1386,14 +1665,33 @@ Tick() {
     if win != lastWin
         Trace("roblox window: " win), lastWin := win
     if !WinExist(ROBLOX) {
-        SetStatus("Roblox isn't open - waiting")
+        SetStatus(cfg.autoRejoin ? "Roblox isn't open" : "Roblox isn't open - waiting")
         acting := true
-        try CheckAlerts(true)
-        finally acting := false
+        try {
+            CheckAlerts(true)
+            RelaunchStep()
+        } finally acting := false
+        SetTimer(Tick, -2000)
+        return
+    }
+    if rl.gone                           ; it's back (relaunched, or opened by you)
+        RobloxBack()
+    ; "Not Responding" for 2 minutes: close it, so it gets relaunched.
+    if cfg.autoRejoin && (fr := RobloxFrozen()) {
+        if fr = 2 {
+            acting := true
+            try CloseRoblox("it was frozen ('Not Responding') for 2 minutes")
+            finally acting := false
+        }
         SetTimer(Tick, -2000)
         return
     }
     if !WinActive(ROBLOX) {
+        ; Just relaunched and you're away: bring the game to the front so it can carry on.
+        if rl.active && A_TimeIdlePhysical > 60000 {
+            try WinActivate(ROBLOX)
+            Trace("relaunch: brought the new Roblox window to the front")
+        }
         activeSince := A_TickCount          ; you're using the PC: the alert clocks wait too
         SetStatus("Waiting for Roblox to be the active window")
         SetTimer(Tick, -1000)
@@ -1565,7 +1863,9 @@ CheckAlerts(robloxGone := false) {
     now := A_TickCount
     if cfg.alertClosed
         SetAlert("closed", robloxGone, "Roblox closed"
-            , "The Roblox window is gone (closed or crashed). The macro is waiting for it to come back.")
+            , "The Roblox window is gone (" (rl.why != "" ? rl.why : "closed or crashed") "). "
+            . (cfg.autoRejoin ? "The macro relaunches it in a minute and goes back into a new room."
+                              : "The macro is waiting for it to come back."))
     if robloxGone
         return
     if upgrades != lastUpg
@@ -1661,13 +1961,15 @@ DisconnectShown() {
     if !Client(&cx, &cy, &cw, &ch)
         return false
     sc := TraceScope("DisconnectShown")
-    text := "", btn := ""
+    text := "", btn := "", leave := ""
     for l in Ocr(cx + cw * 0.25, cy + ch * 0.2, cw * 0.5, ch * 0.6, "dark", 1) {
         text .= l.text "`n"
         if RegExMatch(l.text, "i)^\W*Reconnect\W*$")
             btn := l
+        else if RegExMatch(l.text, "i)^\W*(Leave|OK)\W*$")
+            leave := l
     }
-    if !RegExMatch(text, "i)\bDisconnected\b|Error\s*Code|\bReconnect\b|lost connection|kicked")
+    if !RegExMatch(text, "i)\bDisconnected\b|Error\s*Code|\bReconnect\b|lost connection|kicked|shut\s*down")
         return sc.Ret(false)
     Trace("disconnect words seen; Reconnect button " (IsObject(btn) ? "at " btn.x "," btn.y : "not found") "; text: " text)
     sc.Ret(true)
@@ -1677,8 +1979,124 @@ DisconnectShown() {
         SetStatus("Disconnected - clicking Reconnect")
         ClickAt(btn.x + btn.w // 2, btn.y + btn.h // 2)
         StartRejoin("clicked Reconnect", 15000)     ; the menus come up once the game has loaded
+    } else if cfg.autoRejoin && !IsObject(btn) && IsObject(leave) && A_TickCount >= nextReconnect {
+        ; No Reconnect (the server shut down, say): Leave closes Roblox, and
+        ; RelaunchStep opens the game again.
+        nextReconnect := A_TickCount + 60000
+        ClickLeave(leave)
     }
     return true
+}
+
+; The Disconnected box without a Reconnect button: Leave, then relaunch.
+ClickLeave(l) {
+    global rl
+    Problem("disconnected with no Reconnect button (did the server shut down?): clicking " Trim(l.text) " - Roblox will be relaunched")
+    SetStatus("Disconnected, no Reconnect - leaving, Roblox will be relaunched")
+    rl.why := "the server shut down or dropped you (no Reconnect button)", rl.active := true
+    ClickAt(l.x + l.w // 2, l.y + l.h // 2)
+}
+
+; ================================================================ relaunch
+; Roblox gone (closed, crashed, frozen and closed, or left after the server
+; shut down): with "Reconnect, relaunch and rejoin" on, the game is opened again
+; from its link a minute later, and the menu walk (RejoinStep) takes it into a
+; new room. Up to RELAUNCH_TRIES tries, 5 minutes apart; a rejoin that gets back
+; into the game starts the count over.
+
+NewRelaunch() => ({gone: 0, tries: 0, next: 0, launchedAt: 0, active: false, why: "", gaveUp: false})
+
+RelaunchStep() {
+    global rl
+    if !cfg.autoRejoin
+        return
+    now := A_TickCount
+    if !rl.gone {
+        rl.gone := now
+        Log("Roblox is gone" (rl.why != "" ? " (" rl.why ")" : "") " - relaunching it in a minute")
+    }
+    if rl.tries >= RELAUNCH_TRIES && now >= rl.next {
+        SetStatus("Roblox is gone - gave up relaunching it after " RELAUNCH_TRIES " tries")
+        if !rl.gaveUp {
+            rl.gaveUp := true
+            Problem("relaunch: gave up after " RELAUNCH_TRIES " tries")
+            SetAlert("relaunch", true, "Couldn't relaunch Roblox"
+                , "Tried " RELAUNCH_TRIES " times, 5 minutes apart, and the game never got going again. Over to you.")
+        }
+        return
+    }
+    ; Still starting up (no window yet), or stuck that way.
+    if ProcessExist("RobloxPlayerBeta.exe") {
+        if now - Max(rl.gone, rl.launchedAt) > 300000
+            CloseRoblox("it was running without a window for 5 minutes")
+        else
+            SetStatus("Roblox is starting...")
+        return
+    }
+    wait := Max(rl.gone + 60000, rl.next) - now
+    if wait > 0 {
+        SetStatus(Format("Roblox isn't open - relaunching it in {} s", Ceil(wait / 1000)))
+        return
+    }
+    rl.tries++, rl.next := now + 300000, rl.launchedAt := now, rl.active := true
+    Problem(Format("relaunching Roblox (try {} of {})", rl.tries, RELAUNCH_TRIES))
+    SetStatus(Format("Relaunching Roblox (try {} of {})", rl.tries, RELAUNCH_TRIES))
+    try Run(GAME_LINK)
+    catch as e
+        Problem("relaunch: couldn't open the game's link: " e.Message)
+}
+
+; The Roblox window is there again: after a relaunch, walk the menus into a room.
+RobloxBack() {
+    global rl
+    Log("Roblox is open again" (rl.launchedAt ? Format(" ({} after the relaunch)", FmtDuration((A_TickCount - rl.launchedAt) / 1000)) : ""))
+    rl.gone := 0
+    if rl.active && cfg.autoRejoin && !rj.on
+        StartRejoin("Roblox was relaunched", 20000)     ; the game takes a while to load
+}
+
+; Back in the game after a relaunch (or any rejoin): the tries start over.
+RelaunchDone() {
+    global rl
+    if rl.gaveUp
+        SetAlert("relaunch", false)
+    rl := NewRelaunch()
+}
+
+; Closes Roblox (frozen, stuck, or a Reconnect that keeps failing), so that
+; RelaunchStep opens it again a minute later.
+CloseRoblox(why) {
+    global rl
+    Problem("closing Roblox: " why)
+    SetStatus("Closing Roblox: " why)
+    rl.why := why, rl.active := true
+    loop 5 {
+        if !ProcessExist("RobloxPlayerBeta.exe")
+            break
+        ProcessClose("RobloxPlayerBeta.exe")
+        Sleep 500
+    }
+    rl.gone := A_TickCount               ; the minute's wait starts now
+}
+
+; Windows' own "Not Responding" test on the Roblox window: 1 while it's hung
+; (for under 2 minutes), 2 once it has been hung for 2 minutes straight, else 0.
+RobloxFrozen() {
+    static since := 0
+    if !(hwnd := WinExist(ROBLOX)) || !DllCall("IsHungAppWindow", "ptr", hwnd) {
+        since := 0
+        return 0
+    }
+    if !since {
+        since := A_TickCount
+        Log("Roblox isn't responding")
+    }
+    if A_TickCount - since < 120000 {
+        SetStatus("Roblox isn't responding (" (A_TickCount - since) // 1000 " s) - closing it at 2 min")
+        return 1
+    }
+    since := 0
+    return 2
 }
 
 ; ================================================================ rejoin
@@ -1695,7 +2113,7 @@ DisconnectShown() {
 ; same step again. MenuPlan decides, RejoinStep clicks.
 
 NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phaseMiss: 0, loaded: false
-    , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay})
+    , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay, dcSince: 0})
 
 ; The game's own mouse lock (toggled with Ctrl, like Roblox's shift-lock) holds
 ; the cursor in the middle of the window: no click reaches a button and the
@@ -1781,6 +2199,7 @@ EndRejoin(ok, msg) {
     }
     SetStatus("Rejoined - back to playing")
     ReportRejoin(true, msg)
+    RelaunchDone()
     ; Back in play: look at everything again from scratch.
     activeSince := A_TickCount           ; the stuck alert's clock starts over
     popupBtn := "", ascTab := "", nextRead := 0
@@ -1808,8 +2227,12 @@ RejoinStep() {
     now := A_TickCount
     if now < rj.next
         return
-    if now - rj.start > 600000
-        return EndRejoin(false, "gave up after 10 minutes in the menus - over to you")
+    if now - rj.start > 600000 {
+        if !cfg.autoRejoin
+            return EndRejoin(false, "gave up after 10 minutes in the menus - over to you")
+        EndRejoin(false, "gave up after 10 minutes in the menus - relaunching Roblox")
+        return CloseRoblox("10 minutes in the menus without getting back into the game")
+    }
     sc := TraceScope("RejoinStep", Format("phase '{}' loaded {} deployed {}", rj.phase, rj.loaded, rj.deployed))
     p := MenuPlan(MenuLines(), rj)
     if p.kind = "" {
@@ -1846,11 +2269,27 @@ RejoinStep() {
         return sc.Ret("not green")
     }
     if p.kind = "disconnected" {
+        rj.dcSince := rj.dcSince ? rj.dcSince : now
+        if now - rj.dcSince > 300000 {
+            EndRejoin(false, "Reconnect hasn't worked for 5 minutes - relaunching Roblox")
+            CloseRoblox("Reconnect hasn't worked for 5 minutes")
+            return sc.Ret("closing Roblox to relaunch it")
+        }
         if now < nextReconnect {
             rj.next := now + 2000
             return sc.Ret("Reconnect clicked less than a minute ago")
         }
         nextReconnect := now + 60000
+    }
+    if p.kind = "shut down" {             ; Leave: Roblox closes, RelaunchStep opens it again
+        if now < nextReconnect {
+            rj.next := now + 2000
+            return sc.Ret("Leave clicked less than a minute ago")
+        }
+        nextReconnect := now + 60000
+        EndRejoin(false, "the server is gone (no Reconnect button) - leaving and relaunching Roblox")
+        ClickLeave({text: "Leave", x: p.x, y: p.y, w: 0, h: 0})
+        return sc.Ret("left: Roblox will be relaunched")
     }
     Log("rejoin: " p.kind " -> " p.what)
     SetStatus("Rejoining - " p.kind ": " p.what)
@@ -1909,8 +2348,11 @@ MenuPlan(lines, st) {
     F(re, ok := "") => MLine(lines, re, ok)
 
     ; Roblox's own box (lost connection / kicked)
-    if (r := F("i)^\W*Reconnect\W*$")) && F("i)Disconnected|Error\s*Code|lost connection|kicked")
+    if (r := F("i)^\W*Reconnect\W*$")) && F("i)Disconnected|Error\s*Code|lost connection|kicked|shut\s*down")
         return Act("disconnected", MidX(r), MidY(r), "Reconnect", 15000)
+    ; ...and the same box with no Reconnect button (the server shut down): Leave
+    if (b := F("i)^\W*(Leave|OK)\W*$")) && F("i)Disconnected|Error\s*Code|lost connection|kicked|shut\s*down")
+        return Act("shut down", MidX(b), MidY(b), "Leave (no Reconnect button)", 5000)
 
     ; "This server is far ahead" (joined a server far past day 1)
     if F("i)server\s*is\s*far\s*ahead") || F("i)^MOVE\s*TO\s*A\s*FRESH") {
@@ -2975,7 +3417,7 @@ SendReport(kind, extra := "") {
         , live: live, edit: edit, body: body})
     SetTimer(CheckPosts, 300)
     lastSent := FormatTime(, "HH:mm:ss") " " kind " (sending)"
-    ui.sent.Value := lastSent
+    ShowLastSent()
     return true
 }
 
@@ -3003,7 +3445,7 @@ CheckPosts() {
             try code := Trim(FileRead(p.res), " `r`n")
             ok := RegExMatch(code, "^2\d\d$")
             lastSent := FormatTime(, "HH:mm:ss") " " p.kind (ok ? "" : " (failed)")
-            ui.sent.Value := lastSent
+            ShowLastSent()
             if ok
                 Log("webhook " p.kind (p.edit ? " (edited)" : "") " sent")
             else
@@ -3527,6 +3969,14 @@ RunSelfTest() {
             , WebhookUrl(), WebhookUrl("/messages/5"), WebhookUrl("", "wait=true")), "*")
     }
     cfg.webhook := saved
+    ; Roblox's lost-connection box, with and without a Reconnect button (the server shut down)
+    Ln(t, y) => {text: t, x: 1000, y: y, w: 200, h: 20, chat: false}
+    for box in [[Ln("Disconnected", 500), Ln("Lost connection to the game server (Error Code: 277)", 540), Ln("Leave", 620), Ln("Reconnect", 660)]
+              , [Ln("Disconnected", 500), Ln("The game has shut down (Error Code: 288)", 540), Ln("Leave", 620)]
+              , [Ln("Leave", 620), Ln("Are you sure?", 540)]] {
+        pl := MenuPlan(box, NewRejoin())
+        FileAppend(Format("box {}: {} -> {}`n", A_Index, pl.kind = "" ? "(not a menu)" : pl.kind, pl.x = "" ? "wait" : pl.what " at " pl.x "," pl.y), "*")
+    }
     ; weapon names as OCR reads them under the hotbar slots
     for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
             , ["Shatterod Sun", "Shattered Sun"], ["Curve Blade +10", "Shattered Sun"]]
@@ -3537,6 +3987,7 @@ RunSelfTest() {
     SaveSession()
     running := false, ascGained := 0, rebGained := 0, upgrades := 0, liveMsgId := "", ascLog := [], rateLog := []
     ok := ResumeSession()
+    stopTick := A_TickCount              ; (as if stopped just now: the runtime is exactly the saved hour)
     FileAppend(Format("session resumed: {} -> runtime {}, +{} asc, +{} reb, {} upgrades, live {}, {} rate / {} asc points, problems {}`n"
         , ok, Runtime(), ascGained, rebGained, upgrades, liveMsgId, rateLog.Length, ascLog.Length, sessionProblems.Count), "*")
     ; history: two runs of an older order, one of this one
