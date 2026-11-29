@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6.5"
+VERSION    := "1.6.6"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -5352,7 +5352,8 @@ IsPurple(c) {
     if Near(c, PURPLE_NODE, 50)
         return true
     r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
-    return r >= 0x90 && b >= 0xC0 && g + 0x30 <= r && g + 0x40 <= b
+    ; (the red rebirth flash tints it toward red: C562B3)
+    return r >= 0x90 && b >= 0xA0 && g + 0x30 <= r && g + 0x30 <= b
         || r >= 0xE6 && b >= 0xE6 && g >= 0x90 && g <= 0xE0 && r - g >= 0x18
 }
 
