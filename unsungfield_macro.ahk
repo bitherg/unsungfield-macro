@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.10.2"
+VERSION    := "1.10.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1998,7 +1998,7 @@ TickBody() {
         CloseChat("it covers the top-left corner")
     }
     ; A low day, in the day: off to a new room (the walk runs from the next tick).
-    if running && !paused && upgradeState != "progress" && LowDayStep()
+    if running && !paused && LowDayStep()     ; (it waits out an upgrade pass itself, and says so)
         return
     if equipPending && !cfg.autoAttack {
         EquipStep()
@@ -3882,14 +3882,26 @@ NightType(rest) {
 ; private room. Never in the middle of buying, and at most once every 10 minutes.
 LowDayStep() {
     global lowDayNext, lowReads, lowDayCheck, rj
-    if !(cfg.lowDayRestart && cfg.autoRejoin) || rj.on || A_TickCount < lowDayNext
-        || phaseDay = "" || lowReads < 2 || phaseDay >= cfg.rejoinDay
-        || lowDayFloor && phaseDay >= lowDayFloor || A_TickCount - phaseSeen > 30000
-        return false
-    if phase != "Day" && phase != "Eclipse" {
-        SetStatus(Format("Day {} is below the start day {}: waiting for the day to restart", phaseDay, cfg.rejoinDay))
+    static lastWhy := ""
+    if rj.on || phaseDay = "" || lowReads < 2 || phaseDay >= cfg.rejoinDay || A_TickCount - phaseSeen > 30000
+        return (lastWhy := "", false)    ; (not a confirmed low day: nothing to say)
+    ; A confirmed low day it isn't acting on: say why in the log, once per reason.
+    why := !(cfg.lowDayRestart && cfg.autoRejoin) ? "the low-day restart" (cfg.autoRejoin ? "" : " (or rejoin)") " is switched off"
+        : lowDayFloor && phaseDay >= lowDayFloor ? "the last restart's new room also began low (day " lowDayFloor ") - only a lower day restarts again"
+        : A_TickCount < lowDayNext ? "the last try was under " (lowDayNext - A_TickCount > 130000 ? "10" : "2") " minutes ago - next try in " FmtDuration((lowDayNext - A_TickCount) / 1000)
+        : phase != "Day" && phase != "Eclipse" ? "it's " StrLower(phase) " - waiting for the day (MAIN MENU only works in the day)"
+        : upgradeState = "progress" ? "an upgrade pass is buying - restarting once it's done"
+        : ""
+    if why != "" {
+        key := RegExReplace(why, " - next try in .*")
+        if key != lastWhy
+            Log(Format("low day: Day {} is below the start day {}, not restarting yet: {}", phaseDay, cfg.rejoinDay, why))
+        lastWhy := key
+        if InStr(why, "waiting for the day")
+            SetStatus(Format("Day {} is below the start day {}: waiting for the day to restart", phaseDay, cfg.rejoinDay))
         return false
     }
+    lastWhy := ""
     sc := TraceScope("LowDayStep", Format("day {} ({}), start day {}", phaseDay, phase, cfg.rejoinDay))
     lowDayNext := A_TickCount + 120000   ; (a failed try waits 2 minutes)
     Log(Format("low day: day {} is below the start day {} and it's {} - MAIN MENU, then a new room"
