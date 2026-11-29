@@ -77,6 +77,9 @@ if ($Bot) {
     try { $token = ([IO.File]::ReadAllText((Join-Path $Dir "bot_auth.txt")) -replace '^\s*Authorization:\s*Bot\s+', '').Trim() } catch { }
     if (-not $token) { Set-BotState "error: no bot token"; exit }
     $api = "https://discord.com/api/v10"
+    # Discord refuses some requests from a browser-like User-Agent (PowerShell's: "internal network
+    # error", code 40333 / 403, 11/29), so every one says it's a bot, the way Discord asks.
+    $ua = "DiscordBot (https://github.com/bitherg/unsungfield-macro, 1.11)"
     $auth = @{ Authorization = "Bot $token" }
     # slash command -> the macro's name for it; the two that leave the game ask "are you sure?" first
     $map = @{ "status" = "status"; "screenshot" = "shot"; "newroom" = "newroom"; "reloadroblox" = "reload" }
@@ -101,7 +104,7 @@ if ($Bot) {
     # The answer to a tap must go out within 3 s: done here, the macro follows up later.
     function Send-Callback($i, $body) {
         $b = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 8 -Compress))
-        try { Invoke-RestMethod -Method Post -Uri "$api/interactions/$($i.id)/$($i.token)/callback" -ContentType "application/json; charset=utf-8" -Body $b | Out-Null }
+        try { Invoke-RestMethod -UserAgent $ua -Method Post -Uri "$api/interactions/$($i.id)/$($i.token)/callback" -ContentType "application/json; charset=utf-8" -Body $b | Out-Null }
         catch { Set-BotState ("connected; an answer failed: " + $_.Exception.Message) }
     }
     function Handle-Interaction($i) {
@@ -169,12 +172,12 @@ if ($Bot) {
                 # Two different 403s (11/29: one message for both hid which): the channel
                 # (the bot can't see it, so it can't post either), or the slash commands
                 # (invited without that scope: the buttons still work).
-                try { $guild = (Invoke-RestMethod -Uri "$api/channels/$Channel" -Headers $auth).guild_id }
+                try { $guild = (Invoke-RestMethod -UserAgent $ua -Uri "$api/channels/$Channel" -Headers $auth).guild_id }
                 catch { $note = " - but it CAN'T SEE the channel $Channel (" + (Get-DiscordError $_) + "): check the channel ID, and that the bot is in that server and allowed to view and post in that channel" }
                 if ($guild) {
                     try {
                         $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $slash -Depth 4 -Compress))
-                        Invoke-RestMethod -Method Put -Uri "$api/applications/$appId/guilds/$guild/commands" -Headers $auth -ContentType "application/json; charset=utf-8" -Body $body | Out-Null
+                        Invoke-RestMethod -UserAgent $ua -Method Put -Uri "$api/applications/$appId/guilds/$guild/commands" -Headers $auth -ContentType "application/json; charset=utf-8" -Body $body | Out-Null
                     } catch { $note = "; the channel is fine, but the /commands aren't set up (" + (Get-DiscordError $_) + "): open the macro's invite link again (it adds them). The buttons work without them." }
                 }
                 Set-BotState ("connected as $name" + $note)
