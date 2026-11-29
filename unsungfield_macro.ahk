@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.9.1"
+VERSION    := "1.9.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1543,7 +1543,8 @@ Start() {
     UpdateButtons()
     Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
     if HdrOnCached()
-        Log("Windows HDR is on: the screen is read through an HDR capture (DXGI), converted to the colours you see")
+        Log((HdrReal() ? "Windows HDR is on" : "Windows' Auto Color Management is on (SDR, not Windows HDR)")
+            . ": the screen is read through the DXGI capture, converted to the colours you see")
     if opening
         Log("Roblox isn't open - opening Unsungfield")
     SetStatus(opening ? "Opening Unsungfield" : "Running")
@@ -2371,25 +2372,36 @@ RobloxFrozen() {
     return 2
 }
 
-; True when Windows HDR is on for a display. Screen captures (OCR, the pixel
-; colour checks, Discord screenshots) then come out washed out and too bright,
-; and colours like the purple Ascension node no longer match.
-HdrOn() {
+; True when Windows' advanced colour is on for a display: HDR, or Auto Color
+; Management on an SDR signal. Plain captures (AutoHotkey's PixelGetColor) can
+; then come out off, so the screen is read through the helper's DXGI capture,
+; which gives the colours as they look (checked under both: 11/28 HDR, 11/29 15:26
+; ACM on the new monitor, slot PLAY green 2F9E4F as on SDR).
+HdrOn() => AdvColorFlags() & 2
+
+; Real Windows HDR: advanced colour on without "wide colour enforced" (that bit is
+; Auto Color Management on an SDR signal: the new monitor of 11/29 reports 0x7 with
+; HDR only in the monitor's own menu). Auto HDR only brightens games under this.
+HdrReal() => (f := AdvColorFlags()) & 2 && !(f & 4)
+
+; DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO flags of the first display with advanced
+; colour on (1 supported, 2 enabled, 4 wide colour enforced, 8 force-disabled), else 0.
+AdvColorFlags() {
     np := 0, nm := 0
     if DllCall("GetDisplayConfigBufferSizes", "uint", 2, "uint*", &np, "uint*", &nm)    ; (QDC_ONLY_ACTIVE_PATHS)
-        return false
+        return 0
     paths := Buffer(np * 72, 0), modes := Buffer(nm * 64, 0)
     if DllCall("QueryDisplayConfig", "uint", 2, "uint*", &np, "ptr", paths, "uint*", &nm, "ptr", modes, "ptr", 0)
-        return false
+        return 0
     loop np {
         o := (A_Index - 1) * 72          ; DISPLAYCONFIG_PATH_INFO; its target info starts at +20
         info := Buffer(32, 0)            ; DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
         NumPut("uint", 9, "uint", 32, info, 0)
         NumPut("int64", NumGet(paths, o + 20, "int64"), "uint", NumGet(paths, o + 28, "uint"), info, 8)
-        if !DllCall("DisplayConfigGetDeviceInfo", "ptr", info) && (NumGet(info, 20, "uint") & 2)
-            return true
+        if !DllCall("DisplayConfigGetDeviceInfo", "ptr", info) && ((f := NumGet(info, 20, "uint")) & 2)
+            return f
     }
-    return false
+    return 0
 }
 
 ; HDR on and Windows' Auto HDR on for games: the game's colours come out boosted
@@ -2402,7 +2414,7 @@ HdrBoosted() {
     at := A_TickCount
     auto := ""
     try auto := RegRead("HKCU\Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings")
-    last := HdrOn() && InStr(auto, "AutoHDREnable=1") > 0
+    last := HdrReal() && InStr(auto, "AutoHDREnable=1") > 0
     return last
 }
 
