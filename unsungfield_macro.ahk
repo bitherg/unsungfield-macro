@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.7.2"
+VERSION    := "1.8"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -177,6 +177,13 @@ lastRebAt  := 0
 pendingReb := ""      ; a big jump waiting for the next reading to agree
 rateLog    := []      ; [tick, rebGained] after each trusted reading this run
 ascLog     := []      ; [tick, ascGained] at each ascension this run
+phase      := ""      ; "Day" (no spawns) / "Night" / "Eclipse" as last read off the day panel ("" = unknown)
+phaseNote  := ""      ; what follows it on the panel ("Blitzkrieg", "Darkest Night - Fourth"), if it read
+phaseDay   := ""      ; the day number above it
+phaseSince := 0       ; when that phase began (0 = it was already on when first read)
+phaseSeen  := 0       ; when the panel last read
+nextPhase  := 0
+phaseLog   := []      ; [tick, "D"/"N"/"E"/"?", day] at each change this run, for the chart
 clicks     := 0
 popupBtn   := ""      ; where the popup's button was found last time
 popupOff   := ""      ; {dx, dy} from the node click to the popup's button
@@ -1478,7 +1485,7 @@ Start() {
     global running, paused, aborting, startTick, ascGained, clicks, popupBtn, popupOff, ascTab
     global nextRead, nextStatus, pendingReport, nextUpgrade, upgrades, maxed, levels
     global treeMap, btnOff, layoutMap, popupOpen, upgradeState, fitCount, retries, nextAttack, waitingFor
-    global rebGained, lastReb, lastRebAt, pendingReb, rateLog, ascLog, equipPending
+    global rebGained, lastReb, lastRebAt, pendingReb, rateLog, ascLog, equipPending, phaseLog, nextPhase
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
     global rj, dcSeen, menuCheckNow, lockCheckNow
@@ -1505,6 +1512,9 @@ Start() {
     treeMap := Map(), btnOff := Map(), layoutMap := Map(), popupOpen := false, upgradeState := "", fitCount := 0
     waitingFor := "", waitCost := "", noted.Clear()
     rebGained := 0, lastReb := "", lastRebAt := 0, pendingReb := "", rateLog := [], ascLog := []
+    phaseLog := [], nextPhase := 0
+    if phase != ""                       ; (the phase read before the start carries on)
+        phaseLog.Push([A_TickCount, SubStr(phase, 1, 1), phaseDay])
     equipPending := cfg.equipOnStart
     lastGainAt := lastReadOk := lastBuyAt := activeSince := A_TickCount
     alertOn := Map(), nextDcCheck := 0, problems := Map(), sessionProblems := Map()
@@ -1573,6 +1583,8 @@ SaveSession() {
         s .= "r " (p[1] - startTick) " " p[2] "`n"
     for p in ascLog
         s .= "a " (p[1] - startTick) " " p[2] "`n"
+    for p in phaseLog
+        s .= "d " (p[1] - startTick) " " p[2] " " (p[3] = "" ? "-" : p[3]) "`n"
     for k, n in sessionProblems
         s .= "p " n " " k "`n"
     try {
@@ -1586,10 +1598,10 @@ SaveSession() {
 ; Called by Start: picks up the saved session if it was saved under 10 minutes
 ; ago. An older one is written to the history instead. True if resumed.
 ResumeSession() {
-    global startTick, ascGained, rebGained, upgrades, liveMsgId, rateLog, ascLog, sessionProblems
+    global startTick, ascGained, rebGained, upgrades, liveMsgId, rateLog, ascLog, sessionProblems, phaseLog
     if !FileExist(SESSION_FILE)
         return false
-    m := Map(), r := [], a := [], pr := Map()
+    m := Map(), r := [], a := [], d := [], pr := Map()
     try {
         loop parse FileRead(SESSION_FILE, "UTF-8"), "`n", "`r" {
             f := StrSplit(A_LoopField, " ", , 3)
@@ -1599,6 +1611,8 @@ ResumeSession() {
                 r.Push([Integer(f[2]), Integer(f[3])])
             else if f[1] = "a" && f.Length = 3
                 a.Push([Integer(f[2]), Integer(f[3])])
+            else if f[1] = "d" && f.Length = 3 && RegExMatch(f[3], "^([DNE?]) (\d+|-)$", &dm)
+                d.Push([Integer(f[2]), dm[1], dm[2] = "-" ? "" : Integer(dm[2])])
             else if f[1] = "p" && f.Length = 3
                 pr[f[3]] := Integer(f[2])
             else
@@ -1626,6 +1640,11 @@ ResumeSession() {
         rateLog.Push([startTick + p[1], p[2]])
     for p in a
         ascLog.Push([startTick + p[1], p[2]])
+    ; (the gap while the macro was closed: phase unknown, then whatever it reads now)
+    phaseLog := []
+    for p in d
+        phaseLog.Push([startTick + p[1], p[2], p[3]])
+    phaseLog.Push([startTick + Integer(m["elapsed"]), "?", ""])
     sessionProblems := pr
     Log(Format("carried on with the last session ({} in, +{} ascensions; it was saved {} ago)"
         , Runtime(), ascGained, FmtDuration(age)))
@@ -1919,7 +1938,7 @@ WatchUserInput() {
 }
 
 TickBody() {
-    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow
+    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase
     static lastHold := "", lastSkip := ""
     ; Started, rejoining or just back in the game: make sure the game's mouse lock is off.
     if lockCheckNow {
@@ -1991,6 +2010,11 @@ TickBody() {
     if (cfg.autoAscend || cfg.autoUpgrade) && running && !paused && !buying && A_TickCount >= nextRead {
         CheckCounts()
         nextRead := A_TickCount + cfg.readSec * 1000
+    }
+    ; Day / night off the panel on the left, for the status update and the chart.
+    if running && !paused && A_TickCount >= nextPhase {
+        ReadPhase()
+        nextPhase := A_TickCount + 15000
     }
     TickReports()
 }
@@ -3541,6 +3565,85 @@ CheckCounts() {
     return sc.Ret(Obj(c))
 }
 
+; The day panel on the left, under TEAM / SOLO: "Day 75", the TIME LEFT / ALIVE
+; timers, sometimes a progress bar, then the phase: "DAY" (no mob spawns, so the
+; rates drop), "NIGHT - <difficulty> ..." (spawns) or "ECLIPSE - ..." (an event in the
+; day, with spawns). Read in dark mode (light mode misses it); the phase line has to
+; sit under the "Day N" line at its left edge, so chat text can't pass for it. The
+; coloured difficulty word only reads now and then. (All 30 debug shots of 11/29,
+; dimmed by the tree and red-tinted ones too, gave the day and the phase.)
+ReadPhase() {
+    global phase, phaseNote, phaseDay, phaseSince, phaseSeen
+    if !Client(&cx, &cy, &cw, &ch)
+        return false
+    lines := Ocr(cx + cw * 0.008, cy + ch * 0.326, cw * 0.152, ch * 0.18, "dark", 2)
+    res := PhaseFromLines(lines)
+    if !res {
+        ; unreadable for 2 minutes (menus, a flash, the panel hidden): unknown from then on
+        if phase != "" && A_TickCount - phaseSeen > 120000 {
+            Trace("phase: the day panel hasn't read for 2 min - phase unknown")
+            phase := "", phaseNote := "", phaseSince := 0
+            PhaseMark("?", "")
+        }
+        return false
+    }
+    phaseSeen := A_TickCount
+    if res.phase != phase {
+        Trace(Format("phase: {} -> {} (day {}{})", phase = "" ? "unknown" : phase, res.phase, res.day, res.note != "" ? ", " res.note : ""))
+        phaseSince := phase = "" ? 0 : A_TickCount
+        phaseNote := ""
+    }
+    phase := res.phase, phaseDay := res.day
+    if res.note != ""
+        phaseNote := res.note
+    PhaseMark(SubStr(phase, 1, 1), phaseDay)
+    return true
+}
+
+; {phase, day, note} from the OCR lines of the day panel, or "" when it isn't there.
+PhaseFromLines(lines) {
+    dayL := ""
+    for l in lines
+        if RegExMatch(l.text, "^\W*Day\s*(\d{1,4})\b", &m)
+            dayL := l, day := Integer(m[1])
+    if !dayL
+        return ""
+    for l in lines {
+        ; (case matters: "Day 75" is the header, "DAY" the phase)
+        if l.y < dayL.y + dayL.h * 3 || Abs(l.x - dayL.x) > 40
+            || !RegExMatch(l.text, "^\W*(DAY|NIGHT|NIGH|IGHT|ECLIPSE|ECLIP)\b\s*(.*)$", &m)
+            continue
+        p := SubStr(m[1], 1, 1) = "E" ? "Eclipse" : m[1] = "DAY" ? "Day" : "Night"
+        note := Trim(RegExReplace(m[2], "^[-–·•.\s]+"), " -–·•.")
+        return {phase: p, day: day, note: TitleCase(note)}
+    }
+    return ""
+}
+
+TitleCase(s) => RegExReplace(s, "(\w+)", "$T1")
+
+; A change of phase or day, for the chart (only while running, never twice the same).
+PhaseMark(code, day) {
+    if !running
+        return
+    if phaseLog.Length && phaseLog[phaseLog.Length][2] = code && phaseLog[phaseLog.Length][3] = day
+        return
+    phaseLog.Push([A_TickCount, code, day])
+    if phaseLog.Length > 3000
+        phaseLog.RemoveAt(1)
+}
+
+; For the status update: "Day 75 · Night (Blitzkrieg) · 3m 10s in".
+PhaseText() {
+    if phase = ""
+        return phaseSeen ? "can't read the day panel right now" : "not read yet"
+    s := (phaseDay != "" ? "Day " phaseDay "  ·  " : "") phase (phaseNote != "" ? " (" phaseNote ")" : "")
+    s .= phase = "Day" ? "  ·  no spawns" : "  ·  spawns"
+    if phaseSince
+        s .= "  ·  " FmtDuration((A_TickCount - phaseSince) / 1000) " in"
+    return s
+}
+
 ; Adds up the rebirths earned this run for the rates. Only increases count:
 ; spending rebirths on upgrades or ascending lowers the number without being a
 ; loss. A big jump either way is usually a misread, so it only counts once the
@@ -3627,6 +3730,8 @@ WriteChartData(path) {
         s .= "r " Round((p[1] - startTick) / 1000) " " p[2] "`n"
     for p in ascLog
         s .= "a " Round((p[1] - startTick) / 1000) " " p[2] "`n"
+    for p in phaseLog                    ; day / night bands
+        s .= "d " Round((p[1] - startTick) / 1000) " " p[2] " " p[3] "`n"
     f := FileOpen(path, "w", "UTF-8-RAW")
     f.Write(s)
     f.Close()
@@ -3647,6 +3752,7 @@ StatusReport(kind) {
             Sleep 200
             CheckCounts()
         }
+        ReadPhase()
     }
     SendReport(kind)
     ; Put the tree back the way it was if only the report needed it open.
@@ -4245,6 +4351,7 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
         F("Upgrades bought", upgrades)
         F("Macro", (running ? (paused ? "Paused" : "Running") : "Stopped") "  ·  auto ascend " (cfg.autoAscend ? "on" : "off"))
         if kind = "status" || kind = "test" {
+            F("Day / night", PhaseText(), false)
             if cfg.showDoing
                 F("Doing now", DoingNow(), false)
             if cfg.showWeapon && (cfg.autoAttack || weaponState != "") {
@@ -4739,6 +4846,25 @@ RunSelfTest() {
         FileAppend(Format("hotbar slots at {}: {}`n", s, HotbarShifted(slots) ? "shifted - read again" : "ok"), "*")
     }
     hotbarAt := keepBar
+    ; the day panel, as OCR read it on the 11/29 debug shots (and chat that must not count)
+    PanelLn(t, x, y, w := 60, h := 14) => {text: t, x: x, y: y, w: w, h: h}
+    for set in [[PanelLn("Day 70", 36, 494, 57, 18), PanelLn("TIME LEFT", 44, 582), PanelLn("NIGHT - BLITZKRIEG", 42, 626)]
+              , [PanelLn("Day 66", 36, 494, 58, 18), PanelLn("NIGHT -", 42, 658), PanelLn("• NOOt", 200, 658)]
+              , [PanelLn("Day 71", 36, 494, 56, 18), PanelLn("ECLIPSE -", 42, 626)]
+              , [PanelLn("Day 78", 36, 494, 58, 18), PanelLn("DAY", 42, 626)]
+              , [PanelLn("Day 75", 36, 494, 57, 18), PanelLn("NIGHT - DARKEST NIGHT - FOURTH", 42, 626)]
+              , [PanelLn("Day 5 night soon", 36, 420), PanelLn("NIGHT is coming", 40, 440)]
+              , [PanelLn("Day 70", 36, 494, 57, 18), PanelLn("night - easy", 42, 626)]] {
+        r := PhaseFromLines(set)
+        FileAppend(Format("day panel {}: {}`n", A_Index, r ? Format("day {} {} '{}'", r.day, r.phase, r.note) : "not read"), "*")
+    }
+    global phase, phaseNote, phaseDay, phaseSince, phaseSeen
+    keep := [phase, phaseNote, phaseDay, phaseSince, phaseSeen]
+    phase := "Night", phaseNote := "Blitzkrieg", phaseDay := 70, phaseSince := A_TickCount - 190200, phaseSeen := A_TickCount
+    FileAppend("phase field: " PhaseText() "`n", "*")
+    phase := "Day", phaseNote := "", phaseSince := 0
+    FileAppend("phase field: " PhaseText() "`n", "*")
+    phase := keep[1], phaseNote := keep[2], phaseDay := keep[3], phaseSince := keep[4], phaseSeen := keep[5]
     ; session: save, wipe, carry on
     global running, upgrades, liveMsgId
     running := true, upgrades := 7, liveMsgId := "1234567890", sessionProblems["x: not found"] := 2

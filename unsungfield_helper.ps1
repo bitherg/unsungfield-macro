@@ -1070,7 +1070,9 @@ function Read-Hotbar($src, [int]$ox, [int]$oy, [int]$row) {
 
 # Rate chart for the Discord message: rebirths per minute over the run (bars, with
 # the ascensions marked) and ascensions so far (a step line).
-# Data file lines: "end <sec>", "r <sec> <rebirths earned so far>", "a <sec> <ascensions so far>".
+# Data file lines: "end <sec>", "r <sec> <rebirths earned so far>", "a <sec> <ascensions so far>",
+# "d <sec> <D|N|E|?> <day>" (the game's phase from then on: day = no spawns, night,
+# eclipse, ? = couldn't read it; drawn as bands behind both panels, day numbers on top).
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D;
 using System.Drawing.Imaging; using System.Drawing.Text; using System.Globalization; using System.IO;
@@ -1109,6 +1111,7 @@ public static class UfChart {
     public static string Draw(string data, string png) {
         double end = 0;
         var rt = new List<double>(); var rv = new List<double>(); var at = new List<double>(); var av = new List<double>();
+        var pt = new List<double>(); var pk = new List<char>(); var pd = new List<string>();
         foreach (string line in File.ReadAllLines(data)) {
             string[] f = line.Trim().Split(' ');
             if (f.Length < 2) continue;
@@ -1116,13 +1119,14 @@ public static class UfChart {
             if (f[0] == "end") end = a;
             else if (f.Length >= 3 && f[0] == "r") { rt.Add(a); rv.Add(double.Parse(f[2], CI)); }
             else if (f.Length >= 3 && f[0] == "a") { at.Add(a); av.Add(double.Parse(f[2], CI)); }
+            else if (f.Length >= 3 && f[0] == "d" && f[2].Length > 0) { pt.Add(a); pk.Add(f[2][0]); pd.Add(f.Length >= 4 ? f[3] : ""); }
         }
         if (end < 60 || rt.Count < 2) return "ERROR not enough data yet";
         T = rt.ToArray(); V = rv.ToArray();
         double mins = end / 60.0, rebs = V[V.Length - 1], ascs = av.Count > 0 ? av[av.Count - 1] : 0;
 
         // bars: rebirths per minute in each slice of the run
-        double slice = Pick(mins, 30, new double[] { 1, 2, 5, 10, 15, 30, 60, 120, 240, 480 });
+        double slice = Pick(mins, pt.Count > 0 ? 60 : 30, new double[] { 1, 2, 5, 10, 15, 30, 60, 120, 240, 480 });   // (finer with day/night bands to line up with)
         var bars = new List<double[]>();
         for (double s = 0; s < mins - 1e-9; s += slice) {
             double e = Math.Min(mins, s + slice);
@@ -1152,6 +1156,45 @@ public static class UfChart {
             Func<double, float> X = m => (float)(x0 + (x1 - x0) * m / mins);
             var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
             var centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
+            float t1 = 96, b1 = 348, t2 = 398, b2 = 498;     // panel 1 (rebirths/min), panel 2 (ascensions)
+
+            // day / night bands behind both panels, the day number where a new day starts
+            if (pt.Count > 0) {
+                Color cDay = C(0x4A4630), cNight = C(0x1A1C2A), cEclipse = C(0x4A2A5E);
+                g.SmoothingMode = SmoothingMode.None;
+                for (int i = 0; i < pt.Count; i++) {
+                    double s = Math.Max(0, pt[i]), e = i + 1 < pt.Count ? pt[i + 1] : end;
+                    if (e <= s || pk[i] == '?') continue;
+                    Color c = pk[i] == 'N' ? cNight : pk[i] == 'E' ? cEclipse : cDay;
+                    float bx0 = X(s / 60), bx1 = Math.Min(x1, X(Math.Min(e, end) / 60));
+                    if (bx1 <= bx0) continue;
+                    using (var b = new SolidBrush(c)) {
+                        g.FillRectangle(b, bx0, t1, bx1 - bx0, b1 - t1);
+                        g.FillRectangle(b, bx0, t2, bx1 - bx0, b2 - t2);
+                    }
+                }
+                float lastLbl = -1000; string lastDay = "";
+                for (int i = 0; i < pt.Count; i++) {
+                    if (pd[i] == "" || pd[i] == lastDay) continue;
+                    float x = X(Math.Max(0, pt[i]) / 60);
+                    lastDay = pd[i];
+                    if (x - lastLbl < 34 || x > x1 - 20) continue;
+                    g.DrawString("D" + pd[i], fSmall, bDim, x + 2, t1 + 2);
+                    lastLbl = x;
+                }
+                // legend, right of the "+N rebirths" line
+                float lx = x1;
+                foreach (var it in new[] { Tuple.Create("eclipse", cEclipse), Tuple.Create("night (spawns)", cNight), Tuple.Create("day (no spawns)", cDay) }) {
+                    SizeF ls = g.MeasureString(it.Item1, fSmall);
+                    lx -= ls.Width;
+                    g.DrawString(it.Item1, fSmall, bDim, lx, 42);
+                    lx -= 16;
+                    using (var b = new SolidBrush(it.Item2)) g.FillRectangle(b, lx, 45, 12, 12);
+                    using (var p = new Pen(dim, 1f)) g.DrawRectangle(p, lx, 45, 12, 12);
+                    lx -= 14;
+                }
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+            }
 
             // headline
             g.DrawString("Rebirths  " + Num(avg) + "/min  ·  " + Num(avg * 60) + "/h", fBig, bGreen, L - 4, 14);
@@ -1159,7 +1202,6 @@ public static class UfChart {
             g.DrawString("+" + rebs.ToString("0", CI) + " rebirths and +" + ascs.ToString("0", CI) + " ascensions in " + Clock(mins), fSmall, bDim, L - 2, 42);
 
             // panel 1: rebirths per minute
-            float t1 = 96, b1 = 348;
             g.DrawString("REBIRTHS PER MINUTE  (each bar = " + Clock(slice) + ")", fMid, bDim, L - 2, 70);
             double top1 = NiceTop(Math.Max(peak, avg) * 1.1);
             for (int i = 0; i <= 4; i++) {
@@ -1168,10 +1210,11 @@ public static class UfChart {
                 g.DrawString((top1 * i / 4).ToString("0.##", CI), fSmall, bDim, new RectangleF(0, y - 9, L - 8, 18), right);
             }
             g.SmoothingMode = SmoothingMode.None;
+            using (var bBar = new SolidBrush(pt.Count > 0 ? Color.FromArgb(185, green) : green))   // (see-through over the day/night bands)
             foreach (var b in bars) {
                 float bx0 = X(b[0]) + 2, bx1 = X(b[1]) - 2, h = (float)((b1 - t1) * b[2] / top1);
                 if (bx1 - bx0 < 1) bx1 = bx0 + 1;
-                if (h > 0) g.FillRectangle(bGreen, bx0, b1 - h, bx1 - bx0, h);
+                if (h > 0) g.FillRectangle(bBar, bx0, b1 - h, bx1 - bx0, h);
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             foreach (double s in at) g.DrawLine(pAsc, X(s / 60), t1, X(s / 60), b1);
@@ -1183,7 +1226,6 @@ public static class UfChart {
             g.DrawString(lbl, fSmall, bText, x1 - sz.Width - 4, ya - sz.Height / 2);
 
             // panel 2: ascensions so far
-            float t2 = 398, b2 = 498;
             g.DrawString("ASCENSIONS THIS RUN", fMid, bDim, L - 2, 372);
             double step2 = Math.Max(1, Math.Ceiling(ascs / 4.0));     // whole ascensions per grid line
             int rows = (int)Math.Max(1, Math.Ceiling(ascs / step2));
