@@ -30,6 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
+VERSION    := "1.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 INI        := A_ScriptDir "\unsungfield_macro.ini"
 LOG_FILE   := A_ScriptDir "\unsungfield_macro.log"
@@ -104,6 +105,50 @@ for nd in TREE_NODES
 ; The lobby's start days, one '>' click apart (user, 2026-11-28). Past 65: unknown.
 START_DAYS := [1, 5, 10, 15, 25, 35, 50, 65]
 MAX_LEVEL := Map("Fortune's Favor", 1, "Phoenix", 1, "Architect", 1, "Mobile Bank", 3, "Memory Expansion", 3)
+
+; Every setting in the window: [cfg name, ini section, ini key, default, lowest,
+; highest, control in the window]. Lowest "" = text; 0 / 1 = an ON/OFF switch.
+SETTINGS := [
+    ["autoAscend",      "Ascend",   "AutoAscend",              1,     0, 1,     "auto"],
+    ["clickMs",         "Ascend",   "ClickEveryMs",            1500,  200, 60000, "clickMs"],
+    ["webhook",         "Webhook",  "Url",                     "",    "", "",   "url"],
+    ["userId",          "Webhook",  "UserId",                  "",    "", "",   "userId"],
+    ["notifyAscend",    "Webhook",  "MessageOnAscend",         1,     0, 1,     "notifyAsc"],
+    ["pingAscend",      "Webhook",  "PingOnAscend",            1,     0, 1,     "ping"],
+    ["notifyStartStop", "Webhook",  "MessageOnStartStop",      1,     0, 1,     "startStop"],
+    ["attachShot",      "Webhook",  "AttachScreenshot",        1,     0, 1,     "shot"],
+    ["attachChart",     "Webhook",  "AttachRateChart",         1,     0, 1,     "chart"],
+    ["statusMin",       "Webhook",  "StatusEveryMinutes",      10,    0, 1440,  "statusMin"],
+    ["liveStatus",      "Webhook",  "EditOneStatusMessage",    1,     0, 1,     "live"],
+    ["showEta",         "Webhook",  "ShowEta",                 1,     0, 1,     "eta"],
+    ["showDoing",       "Webhook",  "ShowDoingNow",            1,     0, 1,     "doing"],
+    ["showWeapon",      "Webhook",  "ShowWeapon",              1,     0, 1,     "weapon"],
+    ["showProblems",    "Webhook",  "ShowProblems",            1,     0, 1,     "probs"],
+    ["stopSummary",     "Webhook",  "SessionSummaryOnStop",    1,     0, 1,     "summary"],
+    ["alertStuck",      "Alerts",   "AlertWhenStuck",          1,     0, 1,     "alStuck"],
+    ["stallMin",        "Alerts",   "NoRebirthsMinutes",       10,    2, 240,   "stallMin"],
+    ["ascOverdue",      "Alerts",   "AlertAscensionOverdue",   1,     0, 1,     "overdue"],
+    ["alertDc",         "Alerts",   "AlertDisconnected",       1,     0, 1,     "alDc"],
+    ["alertClosed",     "Alerts",   "AlertRobloxClosed",       1,     0, 1,     "alClosed"],
+    ["pingAlerts",      "Alerts",   "PingOnAlerts",            1,     0, 1,     "pingAlerts"],
+    ["autoRejoin",      "Alerts",   "ClickReconnect",          1,     0, 1,     "rejoin"],
+    ["rejoinDay",       "Alerts",   "RejoinStartDay",          15,    1, 9999,  "rejoinDay"],
+    ["key",             "Settings", "TreeKey",                 "k",   "", "",   "key"],
+    ["delay",           "Settings", "UiDelayMs",               500,   100, 5000, "delay"],
+    ["readSec",         "Settings", "ReadCountsEverySeconds",  10,    2, 600,   "readSec"],
+    ["showBar",         "Settings", "ShowBarOverRoblox",       1,     0, 1,     "showBar"],
+    ["trace",           "Settings", "DetailedLog",             1,     0, 1,     "trace"],
+    ["autoUpgrade",     "Upgrades", "AutoUpgrade",             1,     0, 1,     "autoUpg"],
+    ["upgradeSec",      "Upgrades", "CheckEverySeconds",       30,    5, 3600,  "upgSec"],
+    ["skipBroke",       "Upgrades", "SkipUnaffordable",        0,     0, 1,     "skipBroke"],
+    ["autoAttack",      "Attack",   "AutoAttack",              0,     0, 1,     "autoAtk"],
+    ["weapons",         "Attack",   "Weapons",                 "Ascended Lilac, Shattered Sun", "", "", "weapons"],
+    ["equipOnStart",    "Attack",   "EquipOnStart",            1,     0, 1,     "equipStart"],
+    ["attackMin",       "Attack",   "RedoEveryMinutes",        12,    1, 240,   "atkMin"],
+    ["weaponCheckMin",  "Attack",   "CheckWeaponEveryMinutes", 3,     0, 60,    "wpnMin"]
+]
+; Positions set with F6, as fractions of the Roblox window: [cfg name, ini key prefix].
+POSITIONS := [["btn", "Button"], ["node", "Node"], ["shop", "Shop"]]
 
 DllCall("winmm\timeBeginPeriod", "uint", 1)
 
@@ -186,6 +231,8 @@ dcSeen     := ""          ; what the last look for Roblox's "Disconnected" box f
 menuCheckNow := false     ; look for the game's menus on the next tick (set on F1: you may start on the title screen)
 lockCheckNow := false     ; check the game's Ctrl mouse lock is off on the next tick (F1, rejoin start / end)
 traceDepth := 0           ; nesting of the steps in the detailed log
+ignoreInputBefore := 0    ; your mouse / keyboard input before this (the F1 / F3 press) doesn't hold the macro up
+userHold   := false       ; holding off: you're using the mouse / keyboard
 
 ; `AutoHotkey.exe unsungfield_macro.ahk /test` checks the parsing and exits.
 if A_Args.Length && A_Args[1] = "/test" {
@@ -198,19 +245,28 @@ if A_Args.Length && A_Args[1] = "/menutest" {
     ExitApp()
 }
 
+; With the hooks in, A_TimeIdlePhysical counts only your own mouse / keyboard,
+; not the macro's (injected) input: see UserActive.
+InstallKeybdHook()
+InstallMouseHook()
+
 BuildGui()
 ui.win.Show(WinActive(ROBLOX) ? "NoActivate" : "")
 StartHelper()                       ; loading Windows OCR takes a few seconds
 OnExit(OnQuit)
 SetTimer(UpdateRuntime, 1000)
+SetTimer(WatchUserInput, 250)
 
 F1::ToggleRun()
-F2::ExitApp()
 F3::TogglePause()
 F4::RequestStatus()
 F7::MarkTrace()
 #HotIf armed != ""
 F6::CapturePos()
+; Quitting only from Roblox or the macro's own windows, so F2 in another program
+; doesn't close it by accident.
+#HotIf WinActive(ROBLOX) || WinActive("ahk_pid " ProcessExist())
+F2::ExitApp()
 #HotIf
 
 ; ================================================================ settings
@@ -218,152 +274,113 @@ F6::CapturePos()
 LoadConfig() {
     if !FileExist(INI)
         FileAppend("", INI, "UTF-16")   ; IniRead can't see the first section past a UTF-8 BOM
-    R(sec, key, def) => Trim(IniRead(INI, sec, key, def))
-    N(sec, key, def, lo, hi) => Clamp(R(sec, key, def), def, lo, hi)
-    P(key) => IsInteger(v := R("Positions", key, "")) ? Integer(v) : ""
-    c := {
-        autoAscend:      N("Ascend", "AutoAscend", 1, 0, 1),
-        clickMs:         N("Ascend", "ClickEveryMs", 1500, 200, 60000),
-        webhook:         R("Webhook", "Url", ""),
-        userId:          R("Webhook", "UserId", ""),
-        notifyAscend:    N("Webhook", "MessageOnAscend", 1, 0, 1),
-        pingAscend:      N("Webhook", "PingOnAscend", 1, 0, 1),
-        notifyStartStop: N("Webhook", "MessageOnStartStop", 1, 0, 1),
-        attachShot:      N("Webhook", "AttachScreenshot", 1, 0, 1),
-        attachChart:     N("Webhook", "AttachRateChart", 1, 0, 1),
-        statusMin:       N("Webhook", "StatusEveryMinutes", 10, 0, 1440),
-        liveStatus:      N("Webhook", "EditOneStatusMessage", 1, 0, 1),
-        showEta:         N("Webhook", "ShowEta", 1, 0, 1),
-        showDoing:       N("Webhook", "ShowDoingNow", 1, 0, 1),
-        showWeapon:      N("Webhook", "ShowWeapon", 1, 0, 1),
-        showProblems:    N("Webhook", "ShowProblems", 1, 0, 1),
-        stopSummary:     N("Webhook", "SessionSummaryOnStop", 1, 0, 1),
-        alertStuck:      N("Alerts", "AlertWhenStuck", 1, 0, 1),
-        stallMin:        N("Alerts", "NoRebirthsMinutes", 10, 2, 240),
-        ascOverdue:      N("Alerts", "AlertAscensionOverdue", 1, 0, 1),
-        alertDc:         N("Alerts", "AlertDisconnected", 1, 0, 1),
-        alertClosed:     N("Alerts", "AlertRobloxClosed", 1, 0, 1),
-        pingAlerts:      N("Alerts", "PingOnAlerts", 1, 0, 1),
-        key:             R("Settings", "TreeKey", "k"),
-        delay:           N("Settings", "UiDelayMs", 500, 100, 5000),
-        readSec:         N("Settings", "ReadCountsEverySeconds", 10, 2, 600),
-        showBar:         N("Settings", "ShowBarOverRoblox", 1, 0, 1),
-        trace:           N("Settings", "DetailedLog", 1, 0, 1),
-        autoUpgrade:     N("Upgrades", "AutoUpgrade", 1, 0, 1),
-        upgradeSec:      N("Upgrades", "CheckEverySeconds", 30, 5, 3600),
-        skipBroke:       N("Upgrades", "SkipUnaffordable", 0, 0, 1),
-        autoAttack:      N("Attack", "AutoAttack", 0, 0, 1),
-        weapons:         R("Attack", "Weapons", "Ascended Lilac, Shattered Sun"),
-        equipOnStart:    N("Attack", "EquipOnStart", 1, 0, 1),
-        attackMin:       N("Attack", "RedoEveryMinutes", 12, 1, 240),
-        weaponCheckMin:  N("Attack", "CheckWeaponEveryMinutes", 3, 0, 60),
-        autoRejoin:      N("Alerts", "ClickReconnect", 1, 0, 1),
-        rejoinDay:       N("Alerts", "RejoinStartDay", 15, 1, 9999),
-        btnX: P("ButtonX"), btnY: P("ButtonY"),
-        nodeX: P("NodeX"), nodeY: P("NodeY"),
-        shopX: P("ShopX"), shopY: P("ShopY")
+    c := {}
+    for s in SETTINGS {
+        v := Trim(IniRead(INI, s[2], s[3], s[4]))
+        c.%s[1]% := s[5] = "" ? v : Clamp(v, s[4], s[5], s[6])
     }
     if c.key = ""
         c.key := "k"
+    ; F6 positions: fractions of the Roblox window (0..1), "" = not set
+    for p in POSITIONS
+        for xy in ["X", "Y"] {
+            v := Trim(IniRead(INI, "Positions", p[2] "Rel" xy, ""))
+            c.%p[1] xy% := IsNumber(v) && v >= 0 && v <= 1 ? Float(v) : ""
+        }
+    ConvertOldPositions(c)
     return c
 }
 
 Clamp(v, def, lo, hi) => IsInteger(v) ? Max(lo, Min(hi, Integer(v))) : def
 
-; Runs on every change in the window.
+; Runs on every change in the window. Only what changed is written to the ini.
 SaveSettings(*) {
-    cfg.autoAscend      := ui.auto.Value
-    cfg.clickMs         := Clamp(ui.clickMs.Value, cfg.clickMs, 200, 60000)
-    cfg.webhook         := Trim(ui.url.Value)
-    cfg.userId          := Trim(ui.userId.Value)
-    cfg.notifyAscend    := ui.notifyAsc.Value
-    cfg.pingAscend      := ui.ping.Value
-    cfg.notifyStartStop := ui.startStop.Value
-    cfg.attachShot      := ui.shot.Value
-    cfg.attachChart     := ui.chart.Value
-    cfg.statusMin       := Clamp(ui.statusMin.Value, cfg.statusMin, 0, 1440)
-    cfg.liveStatus      := ui.live.Value
-    cfg.showEta         := ui.eta.Value
-    cfg.showDoing       := ui.doing.Value
-    cfg.showWeapon      := ui.weapon.Value
-    cfg.showProblems    := ui.probs.Value
-    cfg.stopSummary     := ui.summary.Value
-    cfg.alertStuck      := ui.alStuck.Value
-    cfg.stallMin        := Clamp(ui.stallMin.Value, cfg.stallMin, 2, 240)
-    cfg.ascOverdue      := ui.overdue.Value
-    cfg.alertDc         := ui.alDc.Value
-    cfg.alertClosed     := ui.alClosed.Value
-    cfg.pingAlerts      := ui.pingAlerts.Value
-    cfg.key            := Trim(ui.key.Value) != "" ? Trim(ui.key.Value) : "k"
-    cfg.delay           := Clamp(ui.delay.Value, cfg.delay, 100, 5000)
-    cfg.readSec         := Clamp(ui.readSec.Value, cfg.readSec, 2, 600)
-    cfg.showBar         := ui.showBar.Value
-    if ui.trace.Value != cfg.trace
-        Trace("detailed log switched " (ui.trace.Value ? "on" : "off"), true)
-    cfg.trace           := ui.trace.Value
-    cfg.autoUpgrade     := ui.autoUpg.Value
-    cfg.upgradeSec      := Clamp(ui.upgSec.Value, cfg.upgradeSec, 5, 3600)
-    cfg.skipBroke       := ui.skipBroke.Value
-    cfg.autoAttack      := ui.autoAtk.Value
-    cfg.weapons         := Trim(ui.weapons.Value)
-    cfg.equipOnStart    := ui.equipStart.Value
-    cfg.attackMin       := Clamp(ui.atkMin.Value, cfg.attackMin, 1, 240)
-    cfg.weaponCheckMin  := Clamp(ui.wpnMin.Value, cfg.weaponCheckMin, 0, 60)
-    cfg.autoRejoin      := ui.rejoin.Value
-
-    IniWrite(cfg.autoAscend, INI, "Ascend", "AutoAscend")
-    IniWrite(cfg.clickMs, INI, "Ascend", "ClickEveryMs")
-    IniWrite(cfg.webhook, INI, "Webhook", "Url")
-    IniWrite(cfg.userId, INI, "Webhook", "UserId")
-    IniWrite(cfg.notifyAscend, INI, "Webhook", "MessageOnAscend")
-    IniWrite(cfg.pingAscend, INI, "Webhook", "PingOnAscend")
-    IniWrite(cfg.notifyStartStop, INI, "Webhook", "MessageOnStartStop")
-    IniWrite(cfg.attachShot, INI, "Webhook", "AttachScreenshot")
-    IniWrite(cfg.attachChart, INI, "Webhook", "AttachRateChart")
-    IniWrite(cfg.statusMin, INI, "Webhook", "StatusEveryMinutes")
-    IniWrite(cfg.liveStatus, INI, "Webhook", "EditOneStatusMessage")
-    IniWrite(cfg.showEta, INI, "Webhook", "ShowEta")
-    IniWrite(cfg.showDoing, INI, "Webhook", "ShowDoingNow")
-    IniWrite(cfg.showWeapon, INI, "Webhook", "ShowWeapon")
-    IniWrite(cfg.showProblems, INI, "Webhook", "ShowProblems")
-    IniWrite(cfg.stopSummary, INI, "Webhook", "SessionSummaryOnStop")
-    IniWrite(cfg.alertStuck, INI, "Alerts", "AlertWhenStuck")
-    IniWrite(cfg.stallMin, INI, "Alerts", "NoRebirthsMinutes")
-    IniWrite(cfg.ascOverdue, INI, "Alerts", "AlertAscensionOverdue")
-    IniWrite(cfg.alertDc, INI, "Alerts", "AlertDisconnected")
-    IniWrite(cfg.alertClosed, INI, "Alerts", "AlertRobloxClosed")
-    IniWrite(cfg.pingAlerts, INI, "Alerts", "PingOnAlerts")
-    IniWrite(cfg.key, INI, "Settings", "TreeKey")
-    IniWrite(cfg.delay, INI, "Settings", "UiDelayMs")
-    IniWrite(cfg.readSec, INI, "Settings", "ReadCountsEverySeconds")
-    IniWrite(cfg.showBar, INI, "Settings", "ShowBarOverRoblox")
-    IniWrite(cfg.trace, INI, "Settings", "DetailedLog")
-    if !cfg.showBar
-        HideOverlay()
-    IniWrite(cfg.autoUpgrade, INI, "Upgrades", "AutoUpgrade")
-    IniWrite(cfg.upgradeSec, INI, "Upgrades", "CheckEverySeconds")
-    IniWrite(cfg.skipBroke, INI, "Upgrades", "SkipUnaffordable")
-    IniWrite(cfg.autoAttack, INI, "Attack", "AutoAttack")
-    IniWrite(cfg.weapons, INI, "Attack", "Weapons")
-    IniWrite(cfg.equipOnStart, INI, "Attack", "EquipOnStart")
-    IniWrite(cfg.attackMin, INI, "Attack", "RedoEveryMinutes")
-    IniWrite(cfg.weaponCheckMin, INI, "Attack", "CheckWeaponEveryMinutes")
-    IniWrite(cfg.autoRejoin, INI, "Alerts", "ClickReconnect")
-    IniWrite(cfg.rejoinDay, INI, "Alerts", "RejoinStartDay")
+    for s in SETTINGS {
+        k := s[1], v := ui.%s[7]%.Value
+        if s[5] = "" {
+            v := Trim(v)
+            if k = "key" && v = ""
+                v := "k"
+        } else
+            v := Clamp(v, cfg.%k%, s[5], s[6])
+        if v == cfg.%k%                  ; (== : the webhook token is case-sensitive)
+            continue
+        if k = "trace"
+            Trace("detailed log switched " (v ? "on" : "off"), true)
+        cfg.%k% := v
+        IniWrite(v, INI, s[2], s[3])
+        if k = "showBar" && !v
+            HideOverlay()
+    }
     ShowWebhookStatus()
 }
 
+; Leaving a number box: show the value in use (typing 100 where the least is
+; 200 uses 200, so the box says so).
+ShowValuesInUse(*) {
+    for s in SETTINGS
+        if s[5] != "" && (ctl := ui.%s[7]%) is Gui.Edit && ctl.Value != cfg.%s[1]%
+            ctl.Value := cfg.%s[1]%
+}
+
 SavePositions() {
-    IniWrite(cfg.btnX, INI, "Positions", "ButtonX")
-    IniWrite(cfg.btnY, INI, "Positions", "ButtonY")
-    IniWrite(cfg.nodeX, INI, "Positions", "NodeX")
-    IniWrite(cfg.nodeY, INI, "Positions", "NodeY")
-    IniWrite(cfg.shopX, INI, "Positions", "ShopX")
-    IniWrite(cfg.shopY, INI, "Positions", "ShopY")
+    for p in POSITIONS
+        for xy in ["X", "Y"]
+            IniWrite(cfg.%p[1] xy%, INI, "Positions", p[2] "Rel" xy)
     ShowPositions()
 }
 
-ValidWebhook(url) => RegExMatch(url, "i)^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+$")
+; Positions used to be saved as screen pixels (ShopX=187): turned into fractions
+; of the Roblox window once, the first time Roblox is open. True if any were.
+ConvertOldPositions(c) {
+    done := false
+    for p in POSITIONS {
+        x := Trim(IniRead(INI, "Positions", p[2] "X", "")), y := Trim(IniRead(INI, "Positions", p[2] "Y", ""))
+        if x = "" && y = "" {                ; never set: just tidy the old keys away
+            IniDelete(INI, "Positions", p[2] "X")
+            IniDelete(INI, "Positions", p[2] "Y")
+            continue
+        }
+        if IsInteger(x) && IsInteger(y) {
+            if !Client(&cx, &cy, &cw, &ch)
+                return done                  ; Roblox isn't open: next time
+            ; (one outside the window can't be a fraction of it: dropped, set it again)
+            if x >= cx && x < cx + cw && y >= cy && y < cy + ch {
+                c.%p[1] "X"% := Round((x - cx) / cw, 6), c.%p[1] "Y"% := Round((y - cy) / ch, 6)
+                IniWrite(c.%p[1] "X"%, INI, "Positions", p[2] "RelX")
+                IniWrite(c.%p[1] "Y"%, INI, "Positions", p[2] "RelY")
+            }
+        }
+        IniDelete(INI, "Positions", p[2] "X")
+        IniDelete(INI, "Positions", p[2] "Y")
+        done := true
+    }
+    return done
+}
+
+; A position set with F6, on screen right now: {x, y}, or "" when it isn't set.
+PosAt(what) {
+    fx := cfg.%what "X"%, fy := cfg.%what "Y"%
+    if fx = "" || !Client(&cx, &cy, &cw, &ch)
+        return ""
+    return {x: cx + Round(fx * cw), y: cy + Round(fy * ch)}
+}
+
+; For the log: "1280,400" or "auto".
+PosStr(what) => (p := PosAt(what)) ? p.x "," p.y : cfg.%what "X"% = "" ? "auto" : "(Roblox not open)"
+
+ValidWebhook(url) => RegExMatch(url, "i)^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+(?:\?thread_id=\d+)?$")
+
+; The webhook URL with a path ("/messages/<id>") and a query ("wait=true") added.
+; A thread webhook's "?thread_id=N" stays in the query, after the path.
+WebhookUrl(path := "", query := "") {
+    base := cfg.webhook, q := ""
+    if p := InStr(base, "?")
+        q := SubStr(base, p + 1), base := SubStr(base, 1, p - 1)
+    if query != ""
+        q := q = "" ? query : q "&" query
+    return base path (q = "" ? "" : "?" q)
+}
 ValidUserId(id) => RegExMatch(id, "^\d{15,21}$")
 
 ; ================================================================ window
@@ -371,7 +388,7 @@ ValidUserId(id) => RegExMatch(id, "^\d{15,21}$")
 ; buttons (plain text controls) so nothing falls back to the grey Windows look.
 
 BuildGui() {
-    win := Gui(, "Unsungfield Macro")
+    win := Gui(, "Unsungfield Macro " VERSION)
     win.BackColor := TH.bg
     win.MarginX := 0, win.MarginY := 0
     win.SetFont("s10 c" TH.text, "Segoe UI")
@@ -401,10 +418,11 @@ BuildGui() {
         Reg(win.Add("Text", Format("x{} y{} w{} h32 Background{}", x, y, w, TH.card)))
         e := Reg(win.Add("Edit", Format("x{} y{} w{} r1 -E0x200 Background{} c{} {}", x + 10, y + 6, w - 20, TH.card, TH.text, opts), value))
         e.OnEvent("Change", SaveSettings)
+        e.OnEvent("LoseFocus", ShowValuesInUse)
         return e
     }
-    Toggle(y, label, value) {
-        t := UiToggle(win, y, label, value)
+    Toggle(y, label, value, labelW := 340) {
+        t := UiToggle(win, y, label, value, labelW)
         Reg(t.lbl), Reg(t.pill)
         return t
     }
@@ -501,7 +519,8 @@ BuildGui() {
     ui.stallMin   := NumRow(152, "Stuck after (minutes)", cfg.stallMin)
     ui.overdue    := Toggle(188, "Ascension long overdue", cfg.ascOverdue)
     ui.alDc       := Toggle(218, "Roblox's 'Disconnected' box", cfg.alertDc)
-    ui.rejoin     := Toggle(248, "Reconnect, rejoin in a new Dawn room (day " cfg.rejoinDay ")", cfg.autoRejoin)
+    ui.rejoin     := Toggle(248, "Reconnect, rejoin a Dawn room on day", cfg.autoRejoin, 270)
+    ui.rejoinDay  := Input(296, 247, 84, cfg.rejoinDay, "Number Right")
     ui.alClosed   := Toggle(278, "Roblox window closed", cfg.alertClosed)
     ui.pingAlerts := Toggle(308, "Ping me in alerts", cfg.pingAlerts)
     Caption(346, "STATUS UPDATES")
@@ -567,9 +586,9 @@ ShowPage(name, *) {
 
 ; An ON/OFF switch: a label and a pill, both clickable.
 class UiToggle {
-    __New(win, y, label, value) {
+    __New(win, y, label, value, labelW := 340) {
         this.on := value ? 1 : 0
-        this.lbl := win.Add("Text", "x20 y" y " w340 h30 0x200 Background" TH.bg, label)
+        this.lbl := win.Add("Text", "x20 y" y " w" labelW " h30 0x200 Background" TH.bg, label)
         this.pill := win.Add("Text", "x396 y" (y + 2) " w64 h26 Center 0x200", "")
         this.lbl.OnEvent("Click", (*) => this.Flip())
         this.pill.OnEvent("Click", (*) => this.Flip())
@@ -607,10 +626,12 @@ ShowWebhookStatus() {
     }
 }
 
+; Positions as a share of the Roblox window ("7.3% across, 76.3% down").
 ShowPositions() {
-    ui.btnPos.Value  := "Popup button:  " (cfg.btnX = "" ? "Auto" : cfg.btnX ", " cfg.btnY)
-    ui.nodePos.Value := "Ascension node:  " (cfg.nodeX = "" ? "Auto" : cfg.nodeX ", " cfg.nodeY)
-    ui.shopPos.Value := "Remote Shop:  " (cfg.shopX = "" ? "not set" : cfg.shopX ", " cfg.shopY)
+    W(what, none) => cfg.%what "X"% = "" ? none : Format("{:.1f}% across, {:.1f}% down", cfg.%what "X"% * 100, cfg.%what "Y"% * 100)
+    ui.btnPos.Value  := "Popup button:  " W("btn", "Auto")
+    ui.nodePos.Value := "Ascension node:  " W("node", "Auto")
+    ui.shopPos.Value := "Remote Shop:  " W("shop", "not set")
 }
 
 ShowCounts() {
@@ -724,7 +745,13 @@ Log(msg) {
     }
     try FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " msg "`n", LOG_FILE, "UTF-8")
     Trace("LOG  " msg)
-    TrackProblem(msg)
+}
+
+; A log line that is also a problem: counted for the webhook's "Problems since the
+; last update" and the session summary.
+Problem(msg) {
+    Log(msg)
+    CountProblem(msg)
 }
 
 ; ---------------------------------------------------------------- detailed log
@@ -781,7 +808,7 @@ MsNow() {
 Redact(s) {
     static home := EnvGet("USERPROFILE")
     s := RegExReplace(s, "i)(webhooks/\d+/)[\w-]+", "$1<token>")
-    ; "SERVER CODE SD5HYF": a word of 4+ letters / digits with a letter in it
+    ; "SERVER CODE QZ7XKW": a word of 4+ letters / digits with a letter in it
     ; (so a coordinate after a "|" is never taken for the code)
     s := RegExReplace(s, "i)((?:SERVER|ROOM)\s*CODE[\s:]*)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{4,}", "$1<code>")
     s := StrReplace(s, A_Temp, "%TEMP%")
@@ -877,7 +904,7 @@ TraceHeader(what) {
     global traceDepth
     traceDepth := 0
     Trace("")
-    Trace("================ " what "  " FormatTime(, "yyyy-MM-dd HH:mm:ss") " ================")
+    Trace("================ " what "  " FormatTime(, "yyyy-MM-dd HH:mm:ss") "  (macro v" VERSION ") ================")
     Trace(Format("AutoHotkey {} {}-bit, Windows {}, screen {}x{} at {} dpi, monitors {}"
         , A_AhkVersion, A_PtrSize * 8, A_OSVersion, A_ScreenWidth, A_ScreenHeight, A_ScreenDPI, MonitorGetCount()))
     if Client(&cx, &cy, &cw, &ch)
@@ -951,16 +978,10 @@ RotateLog(today) {
     }
 }
 
-; Counts what went wrong for the webhook ("upgrade Mobile Bank: not found x2"),
-; from the log lines: the part before any "(details)" is the problem.
-TrackProblem(msg) {
-    global lastDebug
-    if RegExMatch(msg, "^\s*saved (debug\\\S+)", &m) {
-        lastDebug := m[1]
-        return
-    }
-    if !running || RegExMatch(msg, "i)^alert|can't afford")
-        || !RegExMatch(msg, "i)couldn't|can't|not found|failed|error|closed or changed|unreadable|doesn't look|missing|none of")
+; Counts what went wrong for the webhook ("upgrade Mobile Bank: not found x2"):
+; the part before any "(details)" is the problem.
+CountProblem(msg) {
+    if !running
         return
     key := Trim(RegExReplace(msg, "\s*\(.*$"))
     if StrLen(key) > 90
@@ -997,15 +1018,15 @@ ArmCapture(what) {
     ToolTip("Hover over the " names[what] " in Roblox and press F6", 20, 20)
 }
 
+; Saved as a share of the Roblox window, so it stays right if the window moves.
 CapturePos() {
     global armed
     MouseGetPos(&x, &y)
-    if armed = "btn"
-        cfg.btnX := x, cfg.btnY := y
-    else if armed = "node"
-        cfg.nodeX := x, cfg.nodeY := y
-    else
-        cfg.shopX := x, cfg.shopY := y
+    if !Client(&cx, &cy, &cw, &ch) || x < cx || y < cy || x >= cx + cw || y >= cy + ch {
+        ToolTip("That's outside the Roblox window - hover over it in Roblox and press F6", 20, 20)
+        return                           ; (still armed: try again)
+    }
+    cfg.%armed "X"% := Round((x - cx) / cw, 6), cfg.%armed "Y"% := Round((y - cy) / ch, 6)
     armed := ""
     SavePositions()
     ToolTip("Saved", 20, 20)
@@ -1038,7 +1059,7 @@ Start() {
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
     global rj, dcSeen, menuCheckNow, lockCheckNow
-    global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried
+    global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold
     if running
         return
     SaveSettings()
@@ -1050,6 +1071,8 @@ Start() {
         SetStatus("Open Roblox first")
         return
     }
+    if ConvertOldPositions(cfg)          ; old screen-pixel positions, now that Roblox is open
+        ShowPositions()
     statusOn := cfg.statusMin > 0 && ValidWebhook(cfg.webhook)
     if !cfg.autoAscend && !statusOn && !(cfg.autoUpgrade && order.Length) && !cfg.autoAttack {
         SetStatus("Nothing to do: turn on auto ascend, upgrade or attack, or add a webhook with status updates")
@@ -1070,6 +1093,7 @@ Start() {
     ; The counts are read afresh: you may have ascended by hand since the last run.
     counts := "", hotbarAt := "", lastPassAt := 0, passTried := Map(), brokeCost := "", curNodes := [], revealTried := false
     nextStatus := A_TickCount + cfg.statusMin * 60000
+    ignoreInputBefore := A_TickCount, userHold := false    ; (pressing F1 isn't "using the PC")
     KeepAwake(true)
     resumed := ResumeSession()           ; restarted within 10 min: same session
     TraceHeader(resumed ? "STARTED AGAIN (same session)" : "STARTED")
@@ -1157,12 +1181,10 @@ ResumeSession() {
     age := DateDiff(A_NowUTC, m["saved"], "Seconds")
     if age < 0 || age > 600 {
         ; too old to carry on: keep it in the history
-        gapSec := 0, gapCount := 0
-        loop a.Length - 1
-            gapSec += (a[A_Index + 1][1] - a[A_Index][1]) / 1000, gapCount += a[A_Index + 1][2] - a[A_Index][2]
+        g := AscGaps(a)
         last := a.Length ? a[a.Length][2] : 0
         AddHistory(m["saved"], Integer(m["elapsed"]) // 1000, last, m.Has("rebGained") ? m["rebGained"] : 0
-            , gapSec, gapCount, m.Has("order") ? m["order"] : "")
+            , g.sec, g.count, m.Has("order") ? m["order"] : "")
         return false
     }
     startTick := A_TickCount - Integer(m["elapsed"])
@@ -1199,10 +1221,17 @@ AddHistory(endedUtc, runtimeS, ascs, rebs, gapSec, gapCount, orderKey) {
 
 ; This run into the history (when it's stopped).
 RecordRun() {
-    gapSec := 0, gapCount := 0
-    loop ascLog.Length - 1
-        gapSec += (ascLog[A_Index + 1][1] - ascLog[A_Index][1]) / 1000, gapCount += ascLog[A_Index + 1][2] - ascLog[A_Index][2]
-    AddHistory(A_NowUTC, (stopTick - startTick) // 1000, ascGained, rebGained, gapSec, gapCount, OrderKey())
+    g := AscGaps(ascLog)
+    AddHistory(A_NowUTC, (stopTick - startTick) // 1000, ascGained, rebGained, g.sec, g.count, OrderKey())
+}
+
+; From a list of [time ms, ascensions so far]: the seconds from its first to its
+; last ascension, and how many ascensions that covers.
+AscGaps(log) {
+    sec := 0, count := 0
+    loop log.Length - 1
+        sec += (log[A_Index + 1][1] - log[A_Index][1]) / 1000, count += log[A_Index + 1][2] - log[A_Index][2]
+    return {sec: sec, count: count}
 }
 
 ; "This buy order: 14m 05s per ascension (3 runs) · the order before: 18m 10s (2 runs)"
@@ -1250,7 +1279,7 @@ ShiftClock(d) {
 }
 
 TogglePause() {
-    global paused, aborting, pauseStart, nextAttack, nextUpgrade, nextRead
+    global paused, aborting, pauseStart, nextAttack, nextUpgrade, nextRead, ignoreInputBefore, userHold
     if !running
         return
     if !paused {
@@ -1266,6 +1295,7 @@ TogglePause() {
     ShiftClock(d)
     nextAttack := nextUpgrade := nextRead := 0    ; look at everything again right away
     paused := false, aborting := false
+    ignoreInputBefore := A_TickCount, userHold := false
     Log(Format("carrying on after a {} pause", FmtDuration(d / 1000)))
     UpdateButtons()
     SetStatus("Running")
@@ -1341,7 +1371,7 @@ ActiveWindowName() {
 }
 
 Tick() {
-    global acting, activeSince
+    global acting, activeSince, userHold, aborting
     static nextSave := 0, lastWin := "", lastState := "", lastStateAt := 0, busyWaits := 0
     if !running || paused
         return
@@ -1369,6 +1399,20 @@ Tick() {
         SetTimer(Tick, -1000)
         return
     }
+    ; You're using the mouse / keyboard: nothing gets clicked until you've
+    ; stopped for 5 s. (The alert clocks keep running, so input that never
+    ; stops still ends in a "stuck" alert rather than a silent wait.)
+    if UserActive() {
+        if !userHold
+            userHold := true, Trace("hold: you're using the mouse / keyboard - waiting until you stop")
+        SetStatus("You're using the mouse / keyboard - waiting until you stop")
+        SetTimer(Tick, -500)
+        return
+    }
+    if userHold {
+        userHold := false, aborting := false     ; (stopped / paused never get this far)
+        Trace("hold over: no input from you for 5 s - carrying on")
+    }
     ; The macro's state, written when it changes (or every 30 s while it doesn't).
     state := Format("rejoin={} upgradeState='{}' retries={} waitingFor='{}' waitCost={} counts={} popupOpen={} treeMap={} maxed={} levels={}"
         , rj.on ? "on(phase '" rj.phase "' loaded " rj.loaded ")" : "off", upgradeState, retries, waitingFor, waitCost
@@ -1384,7 +1428,7 @@ Tick() {
         TickBody()
     } catch as e {
         ; Don't let one bad step stop the macro: note it and carry on next tick.
-        Log(Format("error: {} (line {}, {})", e.Message, e.Line, e.What))
+        Problem(Format("error: {} (line {}, {})", e.Message, e.Line, e.What))
         Trace(Format("ERROR {}: {}  extra='{}'  file line {}  | stack: {}", Type(e), e.Message, e.Extra, e.Line, e.Stack))
         SetStatus("Error: " e.Message " - carrying on")
     } finally acting := false
@@ -1395,6 +1439,20 @@ Tick() {
             nextSave := A_TickCount + 60000, SaveSession()
         SetTimer(Tick, -(upgradeState = "progress" ? 100 : cfg.autoAscend ? cfg.clickMs : 1000))
     }
+}
+
+; Your own mouse / keyboard input (not the macro's) in the last 5 s, after F1 / F3.
+UserActive() => A_TimeIdlePhysical < 5000 && A_TickCount - A_TimeIdlePhysical > ignoreInputBefore
+
+; Every 250 ms: you moved the mouse or typed in Roblox while a step is clicking:
+; that step gives up early (as on F3), and Tick holds off until you stop.
+WatchUserInput() {
+    global aborting, userHold
+    if !running || paused || !acting || aborting || A_TimeIdlePhysical >= 400
+        || A_TickCount - A_TimeIdlePhysical <= ignoreInputBefore || !WinActive(ROBLOX)
+        return
+    aborting := true, userHold := true
+    Trace("hold: you moved the mouse / typed - the step in progress gives up")
 }
 
 TickBody() {
@@ -1671,7 +1729,7 @@ EnsureMouseFree(why) {
             return true
         }
     }
-    Log("  pressed Ctrl twice but the mouse is still locked")
+    Problem("  pressed Ctrl twice but the mouse is still locked")
     DebugShot("mouse_locked")
     return false
 }
@@ -1711,18 +1769,37 @@ EndRejoin(ok, msg) {
     global rj, nextAttack, nextWeaponCheck, activeSince, popupBtn, ascTab, nextRead, equipPending, lockCheckNow
     rj.on := false
     lockCheckNow := true                 ; the attack's drag needs a free mouse too
-    Log("rejoin: " msg)
+    if ok
+        Log("rejoin: " msg)
+    else
+        Problem("rejoin: " msg)
     if !ok {
         DebugShot("rejoin_gave_up")
         SetStatus("Rejoin: " msg)
+        ReportRejoin(false, msg)
         return
     }
     SetStatus("Rejoined - back to playing")
+    ReportRejoin(true, msg)
     ; Back in play: look at everything again from scratch.
     activeSince := A_TickCount           ; the stuck alert's clock starts over
     popupBtn := "", ascTab := "", nextRead := 0
     nextAttack := 0, nextWeaponCheck := 0    ; weapon out and swinging first, before upgrades / ascending
     equipPending := cfg.equipOnStart
+}
+
+; How the walk went, on Discord (with the "Disconnected" alerts on): how long it
+; took, or where it gave up (pinged, with "Ping me in alerts").
+ReportRejoin(ok, msg) {
+    global liveStale
+    if !cfg.alertDc || !ValidWebhook(cfg.webhook) || !running
+        return
+    took := FmtDuration((A_TickCount - rj.start) / 1000)
+    text := ok ? "Back in the game after " took " in the menus (" rj.why ")."
+        : "Stopped going through the menus after " took ": " msg ". It tries again the next time it sees the menus"
+        . " while rebirths have stopped, but you may need to step in."
+    if SendReport("rejoin", {title: ok ? "Rejoined" : "Rejoin gave up", text: text, failed: !ok})
+        liveStale := true
 }
 
 ; One step of the walk: read the screen, click what MenuPlan says.
@@ -1992,13 +2069,13 @@ AscendStep() {
     global popupBtn, popupOff, clicks
     sc := TraceScope("AscendStep", Format("popupBtn={} popupOff={} manual btn={} node={}"
         , IsObject(popupBtn) ? popupBtn.x "," popupBtn.y : "-", IsObject(popupOff) ? popupOff.dx "," popupOff.dy : "-"
-        , cfg.btnX = "" ? "auto" : cfg.btnX "," cfg.btnY, cfg.nodeX = "" ? "auto" : cfg.nodeX "," cfg.nodeY))
+        , PosStr("btn"), PosStr("node")))
     if !EnsureAscTab() {
         if !aborting
             SetStatus("Couldn't open the tech tree on the ASCENSION tab - trying again")
         return sc.Ret("no ASCENSION tab")
     }
-    btn := cfg.btnX != "" ? {x: cfg.btnX, y: cfg.btnY} : popupBtn
+    btn := cfg.btnX != "" ? PosAt("btn") : popupBtn
     Sleep 50                             ; let the popup settle before looking for it
     if IsObject(btn) && PopupShown(btn) {
         DoubleClickAt(btn.x, btn.y)
@@ -2071,13 +2148,13 @@ AscendStep() {
 ; never sees the release, so it keeps swinging with no clicking needed.
 AttackStep() {
     global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck
-    sc := TraceScope("AttackStep", "shop=" (cfg.shopX = "" ? "not set" : cfg.shopX "," cfg.shopY))
+    sc := TraceScope("AttackStep", "shop=" PosStr("shop"))
     nextAttack := A_TickCount + 60000            ; if something's missing, try again in a minute
     if cfg.shopX = "" {
         SetStatus("Auto attack: set the Remote Shop spot on the Attack tab")
         return sc.Ret(false)
     }
-    if !Client(&cx, &cy, &cw, &ch)
+    if !Client(&cx, &cy, &cw, &ch) || !(shop := PosAt("shop"))
         return sc.Ret(false)
     ; It's done over the game itself, so close the tech tree first.
     if !CloseTree() {
@@ -2093,7 +2170,7 @@ AttackStep() {
     ; Hold on the game, drag onto Remote Shop, let go there.
     hx := cx + cw // 2, hy := cy + Round(ch * 0.45)
     Trace(Format("drag: press at {},{} (pixel {}), release on Remote Shop {},{} (pixel {})"
-        , hx, hy, PxAt(hx, hy), cfg.shopX, cfg.shopY, PxAt(cfg.shopX, cfg.shopY)))
+        , hx, hy, PxAt(hx, hy), shop.x, shop.y, PxAt(shop.x, shop.y)))
     MouseMove hx, hy, 0
     Sleep 25
     Nudge()
@@ -2102,14 +2179,14 @@ AttackStep() {
         Sleep 150
         loop 12 {
             f := A_Index / 12
-            MouseMove Round(hx + (cfg.shopX - hx) * f), Round(hy + (cfg.shopY - hy) * f), 0
+            MouseMove Round(hx + (shop.x - hx) * f), Round(hy + (shop.y - hy) * f), 0
             Sleep 15
         }
         Nudge()
         Sleep 150
     } finally Click "Up"
     MouseGetPos(&mx, &my)
-    Trace(Format("drag: released at {},{} (wanted {},{})", mx, my, cfg.shopX, cfg.shopY))
+    Trace(Format("drag: released at {},{} (wanted {},{})", mx, my, shop.x, shop.y))
     nextAttack := A_TickCount + cfg.attackMin * 60000
     nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
     lastAttackAt := A_TickCount
@@ -2167,13 +2244,16 @@ EquipStep() {
         return
     SetStatus("Checking the weapon")
     if !CloseTree() {
-        Log("start: couldn't close the tech tree to check the weapon")
+        Problem("start: couldn't close the tech tree to check the weapon")
         return
     }
     if aborting
         return
     weaponState := EquipWeapon()
-    Log("start: " weaponState)
+    if InStr(weaponState, "not found")
+        Problem("start: " weaponState)
+    else
+        Log("start: " weaponState)
 }
 
 ; Makes sure one of the weapons on the Attack tab is in hand. They can sit in any
@@ -2195,19 +2275,13 @@ EquipWeaponBody() {
         slots := ReadHotbar()
     }
     if !slots.Length {
-        Note("weapon", "auto attack: couldn't find the hotbar (looked for its MENU button)")
+        NoteProblem("weapon", "auto attack: couldn't find the hotbar (looked for its MENU button)")
         DebugShot("no_hotbar")
         return "hotbar not found, left it alone"
     }
     found := []                          ; [{name, slot}] in the order of the list
     for name in want {
-        best := "", bestScore := 0, scores := ""
-        for s in slots {
-            sc := NameScore(s.text, name)
-            scores .= " " s.n "=" sc
-            if sc > bestScore
-                best := s, bestScore := sc
-        }
+        best := BestSlot(slots, name, &scores)
         Trace(Format("weapon '{}': name score per slot{} -> {}", name, scores, best ? "slot " best.n " (state " best.state ")" : "no match"))
         if best
             found.Push({name: name, slot: best})
@@ -2216,7 +2290,7 @@ EquipWeaponBody() {
         seen := ""
         for s in slots
             seen .= (seen = "" ? "" : ", ") s.n "=" (s.text = "" ? "?" : s.text)
-        Note("weapon", "auto attack: none of '" cfg.weapons "' on the hotbar (read " seen ")")
+        NoteProblem("weapon", "auto attack: none of '" cfg.weapons "' on the hotbar (read " seen ")")
         DebugShot("no_weapon")
         return "weapon not found, left the hotbar alone"
     }
@@ -2225,7 +2299,7 @@ EquipWeaponBody() {
             return f.name " already equipped (slot " f.slot.n ")"
     for f in found
         if f.slot.state = -1 {
-            Note("weapon", "auto attack: couldn't tell if " f.name " (slot " f.slot.n ") is equipped, left it alone")
+            NoteProblem("weapon", "auto attack: couldn't tell if " f.name " (slot " f.slot.n ") is equipped, left it alone")
             return "unsure if " f.name " is equipped, left it alone"
         }
     f := found[1]
@@ -2234,7 +2308,7 @@ EquipWeaponBody() {
     for s in ReadHotbar()
         if s.n = f.slot.n && s.state = 1
             return "equipped " f.name " (slot " f.slot.n ")"
-    Log("auto attack: pressed " f.slot.n " for " f.name " but its slot doesn't look equipped")
+    Problem("auto attack: pressed " f.slot.n " for " f.name " but its slot doesn't look equipped")
     DebugShot("weapon_not_equipped")
     return "pressed " f.slot.n " for " f.name
 }
@@ -2256,10 +2330,7 @@ WeaponCheckStep() {
         return tsc.Ret("hotbar unreadable - no conclusion")
     found := false
     for name in want {
-        best := "", bestScore := 0
-        for s in slots
-            if (sc := NameScore(s.text, name)) > bestScore
-                best := s, bestScore := sc
+        best := BestSlot(slots, name)
         if best && best.state != 0       ; in hand (or can't tell): leave it
             return tsc.Ret(name " in slot " best.n ", state " best.state " - left alone")
         found := found || best != ""
@@ -2267,8 +2338,21 @@ WeaponCheckStep() {
     if !found                            ; names unreadable this time: no conclusions
         return tsc.Ret("no weapon name matched - no conclusion")
     weaponState := "put away - redoing the auto attack"
-    Log("weapon check: none of '" cfg.weapons "' is in hand - redoing the auto attack now")
+    Problem("weapon check: none of '" cfg.weapons "' is in hand - redoing the auto attack now")
     nextAttack := 0
+}
+
+; The hotbar slot whose name fits the weapon best ("" if none does at all).
+; scores: each slot's score, for the log (" 1=0 2=2 ...").
+BestSlot(slots, name, &scores := "") {
+    best := "", bestScore := 0, scores := ""
+    for s in slots {
+        sc := NameScore(s.text, name)
+        scores .= " " s.n "=" sc
+        if sc > bestScore
+            best := s, bestScore := sc
+    }
+    return best
 }
 
 WeaponNames() {
@@ -2329,32 +2413,13 @@ NameScore(text, name) {
         for t in toks {
             if t = w
                 || StrLen(w) >= 5 && StrLen(t) >= 5 && SubStr(t, 1, 5) = SubStr(w, 1, 5)
-                || StrLen(w) >= 5 && EditDistance(t, w) <= Max(1, StrLen(w) // 4) {
+                || StrLen(w) >= 5 && Abs(StrLen(t) - StrLen(w)) <= 3 && Lev(t, w) <= Max(1, StrLen(w) // 4) {
                 score++
                 break
             }
         }
     }
     return score
-}
-
-EditDistance(a, b) {
-    la := StrLen(a), lb := StrLen(b)
-    if Abs(la - lb) > 3
-        return 99
-    prev := []
-    loop lb + 1
-        prev.Push(A_Index - 1)
-    loop la {
-        i := A_Index, cur := [i]
-        ca := SubStr(a, i, 1)
-        loop lb {
-            j := A_Index
-            cur.Push(Min(prev[j + 1] + 1, cur[j] + 1, prev[j] + (ca == SubStr(b, j, 1) ? 0 : 1)))
-        }
-        prev := cur
-    }
-    return prev[lb + 1]
 }
 
 ; "Clicking Ascend", plus what the upgrades are waiting on and when they look again.
@@ -2390,7 +2455,7 @@ CheckCounts() {
         oddN := c.asc = oddAsc ? oddN + 1 : 1, oddAsc := c.asc
         if oddN < 3
             return sc.Ret(Format("ascensions read {} (had {}) - ignored as a misread ({} of 3 reads agreeing)", c.asc, counts.asc, oddN))
-        Log(Format("counts: ascensions read {} three times in a row (had {}) - taking it as the count", c.asc, counts.asc))
+        Problem(Format("counts: ascensions read {} three times in a row (had {}) - taking it as the count", c.asc, counts.asc))
         oddAsc := "", oddN := 0
         counts := c
         TrackRebirths(c, true)            ; a new starting point for the rebirths too
@@ -2610,7 +2675,7 @@ FindNode() {
 
 FindNodeBody() {
     if cfg.nodeX != ""
-        return {x: cfg.nodeX, y: cfg.nodeY, h: 999}
+        return (p := PosAt("node")) ? {x: p.x, y: p.y, h: 999} : ""
     if !Area(TREE_AREA, &x, &y, &w, &h)
         return ""
     sy := y, strays := 0
@@ -2861,7 +2926,7 @@ SendReport(kind, extra := "") {
     edit := live && liveMsgId != ""
     shot := ""
     if cfg.attachShot && Client(&cx, &cy, &cw, &ch) {
-        file := WORK_DIR "\shot" n ".png"
+        file := WORK_DIR "\shot" n ".jpg"     ; JPEG: much smaller than a PNG, so a quicker upload
         if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1
             shot := file
     }
@@ -2885,22 +2950,22 @@ SendReport(kind, extra := "") {
     f.Close()
     if kind = "status"
         problems := Map()                ; listed in this one: start counting afresh
-    ; The URL was checked by ValidWebhook (letters, digits, - and _ only), the
-    ; message id is digits and the paths are ours, so nothing in this line can
-    ; break out of its quotes. ?wait=true makes Discord answer with the message
+    ; The URL was checked by ValidWebhook (letters, digits, - and _ only, and a
+    ; thread id), the message id is digits and the paths are ours, so nothing in
+    ; this line can break out of its quotes (the "&" is inside them). ?wait=true makes Discord answer with the message
     ; (for its id).
-    url := cfg.webhook (edit ? "/messages/" liveMsgId : live ? "?wait=true" : "")
+    url := WebhookUrl(edit ? "/messages/" liveMsgId : "", live && !edit ? "wait=true" : "")
     cmd := '"' A_WinDir '\System32\curl.exe" -s -o ' (live ? '"' body '"' : 'NUL')
         . ' -w "%{http_code}" --max-time 40' (edit ? ' -X PATCH' : '')
         . ' -F "payload_json=<' payload ';type=application/json"'
     if shot != ""
-        cmd .= ' -F "files[0]=@' shot ';type=image/png;filename=status.png"'
+        cmd .= ' -F "files[0]=@' shot ';type=image/jpeg;filename=status.jpg"'
     if chart != ""
         cmd .= ' -F "files[1]=@' chart ';type=image/png;filename=chart.png"'
     cmd .= ' "' url '" > "' res '"'
     try Run(A_ComSpec ' /c "' cmd '"', WORK_DIR, "Hide", &pid)
     catch as e {
-        Log("webhook " kind " failed: " e.Message)
+        Problem("webhook " kind " failed: " e.Message)
         return false
     }
     Trace(Format("webhook {} queued: {}, screenshot {}, chart {}, curl pid {}", kind
@@ -2919,7 +2984,7 @@ DeleteMessage(id) {
     if !RegExMatch(id, "^\d+$") || !ValidWebhook(cfg.webhook)
         return
     try Run(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time 30 -X DELETE "'
-        . cfg.webhook '/messages/' id '""', WORK_DIR, "Hide")
+        . WebhookUrl("/messages/" id) '""', WORK_DIR, "Hide")
 }
 
 ; Finishes off uploads that are done: logs them and deletes their files.
@@ -2939,7 +3004,10 @@ CheckPosts() {
             ok := RegExMatch(code, "^2\d\d$")
             lastSent := FormatTime(, "HH:mm:ss") " " p.kind (ok ? "" : " (failed)")
             ui.sent.Value := lastSent
-            Log("webhook " p.kind (p.edit ? " (edited)" : "") (ok ? " sent" : " failed: http " (code = "" ? "?" : code)))
+            if ok
+                Log("webhook " p.kind (p.edit ? " (edited)" : "") " sent")
+            else
+                Problem("webhook " p.kind (p.edit ? " (edited)" : "") " failed: http " (code = "" ? "?" : code))
             if p.kind = "test"
                 SetStatus(ok ? "Test message sent - check Discord" : "Test message failed - is the URL right?")
             if p.live && ok && !p.edit {
@@ -2954,14 +3022,14 @@ CheckPosts() {
                     liveMsgId := ""
                     if code != "404" {
                         liveBroken := true
-                        Log("couldn't edit the live status message (http " code ") - posting new ones this run")
+                        Problem("couldn't edit the live status message (http " code ") - posting new ones this run")
                     }
                     if running && pendingReport = ""
                         pendingReport := "status"
                 } else {
                     ; A timeout (000), rate limit (429) or Discord hiccup (5xx) passes:
                     ; keep the message and edit it again at the next update.
-                    Log("couldn't edit the live status message (http " code ") - trying again at the next update")
+                    Problem("couldn't edit the live status message (http " code ") - trying again at the next update")
                 }
             }
             for file in [p.res, p.files*]
@@ -3003,15 +3071,15 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
                        , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
-                       , "exit", "Macro exited")
+                       , "exit", "Macro exited", "rejoin", "Rejoin")
     static colors := Map("status", 5793266, "ascend", 15844367, "start", 5763719, "resume", 5763719, "stop", 15548997
-                       , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997)
+                       , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997, "rejoin", 5763719)
     c := counts
     fields := []                         ; [name, value, inline]
     F(name, value, inline := true) => fields.Push([name, value, inline])
     F("Rebirths",   IsObject(c) ? c.reb " / " c.rebMax : "?")
     F("Ascensions", IsObject(c) ? c.asc " / " c.ascMax : "?")
-    if kind = "alert" || kind = "recovered" {
+    if kind = "alert" || kind = "recovered" || kind = "rejoin" {
         F("Runtime", Runtime())
         if cfg.showDoing && activity != ""
             F("Doing now", activity, false)
@@ -3060,28 +3128,31 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     fs := ""
     for x in fields
         fs .= (A_Index > 1 ? "," : "") '{"name":' Json(x[1]) ',"value":' Json(x[2] = "" ? "-" : x[2]) ',"inline":' (x[3] ? "true" : "false") '}'
-    ping := ValidUserId(cfg.userId) && (kind = "ascend" && cfg.pingAscend || kind = "alert" && cfg.pingAlerts)
+    failed := IsObject(extra) && extra.HasProp("failed") && extra.failed
+    ping := ValidUserId(cfg.userId) && (kind = "ascend" && cfg.pingAscend || (kind = "alert" || failed) && cfg.pingAlerts)
     title := kind = "alert" && IsObject(extra) ? "Alert: " extra.title
+           : kind = "rejoin" && IsObject(extra) ? extra.title
            : kind = "stop" && !cfg.stopSummary ? "Macro stopped" : titles[kind]
     s := '{'
     if !edit                             ; (an edit can't change the name)
         s .= '"username":"Unsungfield Macro",'
     s .= '"content":' Json(ping ? "<@" cfg.userId ">" : "")
     s .= ',"allowed_mentions":' (ping ? '{"users":[' Json(cfg.userId) ']}' : '{"parse":[]}')
-    s .= ',"embeds":[{"title":' Json(title) ',"color":' colors[kind]
+    color := failed ? 15548997 : colors[kind]
+    s .= ',"embeds":[{"title":' Json(title) ',"color":' color
     if IsObject(extra) && extra.HasProp("text")
         s .= ',"description":' Json(extra.text)
     s .= ',"fields":[' fs ']'
     if hasShot
-        s .= ',"image":{"url":"attachment://status.png"}'
-    s .= ',"footer":{"text":"Unsungfield macro' (edit ? "  ·  updates every " cfg.statusMin " min" : "") '"}'
+        s .= ',"image":{"url":"attachment://status.jpg"}'
+    s .= ',"footer":{"text":"Unsungfield macro v' VERSION (edit ? "  ·  updates every " cfg.statusMin " min" : "") '"}'
     s .= ',"timestamp":' Json(FormatTime(A_NowUTC, "yyyy-MM-dd'T'HH:mm:ss'Z'")) '}'
     if hasChart
-        s .= ',{"title":"Rates this run","color":' colors[kind] ',"image":{"url":"attachment://chart.png"}}'
+        s .= ',{"title":"Rates this run","color":' color ',"image":{"url":"attachment://chart.png"}}'
     s .= ']'
     ; An edit keeps only the attachments listed: the new uploads (by their files[n] number).
     if edit
-        s .= ',"attachments":[' (hasShot ? '{"id":0,"filename":"status.png"}' : '')
+        s .= ',"attachments":[' (hasShot ? '{"id":0,"filename":"status.jpg"}' : '')
             . (hasShot && hasChart ? ',' : '') (hasChart ? '{"id":1,"filename":"chart.png"}' : '') ']'
     s .= '}'
     return s
@@ -3185,7 +3256,7 @@ SendExitReport(reason) {
         f.Close()
         t := reason = "Logoff" || reason = "Shutdown" ? 4 : 8
         RunWait(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time ' t
-            . ' -F "payload_json=<' payload ';type=application/json" "' cfg.webhook '""', WORK_DIR, "Hide")
+            . ' -F "payload_json=<' payload ';type=application/json" "' WebhookUrl() '""', WORK_DIR, "Hide")
     }
     try FileDelete(payload)
 }
@@ -3236,7 +3307,7 @@ Helper(parts*) {
                 ; 20 s. After two in a row, close it; the next request starts a new one.
                 if alive && ++timeouts >= 2 {
                     timeouts := 0
-                    Log("the screen reader (helper) stopped answering - restarting it")
+                    Problem("the screen reader (helper) stopped answering - restarting it")
                     try ProcessClose(helperPid)
                     helperPid := 0
                 }
@@ -3357,7 +3428,7 @@ TraceSelfTest() {
     try TstThrow()
     Trace("webhook https://discord.com/api/webhooks/111222333/AbC-dEf_123 user 123456789012345678 temp " A_Temp "\x home " EnvGet("USERPROFILE") "\y")
     Trace("multi`nline`r`ntext")
-    Trace("ocr BUILD vA7Q2 SERVER CODE SD5HYF|72|1110|286|34 | ROOM CODE: K9P2QX|80|60|10|10 | MENU|670|1378|66|18")
+    Trace("ocr BUILD vA7Q2 SERVER CODE QZ7XKW|72|1110|286|34 | ROOM CODE: K9P2QX|80|60|10|10 | MENU|670|1378|66|18")
     Trace(InfoStr({name: "Midas", now: "", maxed: false, need: true, lv: 1, max: 5, cost: 15}))
     Trace(NodeStr({x: 10, y: 20, bx: 1, by: 2, bw: 40, bh: 18, purple: false, gray: true}))
     Trace(Obj({a: 1, b: [1, 2], c: {d: "e"}}))
@@ -3369,7 +3440,7 @@ TraceSelfTest() {
                , "multi | line | text", "SERVER CODE <code>|72|1110", "ROOM CODE: <code>|80", "MENU|670|1378", "title='Midas' LV 1/5", "10,20 grey box 40x18", "a=1 b=[1, 2] c={d=e}", "from TstClicker"]
         if !InStr(text, want)
             bad.Push("missing: " want)
-    for leak in ["AbC-dEf_123", "123456789012345678", "SD5HYF", "K9P2QX"]
+    for leak in ["AbC-dEf_123", "123456789012345678", "QZ7XKW", "K9P2QX"]
         if InStr(text, leak)
             bad.Push("LEAKED: " leak)
     if InStr(text, EnvGet("USERPROFILE") "\")
@@ -3446,6 +3517,20 @@ RunSelfTest() {
     FileAppend(BuildPayload("recovered", false, false, {title: "Back to normal", text: "Roblox closed - over"}) "`n", "*")
     FileAppend(BuildPayload("stop", false, true) "`n", "*")
     FileAppend(BuildPayload("exit", false, false, {title: "Macro exited", text: "The macro closed because it was quit."}) "`n", "*")
+    FileAppend(BuildPayload("rejoin", true, false, {title: "Rejoin gave up", text: "Stopped in the lobby", failed: true}) "`n", "*")
+    ; webhook URLs: plain and in a thread
+    saved := cfg.webhook
+    for u in ["https://discord.com/api/webhooks/111/AbC-1", "https://discord.com/api/webhooks/111/AbC-1?thread_id=222"
+            , "https://discord.com/api/webhooks/111/AbC-1?wait=true"] {
+        cfg.webhook := u
+        FileAppend(Format("webhook {}: valid {}  post {}  edit {}  live {}`n", A_Index, ValidWebhook(u) ? 1 : 0
+            , WebhookUrl(), WebhookUrl("/messages/5"), WebhookUrl("", "wait=true")), "*")
+    }
+    cfg.webhook := saved
+    ; weapon names as OCR reads them under the hotbar slots
+    for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
+            , ["Shatterod Sun", "Shattered Sun"], ["Curve Blade +10", "Shattered Sun"]]
+        FileAppend(Format("name score '{}' vs '{}': {}`n", t[1], t[2], NameScore(t[1], t[2])), "*")
     ; session: save, wipe, carry on
     global running, upgrades, liveMsgId
     running := true, upgrades := 7, liveMsgId := "1234567890", sessionProblems["x: not found"] := 2
@@ -3525,10 +3610,7 @@ IndexOf(list, value) {
 }
 
 OrderChanged() {
-    s := ""
-    for st in order
-        s .= (A_Index > 1 ? "|" : "") st.name ":" st.lvl
-    IniWrite(s, INI, "Upgrades", "Order")
+    IniWrite(OrderKey(), INI, "Upgrades", "Order")
     ShowOrder()
     if IsObject(ed)
         RedrawTree()
@@ -3785,7 +3867,7 @@ Missing(name) {
     seen := ""
     for nm, n in layoutMap
         seen .= (seen = "" ? "" : ", ") nm
-    Note(name, Format("upgrade {}: not found ({} skills on screen; layout matched: {})", name, curNodes.Length, seen = "" ? "none" : seen))
+    NoteProblem(name, Format("upgrade {}: not found ({} skills on screen; layout matched: {})", name, curNodes.Length, seen = "" ? "none" : seen))
     DebugShot("missing_" StrReplace(name, " "))
 }
 
@@ -4047,14 +4129,14 @@ UpgradeSkillBody(name, p, target) {
     Sleep 250
     btn := OpenedPopupButton(p, name)
     if !btn {
-        Note(name, Format("upgrade {}: clicked it at {},{} but no popup showed up", name, p.x, p.y))
+        NoteProblem(name, Format("upgrade {}: clicked it at {},{} but no popup showed up", name, p.x, p.y))
         DebugShot("no_popup_" StrReplace(name, " "))
         return ""
     }
     info := ReadSkillPopup(btn)
     Trace("popup: " InfoStr(info) "  button " btn.x "," btn.y)
     if !info {
-        Note(name, "upgrade " name ": couldn't read its popup")
+        NoteProblem(name, "upgrade " name ": couldn't read its popup")
         DebugShot("unreadable_" StrReplace(name, " "))
         return ""
     }
@@ -4062,9 +4144,9 @@ UpgradeSkillBody(name, p, target) {
     ; when the tree layout or an earlier popup already put this skill here.
     trusted := treeMap.Has(name) || (layoutMap.Has(name) && layoutMap[name] = p)
     if info.name = "" && trusted
-        Note(name "title", "upgrade " name ": title unreadable, going by its place in the tree")
+        NoteProblem(name "title", "upgrade " name ": title unreadable, going by its place in the tree")
     else if info.name != name {          ; that spot holds another skill
-        Note(name, Format("upgrade {}: the skill at {},{} turned out to be '{}'", name, p.x, p.y, info.name = "" ? "(title unreadable)" : info.name))
+        NoteProblem(name, Format("upgrade {}: the skill at {},{} turned out to be '{}'", name, p.x, p.y, info.name = "" ? "(title unreadable)" : info.name))
         if info.name = ""
             DebugShot("title_" StrReplace(name, " "))
         if treeMap.Has(name)
@@ -4123,7 +4205,7 @@ UpgradeSkillBody(name, p, target) {
         }
         if !after {
             DebugShot("popup_gone")
-            Note(name, "upgrade " name ": its popup closed or changed while buying")
+            NoteProblem(name, "upgrade " name ": its popup closed or changed while buying")
             return ""
         }
         if !bought {
@@ -4183,12 +4265,16 @@ TryBuy(&btn, info, rebBefore, &after, p := "") {
 }
 
 ; Logs `msg` unless it's what was last logged about `topic` (no repeats every pass).
-Note(topic, msg) {
+Note(topic, msg, problem := false) {
     if noted.Has(topic) && noted[topic] == msg
         return
     noted[topic] := msg
-    Log(msg)
+    if problem
+        Problem(msg)
+    else
+        Log(msg)
 }
+NoteProblem(topic, msg) => Note(topic, msg, true)
 
 ; Saves a screenshot of Roblox to the debug folder next to the script, for
 ; working out what went wrong. At most one per reason every 2 minutes, and
@@ -4214,8 +4300,10 @@ DebugShot(reason) {
                 try FileDelete(A_LoopField)
     }
     file := dir "\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"
-    if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1
-        Log("  saved " "debug\" FormatTime(, "MMdd_HHmmss") "_" reason ".png")
+    if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1 {
+        global lastDebug := "debug\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"    ; (named in the next status update)
+        Log("  saved " lastDebug)
+    }
 }
 
 ; The popup's button (green "Upgrade" or grey "MAXED") under a teal title bar.

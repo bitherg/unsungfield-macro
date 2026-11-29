@@ -28,6 +28,9 @@ files or memory: it only presses keys and clicks the way you would.
   - A session summary when you stop.
   - A message if the macro closes while it's running (quit, restarted, Windows
     shutting down), so a silent stop doesn't go unnoticed.
+  - How a rejoin went: back in the game after how long, or where it gave up.
+  - Screenshots are sent as JPEG, so uploads are small and quick.
+  - Works with a webhook that posts into a thread (`?thread_id=` at the end of the URL).
 - **Alerts.** A pinged message if rebirths stop coming in, an ascension is long
   overdue, Roblox shows its "Disconnected" box, or the Roblox window closes. A "Back
   to normal" message follows when it's fixed.
@@ -36,13 +39,15 @@ files or memory: it only presses keys and clicks the way you would.
   on day 15, and deploys. Because the save has to be loaded first, it takes this route:
   STAY HERE, PLAY, slot 1 PLAY, BACK, SERVERS, NEW GAME, Dawn, CONTINUE, CODE ONLY,
   day 15, START GAME, PLAY, slot 1 PLAY, DEPLOY. It also does this whenever it finds
-  itself on those menus while rebirths have stopped. The start day is `RejoinStartDay`
-  in the `[Alerts]` section of the `.ini`.
+  itself on those menus while rebirths have stopped. Set the start day in the box
+  next to that switch on the Extras tab.
 - **Pause and resume.** F3 pauses. If you quit and restart within 10 minutes (for
   example to load an update), it carries on the same session, with the same runtime,
   rates and chart.
 - **History.** Each run is saved to a CSV file, so you can see which buy order
   ascends fastest.
+- **Gets out of your way.** Move the mouse or type in Roblox and it stops what it's
+  doing, and waits until you've left them alone for 5 seconds before it carries on.
 - **Stays awake.** While it runs, Windows won't sleep or turn the screen off (a
   dark or locked screen can't be read).
 - **A dark settings window**, and a small bar over Roblox that shows what it's doing.
@@ -59,8 +64,8 @@ It has been used and tuned at 2560×1440 with 125% scaling, with Roblox fullscre
 The menus, the tree, the hotbar and the counts are found on screen, but the checks
 for the skill and Ascension popups use distances measured at 1440p, so at other
 resolutions (or with Roblox in a smaller window) those may be missed. The positions
-you set with F6 are screen positions, so keep the Roblox window where it was. If
-something is missed, check the `debug` folder (see [Troubleshooting](#troubleshooting)).
+you set with F6 are saved as a share of the Roblox window, so they stay right if the
+window moves. If something is missed, check the `debug` folder (see [Troubleshooting](#troubleshooting)).
 
 ## Setup
 
@@ -79,7 +84,7 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 | Key | What it does |
 | --- | --- |
 | F1 | Start / stop. Stopping ends the session and sends the summary. |
-| F2 | Quit. Start again within 10 minutes to carry on the same session. |
+| F2 | Quit (while Roblox or the macro's window is active). Start again within 10 minutes to carry on the same session. |
 | F3 | Pause / carry on. Paused time doesn't count against your rates. |
 | F4 | Send a Discord status update now. |
 | F6 | Save a position, after pressing a "Set" button in the window. |
@@ -97,14 +102,16 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 - **Webhook.** Your Discord webhook URL, your Discord user ID (for pings), which
   messages to send, and how often to send status updates.
 - **Extras.** Each alert, and each part of the status update, can be switched on or
-  off here.
+  off here, plus the start day for rejoining. With the "Disconnected" alert on, you
+  also get a message after each rejoin.
 - **Settings.** The tech tree key (default `k`), the delay after each click, how
   often to read the counts, manual positions if auto-detection ever misses, and
   the detailed debug log.
 
 To get a webhook URL in Discord, open your channel's settings, go to Integrations,
 then Webhooks, and create a new webhook. To get your user ID, turn on Developer Mode,
-right-click your name and choose Copy User ID.
+right-click your name and choose Copy User ID. To post into a thread, add
+`?thread_id=<the thread's ID>` to the end of the webhook URL.
 
 ## Files it creates
 
@@ -139,6 +146,16 @@ keeps them out of the repository.
   rebirths" alert tells you to step in. To check what it would click on your own screenshots, run
   `AutoHotkey64.exe unsungfield_macro.ahk /menutest 1.png 2.png ...`, giving the
   screenshots in the order the screens come up.
+
+## Checking changes
+
+If you change the script, `tests\selftest.ps1` runs its self test (`/test`) and
+compares the output with `tests\selftest.expected.txt`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\selftest.ps1          # check
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\selftest.ps1 -Update  # accept a change you meant
+```
 
 ## Disclaimer
 
