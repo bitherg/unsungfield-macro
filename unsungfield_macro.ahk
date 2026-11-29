@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.9.4"
+VERSION    := "1.9.5"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -4353,7 +4353,9 @@ TraceInput(kind, x, y) {
         warn .= "  !! Roblox is NOT the active window (" ActiveWindowName() ")"
     if Client(&cx, &cy, &cw, &ch) && (x < cx || y < cy || x >= cx + cw || y >= cy + ch)
         warn .= Format("  !! outside the Roblox client area {},{} {}x{}", cx, cy, cw, ch)
-    if InChat(x, y)
+    ; (not Roblox's top bar or MAIN MENU above the chat's lines: the chat icon and
+    ; MAIN MENU are clicked there on purpose)
+    if InChat(x, y) && !(Client(&cx, &cy, &cw, &ch) && y < cy + ch * 0.09)
         warn .= "  !! in the chat corner"
     Trace(Format("{} {},{}  from {}  pixel {}  cursor was {},{}{}", StrUpper(kind), x, y, Caller(1), PxAt(x, y), mx, my, warn))
 }
