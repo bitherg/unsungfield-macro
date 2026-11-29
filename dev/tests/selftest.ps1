@@ -2,8 +2,8 @@
 # selftest.expected.txt, apart from what changes from run to run (the detailed
 # log's time stamps and the Discord messages' "timestamp").
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tests\selftest.ps1           # check
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tests\selftest.ps1 -Update   # accept the new output
+#   powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\selftest.ps1           # check
+#   powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\selftest.ps1 -Update   # accept the new output
 #
 # Exit code 0 = same as expected, 1 = different (the differences are printed).
 param(
@@ -12,7 +12,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$macro = Join-Path (Split-Path -Parent $here) "unsungfield_macro.ahk"
+$macro = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) "unsungfield_macro.ahk"   # (dev\tests\ -> the macro two folders up)
 $expected = Join-Path $here "selftest.expected.txt"
 $raw = Join-Path $env:TEMP ("unsungfield_selftest_" + $PID + ".txt")
 

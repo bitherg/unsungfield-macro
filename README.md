@@ -89,7 +89,7 @@ The menus, the tree, the hotbar and the counts are found on screen, but the chec
 for the skill and Ascension popups use distances measured at 1440p, so at other
 resolutions (or with Roblox in a smaller window) those may be missed. The positions
 you set with F6 are saved as a share of the Roblox window, so they stay right if the
-window moves. If something is missed, check the `debug` folder (see [Troubleshooting](#troubleshooting)).
+window moves. If something is missed, check the `data\debug` folder (see [Troubleshooting](#troubleshooting)).
 
 **Windows HDR** works too. With HDR on, an ordinary screen capture of the game comes
 out washed out (several times too bright, clipped to white), which breaks every
@@ -103,7 +103,8 @@ fallback if that capture ever fails.
 
 1. Download `unsungfield_macro.ahk` and `unsungfield_helper.ps1` and **keep them in
    the same folder**.
-2. Double-click `unsungfield_macro.ahk` to open the settings window.
+2. Double-click `unsungfield_macro.ahk` (or a `Start Unsungfield Macro` shortcut to it)
+   to open the settings window.
 3. Join the game.
 4. Set up the tabs you want to use (see [Settings](#settings)). Changes save
    automatically.
@@ -152,24 +153,25 @@ right-click your name and choose Copy User ID. To post into a thread, add
 
 ## Files it creates
 
-All of these are created next to the script and stay on your PC. The `.gitignore`
-keeps them out of the repository.
+All of these go in a `data\` folder next to the script and stay on your PC (up to
+v1.9.3 they sat next to the script; the first start moves them over). The
+`.gitignore` keeps them out of the repository.
 
 | File | What it is |
 | --- | --- |
-| `unsungfield_macro.ini` | Your settings. **It holds your webhook URL, so don't share it.** |
-| `unsungfield_macro.log` | Today's log. Older days move to `logs\`, and the last 7 days are kept. |
-| `unsungfield_trace.log` | The detailed debug log (Settings tab): every decision, click, key press, pixel check and screen read, to the millisecond. At 20 MB it moves to `unsungfield_trace.old.log`. The webhook token, your user ID, your Windows user folder, server / room codes and the chat corner's text are blanked out. Other text read off the screen (such as names in the player list) is still in it, so look it over before sharing it publicly. |
-| `debug\` | Screenshots taken when something goes wrong. The newest 30 are kept. They show the screen as it was, server code and chat included. |
-| `unsungfield_session.txt` | The running session, so a restart can carry on. |
-| `unsungfield_history.csv` | One line per run, used for the buy order comparison. |
+| `data\unsungfield_macro.ini` | Your settings. **It holds your webhook URL, so don't share it.** |
+| `data\unsungfield_macro.log` | Today's log. Older days move to `data\logs\`, and the last 7 days are kept. |
+| `data\unsungfield_trace.log` | The detailed debug log (Settings tab): every decision, click, key press, pixel check and screen read, to the millisecond. At 20 MB it moves to `unsungfield_trace.old.log`. The webhook token, your user ID, your Windows user folder, server / room codes and the chat corner's text are blanked out. Other text read off the screen (such as names in the player list) is still in it, so look it over before sharing it publicly. |
+| `data\debug\` | Screenshots taken when something goes wrong. The newest 30 are kept. They show the screen as it was, server code and chat included. |
+| `data\unsungfield_session.txt` | The running session, so a restart can carry on. |
+| `data\unsungfield_history.csv` | One line per run, used for the buy order comparison. |
 
 ## Troubleshooting
 
-- **Something isn't clicked or found.** The log says what went wrong, and `debug\`
+- **Something isn't clicked or found.** The log says what went wrong, and `data\debug\`
   has a screenshot from that moment. For the full story, turn on the detailed
   debug log, press F7 the moment you see the problem, and look around the
-  `MARK` line in `unsungfield_trace.log`. The game's red rebirth/bleed flash and the
+  `MARK` line in `data\unsungfield_trace.log`. The game's red rebirth/bleed flash and the
   player list (Tab) are both handled, but new UI changes in the game can break the
   detection.
 - **The counts read wrong.** They come from the top-right "Ascension" panel, so keep
@@ -178,7 +180,7 @@ keeps them out of the repository.
   window is active.
 - **Rejoining gets stuck on a menu.** Each step is in the log (`rejoin: title -> PLAY
   (public server)` and so on). If a screen doesn't move on after 6 tries, a screenshot
-  goes to `debug\`. After 10 minutes it stops that walk (with a screenshot), and starts
+  goes to `data\debug\`. After 10 minutes it stops that walk (with a screenshot), and starts
   over the next time it sees the menus while rebirths have stopped. The "No new
   rebirths" alert tells you to step in. To check what it would click on your own screenshots, run
   `AutoHotkey64.exe unsungfield_macro.ahk /menutest 1.png 2.png ...`, giving the
@@ -186,12 +188,12 @@ keeps them out of the repository.
 
 ## Checking changes
 
-If you change the script, `tests\selftest.ps1` runs its self test (`/test`) and
-compares the output with `tests\selftest.expected.txt`:
+If you change the script, `dev\tests\selftest.ps1` runs its self test (`/test`) and
+compares the output with `dev\tests\selftest.expected.txt`:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tests\selftest.ps1          # check
-powershell -NoProfile -ExecutionPolicy Bypass -File tests\selftest.ps1 -Update  # accept a change you meant
+powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\selftest.ps1          # check
+powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\selftest.ps1 -Update  # accept a change you meant
 ```
 
 ## Disclaimer

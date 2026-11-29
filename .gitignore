@@ -1,4 +1,7 @@
-# Your settings: holds your Discord webhook URL and user ID
+# Everything the macro writes: your settings (Discord webhook URL and user ID),
+# logs, history, debug screenshots
+data/
+# (where they sat up to v1.9.3)
 unsungfield_macro.ini
 
 # Made while the macro runs
@@ -16,3 +19,6 @@ base.ahk
 
 # Working notes (not part of the repo)
 TODO.md
+dev/TODO.md
+# The Start shortcut (made for this PC)
+*.lnk
