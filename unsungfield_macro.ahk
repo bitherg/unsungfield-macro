@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12"
+VERSION    := "1.12.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -140,6 +140,7 @@ SETTINGS := [
     ["userId",          "Webhook",  "UserId",                  "",    "", "",   "userId"],
     ["botToken",        "Webhook",  "BotToken",                "",    "", "",   "botToken"],
     ["botChannel",      "Webhook",  "BotChannel",              "",    "", "",   "botChannel"],
+    ["botUsers",        "Webhook",  "BotAlsoObey",             "",    "", "",   "botUsers"],
     ["notifyAscend",    "Webhook",  "MessageOnAscend",         1,     0, 1,     "notifyAsc"],
     ["pingAscend",      "Webhook",  "PingOnAscend",            1,     0, 1,     "ping"],
     ["notifyStartStop", "Webhook",  "MessageOnStartStop",      1,     0, 1,     "startStop"],
@@ -454,6 +455,27 @@ ValidUserId(id) => RegExMatch(id, "^\d{15,21}$")
 ; Reload Roblox. The helper's -Bot process stays connected to Discord and hands
 ; each tap from your user ID to the macro (BotTick); the macro does it and answers.
 ValidBotToken(t) => RegExMatch(t, "^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$")
+
+; The accounts the bot obeys: your user ID (the one pinged), then any others set on
+; the Discord page ("other accounts it obeys too"). Only well-formed IDs count.
+BotOwners() {
+    ids := []
+    for v in [cfg.userId, StrSplit(cfg.botUsers, [",", ";", " "])*]
+        if ValidUserId(v := Trim(v)) {
+            seen := false
+            for x in ids
+                seen := seen || x == v
+            if !seen
+                ids.Push(v)
+        }
+    return ids
+}
+IsBotOwner(id) {
+    for x in BotOwners()
+        if x == id
+            return true
+    return false
+}
 BotOn() => ValidBotToken(cfg.botToken) && ValidUserId(cfg.botChannel)
 CanPost() => BotOn() || ValidWebhook(cfg.webhook)
 
@@ -532,21 +554,24 @@ ShowBotStatus() {
 BotTick() {
     global botPid
     static tokenUsed := "", lastStart := 0
-    if !BotOn() || !ValidUserId(cfg.userId) {
+    owners := ""                         ; ("id,id": digits and commas only, safe on the command line)
+    for id in BotOwners()
+        owners .= (owners = "" ? "" : ",") id
+    if !BotOn() || owners = "" {
         if botPid && ProcessExist(botPid)
             ProcessClose(botPid)
         if botPid || FileExist(WORK_DIR "\bot_auth.txt")
             try FileDelete(WORK_DIR "\bot_auth.txt")    ; (no bot: no token lying around)
         botPid := 0
     } else {
-        if botPid && ProcessExist(botPid) && cfg.botToken cfg.botChannel cfg.userId != tokenUsed
+        if botPid && ProcessExist(botPid) && cfg.botToken cfg.botChannel owners != tokenUsed
             ProcessClose(botPid), botPid := 0             ; (changed in the settings: start it again)
         if (!botPid || !ProcessExist(botPid)) && A_TickCount - lastStart > 30000 {
-            lastStart := A_TickCount, tokenUsed := cfg.botToken cfg.botChannel cfg.userId
+            lastStart := A_TickCount, tokenUsed := cfg.botToken cfg.botChannel owners
             BotAuthFile()
             try FileDelete(WORK_DIR "\bot_state.txt")
             try Run(Format('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{1}" -Bot -Dir "{2}" -ParentPid {3} -Channel {4} -Owner {5}'
-                , HELPER_PS1, WORK_DIR, ProcessExist(), cfg.botChannel, cfg.userId), , "Hide", &botPid)
+                , HELPER_PS1, WORK_DIR, ProcessExist(), cfg.botChannel, owners), , "Hide", &botPid)
             Trace("discord bot: started (pid " botPid ")")
         }
     }
@@ -566,7 +591,7 @@ BotTick() {
         p := StrSplit(A_LoopField, "`t")
         ; (only your user ID, only the four commands, and ids / tokens that can't break out
         ; of the curl line: nothing from Discord is ever run, only matched against these)
-        if p.Length >= 4 && ValidUserId(cfg.userId) && p[4] == cfg.userId && RegExMatch(p[1], "^(start|status|shot|newroom|reload)$")
+        if p.Length >= 4 && IsBotOwner(p[4]) && RegExMatch(p[1], "^(start|status|shot|newroom|reload)$")
             && RegExMatch(p[2], "^\d{15,21}$") && RegExMatch(p[3], "^[\w.-]{20,}$")
             BotCommand(p[1], p[2], p[3])
         else if A_LoopField != ""
@@ -835,6 +860,7 @@ BuildGui() {
     Card("Bot (control it from your phone)")
     ui.botToken   := TextRow("Bot token (Developer Portal > your app > Bot > Reset Token)", cfg.botToken, "Password")
     ui.botChannel := TextRow("Channel ID to post in (right-click the channel, Copy Channel ID)", cfg.botChannel, "Number")
+    ui.botUsers   := TextRow("Other accounts it obeys too (user IDs, separated by commas)", cfg.botUsers)
     ui.botStatus  := Txt(Format("x{} y{} w{} h54", CX + 16, L.y - 4, CW - 32), "", "s9")
     L.y += 54
     Hint("With a bot set, it posts everything, with buttons: Start / Resume, Status, Screenshot, New room, Reload Roblox (only your user ID below is obeyed).", 2)
@@ -5447,6 +5473,14 @@ RunSelfTest() {
     FileAppend(BuildPayload("status", true, true, "", true, true) "`n", "*")      ; (with the buttons, no username)
     FileAppend(BuildPayload("shot", true) "`n", "*")
     FileAppend(Format("bot token in the log: {}`n", Redact("token " cfg.botToken)), "*")
+    ; who it obeys (made-up IDs): your ID, then the others, each once, junk left out
+    keepUsers := [cfg.userId, cfg.botUsers]
+    cfg.userId := "123456789012345678", cfg.botUsers := "234567890123456789, 345678901234567890;junk 123456789012345678"
+    o := ""
+    for id in BotOwners()
+        o .= (o = "" ? "" : ",") id
+    FileAppend(Format("bot obeys: {}  ·  a stranger: {}`n", o, IsBotOwner("999999999999999999") ? "obeyed!" : "ignored"), "*")
+    cfg.userId := keepUsers[1], cfg.botUsers := keepUsers[2]
     try FileDelete(WORK_DIR "\bot_auth.txt")
     cfg.botToken := keepBot[1], cfg.botChannel := keepBot[2]
     ; Roblox's lost-connection box, with and without a Reconnect button (the server shut down)
