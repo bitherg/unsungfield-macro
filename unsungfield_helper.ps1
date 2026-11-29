@@ -59,7 +59,8 @@ param(
     [switch]$Pixel,
     [switch]$Popup,
     [int]$Row = -1,
-    [switch]$Counts
+    [switch]$Counts,
+    [switch]$All                # -ImagePath shot.png -All: every detector on the macro's regions (dev\tests\screens.ps1)
 )
 $ErrorActionPreference = "Stop"
 
@@ -418,6 +419,19 @@ public static class UfNodes {
         return r >= 0x3C && r <= 0xAA && g >= 0xC0 && b >= 0xD8 && b + 8 >= g && g - r >= 0x40;
     }
     static bool Grey(int r, int g, int b) { return Math.Abs(r-201) <= 20 && Math.Abs(g-197) <= 20 && Math.Abs(b-188) <= 20; }
+    // Samples 9 columns across the box at each distance above it:
+    // {samples, filled, purple, cyan, grey, white}.
+    static int[] Above(byte[] fill, int W, int minx, int miny, int bw, int[] dys) {
+        var c = new int[6];
+        for (int t = 0; t <= 8; t++) {
+            int sx = minx + bw * t / 8;
+            foreach (int dy in dys) {
+                int sy = miny - dy; if (sy < 0) continue; c[0]++;
+                byte f = fill[sy*W+sx]; if (f > 0) c[1]++; if (f == 2) c[2]++; if (f == 1) c[3]++; if (f == 4) c[4]++; if (f == 3) c[5]++;
+            }
+        }
+        return c;
+    }
     // Returns {x, y, w, h, purple, gray} per level box, in bitmap coordinates.
     public static List<int[]> Find(Bitmap bmp) {
         var res = new List<int[]>();
@@ -453,21 +467,20 @@ public static class UfNodes {
             int bw = maxx - minx + 1, bh = maxy - miny + 1;
             if (bw < 18 || bh < 7 || bw < bh * 1.8 || bw > 140) continue;
             if (n < bw * bh * 0.6) continue;
-            // The hexagon's fill just above the box, at distances that grow with the
-            // box (6 / 10 / 14 px for a 19 px tall one, as measured): zoomed far out,
-            // fixed distances landed in a big dark label ("Midas", "Overclock") and
-            // those skills were missed (11/29 17:03, boxes 37x12).
-            int above = 0, aboveFill = 0, purple = 0, cyan = 0, grey = 0, white = 0;
-            for (int t = 0; t <= 8; t++) {
-                int sx = minx + bw * t / 8;
-                foreach (double share in new[] { 0.32, 0.53, 0.74 }) {
-                    int sy = miny - Math.Max(2, (int)Math.Round(bh * share)); if (sy < 0) continue; above++;
-                    byte f = fill[sy*W+sx]; if (f > 0) aboveFill++; if (f == 2) purple++; if (f == 1) cyan++; if (f == 4) grey++; if (f == 3) white++;
-                }
+            // The hexagon's fill just above the box: 6 / 10 / 14 px up (as it always
+            // was), or else at distances that grow with the box (the same at 19 px
+            // tall). Zoomed far out, the fixed ones landed in a big dark label
+            // ("Midas", "Overclock": missed on 11/29 17:03, boxes 37x12); the scaled
+            // ones in a two-line label ("Memory Expansion" at 34x11). Either will do.
+            int[] got = Above(fill, W, minx, miny, bw, new[] { 6, 10, 14 });
+            if (got[0] == 0 || got[1] < got[0] * 0.5) {
+                int[] scaled = Above(fill, W, minx, miny, bw, new[] { Math.Max(2, (int)Math.Round(bh * 0.32)), Math.Max(2, (int)Math.Round(bh * 0.53)), Math.Max(2, (int)Math.Round(bh * 0.74)) });
+                if (scaled[0] == 0 || scaled[1] < scaled[0] * 0.5) continue;
+                got = scaled;
             }
-            if (above == 0 || aboveFill < above * 0.5) continue;
-            int sideFill = 0, side = Math.Max(3, (int)Math.Round(bh * 0.21));      // (4 px at 19 px tall)
-            foreach (int sx in new[] { minx - side, maxx + side }) {
+            int above = got[0], aboveFill = got[1], purple = got[2], cyan = got[3], grey = got[4], white = got[5];
+            int sideFill = 0, side = Math.Max(3, (int)Math.Round(bh * 0.21));      // (4 px as always, or grown with the box)
+            foreach (int sx in new[] { minx - 4, maxx + 4, minx - side, maxx + side }) {
                 if (sx < 0 || sx >= W) continue;
                 if (fill[(miny + bh/2)*W + sx] > 0) sideFill++;
             }
@@ -1893,6 +1906,34 @@ if ($Server) {
         [System.Threading.Thread]::Sleep(5)
         if ((++$n % 200) -eq 0 -and $parent -and $parent.HasExited) { break }
     }
+    exit
+}
+
+# Every detector on one 2560x1440 screenshot, on the regions the macro uses, as
+# "[section]" blocks: what dev\tests\screens.ps1 compares with the last good run.
+function Test-AllDetectors($full) {
+    if ($full.Width -ne 2560 -or $full.Height -ne 1440) { "[skipped: $($full.Width)x$($full.Height), not 2560x1440]"; return }
+    $cut = { param($x, $y, $w, $h) $full.Clone((New-Object System.Drawing.Rectangle $x, $y, $w, $h), $full.PixelFormat) }
+    $run = { param($name, $x, $y, $w, $h, $sb)
+        "[$name]"
+        $c = & $cut $x $y $w $h
+        try { & $sb $c } catch { "ERROR " + $_.Exception.Message } finally { $c.Dispose() } }
+    & $run "tree skills" 256 86 1997 1238 { param($c) Find-Nodes $c 256 86 }
+    & $run "skill popup" 410 115 1690 1123 { param($c) Format-Popup ([UfPopup]::Find($c)) 410 115 }
+    & $run "hotbar" 738 1315 1822 125 { param($c) Read-Hotbar $c 738 1315 (1387 - 1315) }
+    & $run "counts" 1408 0 1152 230 { param($c) Read-Counts $c 2 }
+    & $run "tree tabs (light)" 768 1296 1024 144 { param($c) Read-Lines $c 768 1296 "light" 2 "" }
+    & $run "day panel (dark)" 20 469 389 259 { param($c) Read-Lines $c 20 469 "dark" 2 "" }
+    & $run "day panel (colour)" 20 469 389 259 { param($c) Read-Lines $c 20 469 "colour" 2 "" }
+    & $run "main menu (light)" 0 0 384 173 { param($c) Read-Lines $c 0 0 "light" 2 "" }
+    & $run "main menu (dark)" 0 0 384 173 { param($c) Read-Lines $c 0 0 "dark" 2 "" }
+    & $run "screen (light)" 0 0 2560 1440 { param($c) Read-Lines $c 0 0 "light" 1 "" }
+    & $run "screen (dark)" 0 0 2560 1440 { param($c) Read-Lines $c 0 0 "dark" 1 "" }
+}
+
+if ($ImagePath -and $All) {
+    $full = [System.Drawing.Bitmap]::FromFile((Resolve-Path $ImagePath))
+    try { Test-AllDetectors $full } finally { $full.Dispose() }
     exit
 }
 
