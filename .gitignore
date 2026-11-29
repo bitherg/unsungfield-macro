@@ -12,3 +12,6 @@ unsungfield_history.csv
 # Scratch files
 base.ahk
 *.bak
+
+# Working notes (not part of the repo)
+TODO.md
