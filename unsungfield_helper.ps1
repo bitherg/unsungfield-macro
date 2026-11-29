@@ -22,6 +22,8 @@
 #        -> "REBIRTHS a/b" / "ASCENSIONS a/b" (numbers read with the pixel font),
 #           then a line with all the OCR text
 #   chart <data txt path> <png path>   the rebirth / ascension rate chart -> OK | ERROR <msg>
+#   sum <x> <y> <w> <h> [...]          a pixel checksum per rectangle -> "8 hex digits ..."
+#                                      (did an area change? without reading it)
 #   hotbar <x> <y> <w> <h> <row y>     hotbar slots right of the MENU button, along screen row y
 #        -> one line per slot: slot|x|y|state|name   (state 1 = equipped, 0 = not, -1 = unsure)
 #
@@ -899,10 +901,45 @@ public static class UfHotbar {
             int t = y, b = y;
             while (t > 0 && Cls(bmp.GetPixel(l, t - 1)) == 3) t--;
             while (b < H - 1 && Cls(bmp.GetPixel(l, b + 1)) == 3) b++;
-            boxes.Add(new int[] { l, r, t, b, state });
+            boxes.Add(new int[] { l, r, t, b, Agree(state, Bevel(bmp, l, r, t, b, false)) });
         }
         return boxes;
     }
+    // The frame's top and bottom edges as a second opinion on "equipped" (the side
+    // edges between slots give the first): a slot's frame is light on top and dark at
+    // the bottom, flipped when it's in hand (idea from the Unsungrinder macro). Three
+    // rows just outside the grey line (t, b = its top and bottom rows), in 3 columns.
+    // Boosted (Auto HDR): the light frame and grey line are white, the dark frame grey;
+    // b isn't known there, so it comes from the slot's width (78 px tall per 93 wide).
+    // 1 = equipped, 0 = not, -1 = can't tell.
+    public static int Bevel(Bitmap bmp, int l, int r, int t, int b, bool boosted) {
+        int W = bmp.Width, H = bmp.Height, w = r - l + 1;
+        if (boosted) b = t + w * 78 / 93 - 1;
+        if (t - 3 < 0 || b + 3 >= H) return -1;
+        int inHand = 0, notInHand = 0;
+        foreach (int pct in new int[] { 30, 50, 70 }) {
+            int x = l + w * pct / 100;
+            if (x < 0 || x >= W) continue;
+            int topDark = 0, topLight = 0, botDark = 0, botLight = 0;
+            for (int k = 1; k <= 3; k++) {
+                int e = Edge(bmp.GetPixel(x, t - k), boosted), f = Edge(bmp.GetPixel(x, b + k), boosted);
+                if (e == 2) topDark++; else if (e == 1) topLight++;
+                if (f == 2) botDark++; else if (f == 1) botLight++;
+            }
+            if (topDark >= 2 && botLight >= 2) inHand++;
+            else if (topLight >= 2 && botDark >= 2) notInHand++;
+        }
+        if (inHand >= 2 && notInHand == 0) return 1;
+        if (notInHand >= 2 && inHand == 0) return 0;
+        return -1;
+    }
+    // A frame pixel: 1 = light, 2 = dark, 0 = neither.
+    static int Edge(Color c, bool boosted) {
+        if (!boosted) { int k = Cls(c); return k == 1 || k == 2 ? k : 0; }
+        return Wh(c) ? 1 : Gr(c) ? 2 : 0;
+    }
+    // Two readings of the same slot: a clear one wins over "can't tell", a clash is "can't tell".
+    static int Agree(int a, int b) { return b == -1 ? a : a == -1 ? b : a == b ? a : -1; }
     // Under Windows Auto HDR the game comes out brightened: the grey line and the
     // light frame turn white, the dark frame grey (BBB6AA). A boundary between two
     // slots then reads white | grey 2-4 | white 3-5; the equipped slot's frame is
@@ -947,10 +984,10 @@ public static class UfHotbar {
             while (bt < H - 1 && Gr(bmp.GetPixel(gx, bt + 1))) bt++;
             if (w > w0 * 7 / 4 && w < w0 * 9 / 4) {   // the equipped slot and the one after it
                 int mid = (l + r) / 2;
-                boxes.Add(new int[] { l, mid - 5, t, bt, state });
-                boxes.Add(new int[] { mid + 5, r, t, bt, 0 });
+                boxes.Add(new int[] { l, mid - 5, t, bt, Agree(state, Bevel(bmp, l, mid - 5, t, bt, true)) });
+                boxes.Add(new int[] { mid + 5, r, t, bt, Agree(0, Bevel(bmp, mid + 5, r, t, bt, true)) });
             } else if (w > w0 * 5 / 4) break;          // not a slot any more: the hotbar ended
-            else boxes.Add(new int[] { l, r, t, bt, state });
+            else boxes.Add(new int[] { l, r, t, bt, Agree(state, Bevel(bmp, l, r, t, bt, true)) });
             i = j;
         }
         return boxes;
@@ -1188,6 +1225,26 @@ function Format-Popup($r, [int]$ox, [int]$oy) {
     if ($r) { "{0}|{1}|{2}" -f ($ox + $r[0]), ($oy + $r[1]), $(if ($r[2] -eq 1) { "green" } else { "gray" }) }
 }
 
+# Checksum of a captured picture's pixels (FNV-1a over its 32-bit pixels): tells
+# whether an area changed without reading it (idea from the Unsungrinder macro).
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
+public static class UfSum {
+    public static uint Of(Bitmap bmp) {
+        var d = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try {
+            uint h = 2166136261;
+            var row = new int[bmp.Width];
+            for (int y = 0; y < bmp.Height; y++) {
+                Marshal.Copy(d.Scan0 + y * d.Stride, row, 0, bmp.Width);
+                foreach (int v in row) { h ^= (uint)(v & 0xFFFFFF); h *= 16777619; }
+            }
+            return h;
+        } finally { bmp.UnlockBits(d); }
+    }
+}
+"@
+
 function Handle([string]$text) {
     $p = $text.Trim() -split "`t"
     switch ($p[0]) {
@@ -1233,6 +1290,14 @@ function Handle([string]$text) {
             try { @(Read-Counts $src $sc) } finally { $src.Dispose() }
         }
         "chart" { [UfChart]::Draw($p[1], $p[2]) }
+        "sum" {
+            # a checksum per rectangle (x y w h x y w h ...): "8 hex digits ..."
+            $out = for ($i = 1; $i + 3 -lt $p.Count; $i += 4) {
+                $src = Grab ([int]$p[$i]) ([int]$p[$i + 1]) ([int]$p[$i + 2]) ([int]$p[$i + 3])
+                try { "{0:X8}" -f [UfSum]::Of($src) } finally { $src.Dispose() }
+            }
+            @($out) -join " "
+        }
         "hotbar" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
             try { @(Read-Hotbar $src ([int]$p[1]) ([int]$p[2]) ([int]$p[5] - [int]$p[2])) } finally { $src.Dispose() }
