@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.5"
+VERSION    := "1.6"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1283,7 +1283,40 @@ Obj(o) {
 }
 
 Hex(c) => Format("{:06X}", c)
-PxAt(x, y) => Hex(PixelGetColor(Round(x), Round(y)))
+PxAt(x, y) => Hex(Pixels(x, y)[1])
+
+; Colours at screen points (x1, y1, x2, y2, ...), as they look. With Windows HDR
+; on, AutoHotkey's PixelGetColor reads a washed-out copy of the game (Auto HDR's
+; brightening), so they're read through the helper's HDR capture then (one
+; request for all the points); PixelGetColor otherwise, or if that fails.
+Pixels(pts*) {
+    out := []
+    if HdrOnCached() {
+        parts := ["px"]
+        for v in pts
+            parts.Push(Round(v))
+        r := StrSplit(Trim(Helper(parts*), " `r`n"), " ")
+        if r.Length = pts.Length // 2 {
+            for c in r
+                if RegExMatch(c, "^[0-9A-F]{6}$")
+                    out.Push(Integer("0x" c))
+            if out.Length = r.Length
+                return out
+        }
+        out := []
+    }
+    loop pts.Length // 2
+        out.Push(Integer(PixelGetColor(Round(pts[A_Index * 2 - 1]), Round(pts[A_Index * 2]))))
+    return out
+}
+
+; HdrOn(), looked up at most every 10 s (it's asked on every popup check).
+HdrOnCached() {
+    static at := 0, last := false
+    if !at || A_TickCount - at >= 10000
+        at := A_TickCount, last := HdrOn()
+    return last
+}
 
 ; Everything that shapes a run, written when it starts: so a log shows the setup.
 TraceHeader(what) {
@@ -1487,9 +1520,8 @@ Start() {
     ShowCounts()
     UpdateButtons()
     Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
-    if HdrBoosted()
-        Log("Windows HDR + Auto HDR are on: the game's colours come out boosted in screen captures"
-            . " - the macro allows for that, and darkens the Discord screenshots")
+    if HdrOnCached()
+        Log("Windows HDR is on: the screen is read through an HDR capture (DXGI), converted to the colours you see")
     if opening
         Log("Roblox isn't open - opening Unsungfield")
     SetStatus(opening ? "Opening Unsungfield" : "Running")
@@ -2456,7 +2488,7 @@ NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phas
 TabPicked(t, px := "") {
     s := ""
     for x in [t.x1, t.x2] {
-        c := Integer(px ? px(x, t.y) : PixelGetColor(x, t.y)), r := c >> 16 & 0xFF, b := c & 0xFF
+        c := Integer(px ? px(x, t.y) : Pixels(x, t.y)[1]), r := c >> 16 & 0xFF, b := c & 0xFF
         s .= Format(" {:06X}", c)
         if !(b - r >= 60 && r < 140)
             return (Trace("tab colours at y " t.y ":" s " - not picked"), false)
@@ -2620,8 +2652,8 @@ RejoinStep() {
     ; A spot worked out from the text around it (not read off the button): only
     ; click it when it's the green button it should be (there or 40 px either
     ; side: the button's white text may be right under it).
-    if p.green && ButtonKind(PixelGetColor(p.x, p.y)) != "green" && ButtonKind(PixelGetColor(p.x - 40, p.y)) != "green"
-        && ButtonKind(PixelGetColor(p.x + 40, p.y)) != "green" {
+    if p.green && (gc := Pixels(p.x, p.y, p.x - 40, p.y, p.x + 40, p.y))
+        && ButtonKind(gc[1]) != "green" && ButtonKind(gc[2]) != "green" && ButtonKind(gc[3]) != "green" {
         Trace(Format("rejoin: {} at {},{} isn't green ({} / {} / {}) - not clicking", p.what, p.x, p.y
             , PxAt(p.x - 40, p.y), PxAt(p.x, p.y), PxAt(p.x + 40, p.y)))
         SetStatus("Rejoining - " p.kind ": waiting for " p.what)
@@ -3112,6 +3144,23 @@ EquipWeaponBody() {
         if best
             found.Push({name: name, slot: best})
     }
+    if found.Length
+        RememberWeapon(found[1].slot.n, found[1].name)
+    else if NamesUnreadable(slots) {
+        ; Under Auto HDR the names can't be read (white letters on white): the slot
+        ; remembered from the last time they could. Equipped or not still shows.
+        if (r := RememberedWeapon()) && (s := SlotN(slots, r.n)) {
+            Trace("weapon: names unreadable - using the remembered slot " r.n " (" r.name ")")
+            found.Push({name: r.name, slot: s})
+        } else {
+            for s in slots
+                if s.state = 1
+                    return "names unreadable; slot " s.n " is in hand - left it alone"
+            NoteProblem("weapon", "auto attack: can't read the names under the hotbar slots, and no weapon slot remembered yet")
+            DebugShot("no_weapon")
+            return "names unreadable, left the hotbar alone"
+        }
+    }
     if !found.Length {
         seen := ""
         for s in slots
@@ -3161,11 +3210,46 @@ WeaponCheckStep() {
             return tsc.Ret(name " in slot " best.n ", state " best.state " - left alone")
         found := found || best != ""
     }
+    if !found && NamesUnreadable(slots) && (r := RememberedWeapon()) && (s := SlotN(slots, r.n)) {
+        if s.state != 0                  ; (Auto HDR: names unreadable, the remembered slot's frame says)
+            return tsc.Ret("names unreadable; remembered slot " r.n " state " s.state " - left alone")
+        found := true
+    }
     if !found                            ; names unreadable this time: no conclusions
         return tsc.Ret("no weapon name matched - no conclusion")
     weaponState := "put away - redoing the auto attack"
     Problem("weapon check: none of '" cfg.weapons "' is in hand - redoing the auto attack now")
     nextAttack := 0
+}
+
+; The weapon's slot as last seen with readable names ("n|name" in the ini), for
+; when they can't be read (Auto HDR turns the names white on white).
+RememberedWeapon() {
+    v := IniRead(INI, "Attack", "LastWeaponSlot", "")
+    return RegExMatch(v, "^(\d+)\|(.+)$", &m) ? {n: Integer(m[1]), name: m[2]} : ""
+}
+
+RememberWeapon(n, name) {
+    r := RememberedWeapon()
+    if r && r.n = n && r.name == name
+        return
+    IniWrite(n "|" name, INI, "Attack", "LastWeaponSlot")
+    Log("weapon: " name " is in slot " n " (remembered for when the names can't be read)")
+}
+
+; Fewer than half the slots have a name that reads like one.
+NamesUnreadable(slots) {
+    n := 0
+    for s in slots
+        n += StrLen(RegExReplace(s.text, "[^A-Za-z]")) >= 5
+    return n * 2 < slots.Length
+}
+
+SlotN(slots, n) {
+    for s in slots
+        if s.n = n
+            return s
+    return ""
 }
 
 ; The hotbar slot whose name fits the weapon best ("" if none does at all).
@@ -3486,15 +3570,15 @@ FindAscTab() {
     return ""
 }
 
-; The picked tab is green, the others white. The shade has changed (3FA058 before,
-; 4DE478 now), so any clear green under / beside the label counts (2 of 3 spots).
+; The picked tab is green, the others white. Any clear green under / beside the
+; label counts (2 of 3 spots): it's 3FA058, or 4DE478 in a capture brightened by
+; Windows Auto HDR.
 TabGreen(t) {
-    if PixelSearch(&gx, &gy, t.x - 14, t.y - 6, t.x + t.w + 14, t.y + t.h + 6, GREEN_TAB, 40)
+    if !HdrOnCached() && PixelSearch(&gx, &gy, t.x - 14, t.y - 6, t.x + t.w + 14, t.y + t.h + 6, GREEN_TAB, 40)
         return true
     n := 0, s := ""
-    for p in [[t.x + t.w // 2, t.y + t.h + 4], [t.x - 8, t.y + t.h // 2], [t.x + t.w + 8, t.y + t.h // 2]] {
-        c := PixelGetColor(p[1], p[2])
-        s .= " " SubStr(c, 3)
+    for c in Pixels(t.x + t.w // 2, t.y + t.h + 4, t.x - 8, t.y + t.h // 2, t.x + t.w + 8, t.y + t.h // 2) {
+        s .= " " Hex(c)
         n += ButtonKind(c) = "green"
     }
     if n >= 2
@@ -3515,6 +3599,10 @@ FindNodeBody() {
         return (p := PosAt("node")) ? {x: p.x, y: p.y, h: 999} : ""
     if !Area(TREE_AREA, &x, &y, &w, &h)
         return ""
+    ; With Windows HDR on, AutoHotkey's own pixel search sees a washed-out copy of
+    ; the game: the helper's HDR capture finds the node instead.
+    if HdrOnCached()
+        return NodeFromBoxes(x, y, w, h)
     sy := y, strays := 0
     loop 40 {
         if sy >= y + h || !PixelSearch(&fx, &fy, x, sy, x + w, y + h, PURPLE_NODE, 40) {
@@ -3597,11 +3685,11 @@ InChat(x, y) {
 ; its text on both sides) and the purple title, not just one grey pixel.
 ; (ButtonKind, not one exact grey: the bar darkens while the mouse is on it.)
 PopupShown(b) {
-    if !cfg.trace
-        return ButtonKind(PixelGetColor(b.x - 130, b.y)) = "gray" && ButtonKind(PixelGetColor(b.x + 130, b.y)) = "gray"
-            && Near(PixelGetColor(b.x, b.y - 198), PURPLE_NODE, 50)
-    l := PixelGetColor(b.x - 130, b.y), r := PixelGetColor(b.x + 130, b.y), t := PixelGetColor(b.x, b.y - 198)
+    c := Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198)
+    l := c[1], r := c[2], t := c[3]
     ok := ButtonKind(l) = "gray" && ButtonKind(r) = "gray" && Near(t, PURPLE_NODE, 50)
+    if !cfg.trace
+        return ok
     Trace(Format("PopupShown {},{}: {}  (bar left {} {}, right {} {}, title {} {})", b.x, b.y, ok ? "yes" : "no"
         , Hex(l), ButtonKind(l) = "" ? "?" : ButtonKind(l), Hex(r), ButtonKind(r) = "" ? "?" : ButtonKind(r)
         , Hex(t), Near(t, PURPLE_NODE, 50) ? "purple" : "not purple"))
@@ -5214,12 +5302,18 @@ DebugShot(reason) {
 
 ; The popup's button (green "Upgrade" or grey "MAXED") under a teal title bar.
 ; Checked left of the button text, and the title bar 197 px above.
-SkillButtonShown(b) => ButtonKind(PixelGetColor(b.x - 120, b.y)) != "" && PopupTitleAt(b)
+SkillButtonShown(b) {
+    c := PopupPixels(b)
+    return ButtonKind(c[1]) != "" && TealTitle(c)
+}
 
 ; The teal title bar 197 px above the button, checked on its right side (the
 ; skill's name is on the left and could be in the way).
-PopupTitleAt(b) => Near(PixelGetColor(b.x + 110, b.y - 197), POPUP_TEAL, 45)
-    || Near(PixelGetColor(b.x + 140, b.y - 197), POPUP_TEAL, 45)
+PopupTitleAt(b) => TealTitle(PopupPixels(b))
+
+; [left of the button, title bar at +110, at +140]
+PopupPixels(b) => Pixels(b.x - 120, b.y, b.x + 110, b.y - 197, b.x + 140, b.y - 197)
+TealTitle(c) => Near(c[2], POPUP_TEAL, 45) || Near(c[3], POPUP_TEAL, 45)
 
 ; What a popup button pixel is: "green" (Upgrade), "gray" (MAXED) or "". Judged
 ; by colour family, not one exact colour: the button goes darker while the
@@ -5283,11 +5377,12 @@ FindSkillPopup(p) {
 ; need = the button is grey because you can't afford the next level yet.
 ReadSkillPopup(btn, quick := false) {
     info := {name: "", now: "", maxed: false, need: false, lv: "", max: "", cost: ""}
-    kind := ButtonKind(c := PixelGetColor(btn.x - 120, btn.y))
-    if kind = "" || !PopupTitleAt(btn) {
+    pc := PopupPixels(btn)
+    kind := ButtonKind(pc[1])
+    if kind = "" || !TealTitle(pc) {
         if cfg.trace
             Trace(Format("ReadSkillPopup {},{}: no popup (button pixel {} = {}, title pixels {} / {}, want teal {})", btn.x, btn.y
-                , Hex(c), kind = "" ? "neither green nor grey" : kind, PxAt(btn.x + 110, btn.y - 197), PxAt(btn.x + 140, btn.y - 197), Hex(POPUP_TEAL)))
+                , Hex(pc[1]), kind = "" ? "neither green nor grey" : kind, Hex(pc[2]), Hex(pc[3]), Hex(POPUP_TEAL)))
         return ""                        ; no popup there
     }
     if !quick
@@ -5328,7 +5423,7 @@ ReadSkillPopup(btn, quick := false) {
     }
     if cfg.trace
         Trace(Format("ReadSkillPopup {},{}{}: {} button ({}), LV box read '{}' -> {}", btn.x, btn.y, quick ? " (quick)" : ""
-            , kind, Hex(c), Trim(lvText, "`r`n "), InfoStr(info)))
+            , kind, Hex(pc[1]), Trim(lvText, "`r`n "), InfoStr(info)))
     return info
 }
 

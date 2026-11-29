@@ -87,11 +87,13 @@ resolutions (or with Roblox in a smaller window) those may be missed. The positi
 you set with F6 are saved as a share of the Roblox window, so they stay right if the
 window moves. If something is missed, check the `debug` folder (see [Troubleshooting](#troubleshooting)).
 
-**Windows HDR with Auto HDR** brightens the game, so screen captures of it come out
-washed out (the purple Ascension node turns pale pink, greys turn white). The macro
-works either way: its checks accept both the normal and the brightened colours,
-it finds the Ascension node by its "ASC" level box when the purple isn't there, and
-it darkens the Discord screenshots back when HDR and Auto HDR are both on.
+**Windows HDR** works too. With HDR on, an ordinary screen capture of the game comes
+out washed out (several times too bright, clipped to white), which breaks every
+colour check and makes Discord screenshots look bleached. So while HDR is on, the
+helper reads the screen through DXGI Desktop Duplication in 16-bit float, divides by
+your "SDR content brightness" level and converts back to normal colours, the way
+capture tools like OBS do. The detectors also accept the brightened colours, as a
+fallback if that capture ever fails.
 
 ## Setup
 
