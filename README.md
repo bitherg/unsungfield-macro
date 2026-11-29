@@ -52,6 +52,10 @@ files or memory: it only presses keys and clicks the way you would.
 - **Pause and resume.** F3 pauses. If you quit and restart within 10 minutes (for
   example to load an update), it carries on the same session, with the same runtime,
   rates and chart.
+- **Rates on screen.** While it runs, a small card in Roblox's bottom-right corner
+  shows rebirths per minute and per hour, time per ascension, the next ascension,
+  the time to 100 and this session's gains. Clicks go through it. F8 or a switch on
+  the Status updates page turns it off.
 - **History.** Each run is saved to a CSV file, so you can see which buy order
   ascends fastest.
 - **Gets out of your way.** Move the mouse or type in Roblox and it stops what it's
@@ -100,6 +104,7 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 | F4 | Send a Discord status update now. |
 | F6 | Save a position, after pressing a "Set" button in the window. |
 | F7 | Mark "something just went wrong" in the detailed log, with a screenshot. |
+| F8 | Show / hide the rates card in Roblox's bottom-right corner. |
 
 ## Settings
 
@@ -115,7 +120,7 @@ The pages in the sidebar:
 - **Discord.** Your webhook URL, your Discord user ID (for pings), and which
   messages to send.
 - **Status updates.** How often, one live message or new ones, the screenshot and
-  chart, and what they show.
+  chart, what they show, and the rates card on screen.
 - **Alerts.** Each alert, and recovery: reconnect, relaunch and rejoin, with the
   start day of the new room. With the "Disconnected" alert on, you also get a
   message after each rejoin.

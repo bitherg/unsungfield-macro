@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.2"
+VERSION    := "1.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -142,6 +142,7 @@ SETTINGS := [
     ["delay",           "Settings", "UiDelayMs",               500,   100, 5000, "delay"],
     ["readSec",         "Settings", "ReadCountsEverySeconds",  10,    2, 600,   "readSec"],
     ["showBar",         "Settings", "ShowBarOverRoblox",       1,     0, 1,     "showBar"],
+    ["showRates",       "Settings", "ShowRatesPopup",          1,     0, 1,     "rates"],
     ["trace",           "Settings", "DetailedLog",             1,     0, 1,     "trace"],
     ["autoUpgrade",     "Upgrades", "AutoUpgrade",             1,     0, 1,     "autoUpg"],
     ["upgradeSec",      "Upgrades", "CheckEverySeconds",       30,    5, 3600,  "upgSec"],
@@ -187,6 +188,7 @@ hotbarAt   := ""      ; the hotbar's MENU button as OCR found it: {x, y, w, h}
 equipPending := false ; check the weapon on the next step (set by Start)
 nextAttack := 0       ; when to redo the auto attack trick
 overlay    := ""      ; the bar over Roblox
+ratesPop   := ""      ; the rates card in Roblox's bottom-right corner
 posts      := []      ; Discord messages still uploading: [{pid, res, kind, files, start}]
 noted      := Map()   ; last thing logged per topic, so repeats aren't logged again
 lastShot   := Map()   ; reason -> when a debug screenshot was last saved
@@ -277,6 +279,7 @@ F6::CapturePos()
 ; doesn't close it by accident.
 #HotIf WinActive(ROBLOX) || WinActive("ahk_pid " ProcessExist())
 F2::ExitApp()
+F8::ToggleRatesPop()
 #HotIf
 
 ; ================================================================ settings
@@ -616,6 +619,10 @@ BuildGui() {
     ui.probs   := Toggle("Problems since the last update", cfg.showProblems)
     ui.summary := Toggle("Session summary in the stop message", cfg.stopSummary)
     CardEnd()
+    Card("On screen")
+    ui.rates := Toggle("Rates in Roblox's bottom-right corner  ·  F8", cfg.showRates
+        , "While running: rebirths per minute / hour, the next ascension, time to 100.")
+    CardEnd()
 
     ; ---- Alerts
     Page("Alerts", "Alerts and recovery", "New messages when something's wrong, 'Back to normal' when it's over.")
@@ -895,6 +902,7 @@ UpdateButtons() {
 UpdateRuntime() {
     ui.runtime.Value := Runtime()
     UpdateDash()
+    UpdateRatesPop()
 }
 
 SetText(ctl, v) {
@@ -998,12 +1006,109 @@ HideOverlay() {
         overlay.g.Hide()
 }
 
-; True when a screen rectangle overlaps the bar over Roblox (so OCR skips it).
+; True when a screen rectangle overlaps the bar or the rates card over Roblox
+; (so OCR skips it: that text is the macro's own, not the game's).
 UnderOverlay(lx, ly, lw, lh) {
-    if !IsObject(overlay) || !WinExist("ahk_id " overlay.g.Hwnd) || !(WinGetStyle(overlay.g) & 0x10000000)
-        return false
-    WinGetPos(&ox, &oy, &ow, &oh, overlay.g)
-    return lx < ox + ow && lx + lw > ox && ly < oy + oh && ly + lh > oy
+    for o in [overlay, ratesPop] {
+        if !IsObject(o) || !WinExist("ahk_id " o.g.Hwnd) || !(WinGetStyle(o.g) & 0x10000000)
+            continue
+        WinGetPos(&ox, &oy, &ow, &oh, o.g)
+        if lx < ox + ow && lx + lw > ox && ly < oy + oh && ly + lh > oy
+            return true
+    }
+    return false
+}
+
+; ---------------------------------------------------------------- rates card
+; A small card in Roblox's bottom-right corner while running (the switch on the
+; Status updates page, or F8). Click-through and never focused, like the bar.
+; Kept right of NODE_AREA (where tree skills are looked for) and drawn in
+; neutral colours (no teal or green: the popup finders look for those), and
+; hidden while the menu walk runs.
+
+; [label, value] rows for the card.
+RatesRows() {
+    r := Rates(), rows := []
+    rows.Push(["Rebirths", r.rebMin = "" ? "-" : FmtRate(r.rebMin) "/min" (r.recentMin != "" ? "  (15m " FmtRate(r.recentMin) ")" : "")])
+    if r.rebMin != ""
+        rows.Push(["", FmtInt(Round(r.rebMin * 60)) "/hour"])
+    rows.Push(["Ascension", r.perAsc = "" ? "-" : "every " FmtDuration(r.perAsc)])
+    nxt := "-"
+    if running && r.perAsc != "" && ascLog.Length {
+        due := r.perAsc - (A_TickCount - ascLog[ascLog.Length][1]) / 1000
+        nxt := due > 0 ? "~" FmtDuration(due) : "any moment"
+    }
+    rows.Push(["Next", nxt])
+    if IsObject(counts) {
+        left := counts.ascMax - counts.asc
+        rows.Push(["To " counts.ascMax, left <= 0 ? "done!" : left " left" (r.perAsc != "" ? "  ·  ~" FmtDuration(left * r.perAsc) : "")])
+    }
+    rows.Push(["Session", "+" ascGained " asc  ·  +" FmtInt(rebGained) " reb"])
+    return rows
+}
+
+; 4210 -> "4,210"
+FmtInt(n) => RegExReplace(String(n), "\G\d+?(?=(\d{3})+(?:\D|$))", "$0,")
+
+; Shows / refreshes / hides the card (every second, from UpdateRuntime).
+UpdateRatesPop() {
+    global ratesPop
+    if !running || !cfg.showRates || rj.on || !WinActive(ROBLOX) || !Client(&cx, &cy, &cw, &ch) {
+        if IsObject(ratesPop)
+            ratesPop.g.Hide()
+        return
+    }
+    k := A_ScreenDPI / 96, rows := RatesRows()
+    pad := Round(10 * k), lh := Round(19 * k), titleH := Round(24 * k)
+    x := Max(cx + Round(cw * 0.885), cx + cw - Round(300 * k)), w := cx + cw - Round(cw * 0.005) - x
+    h := pad * 2 + titleH + rows.Length * lh, y := cy + Round(ch * 0.94) - h
+    if !IsObject(ratesPop) {
+        g := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x20 +E0x08000000")
+        g.BackColor := TH.bg
+        g.MarginX := 0, g.MarginY := 0
+        ratesPop := {g: g, w: 0, h: 0, rows: []}
+        ratesPop.stripe := g.Add("Text", "x0 y0 w3 h10 Background" TH.warn)
+        ratesPop.title := g.Add("Text", "x0 y0 w10 h10 Background" TH.bg)
+        ratesPop.title.SetFont("s8 bold c" TH.warn, "Segoe UI")
+        ratesPop.time := g.Add("Text", "x0 y0 w10 h10 Right Background" TH.bg)
+        ratesPop.time.SetFont("s8 c" TH.dim, "Segoe UI")
+        loop 7 {
+            lb := g.Add("Text", "x0 y0 w10 h10 Background" TH.bg)
+            lb.SetFont("s8 c" TH.dim, "Segoe UI")
+            v := g.Add("Text", "x0 y0 w10 h10 0x4000 Background" TH.bg)     ; (SS_ENDELLIPSIS: never wraps)
+            v.SetFont("s9 c" TH.text, "Segoe UI")
+            ratesPop.rows.Push([lb, v])
+        }
+        g.Show("NoActivate Hide")
+        WinSetTransparent(245, g)        ; (nearly solid: the game's bright panels under it would show through)
+    }
+    if w != ratesPop.w || h != ratesPop.h {     ; (laid out again only when the size changes)
+        ratesPop.w := w, ratesPop.h := h
+        lw := Round(w * 0.3)
+        ratesPop.stripe.Move(0, 0, Round(3 * k), h)
+        ratesPop.title.Move(pad + Round(4 * k), pad, Round(w * 0.45), titleH)
+        ratesPop.time.Move(Round(w * 0.45), pad, w - Round(w * 0.45) - pad, titleH)
+        for i, r in ratesPop.rows {
+            ry := pad + titleH + (i - 1) * lh
+            r[1].Move(pad + Round(4 * k), ry, lw, lh)
+            r[2].Move(pad + Round(4 * k) + lw, ry, w - lw - 2 * pad - Round(4 * k), lh)
+        }
+    }
+    SetText(ratesPop.title, paused ? "RATES  ·  PAUSED" : "RATES")
+    SetText(ratesPop.time, Runtime())
+    for i, r in ratesPop.rows {
+        if i <= rows.Length
+            SetText(r[1], rows[i][1]), SetText(r[2], rows[i][2])
+        r[1].Visible := r[2].Visible := i <= rows.Length
+    }
+    ratesPop.g.Show(Format("x{} y{} w{} h{} NoActivate", x, y, w, h))
+}
+
+; F8: the card on / off (the same as its switch).
+ToggleRatesPop(*) {
+    ui.rates.Value := !ui.rates.Value
+    SaveSettings()
+    UpdateRatesPop()
 }
 
 Runtime() {
@@ -1393,6 +1498,7 @@ Stop() {
     running := false, paused := false, aborting := true
     stopTick := A_TickCount
     KeepAwake(false)
+    UpdateRatesPop()                      ; (hides it)
     Trace(Format("STOP requested (acting={} busy={} upgradeState='{}' upgrades={} clicks={})", acting, busy, upgradeState, upgrades, clicks))
     UpdateButtons()
     Log(Format("stopped after {} (+{} ascensions)", Runtime(), ascGained))
@@ -3954,6 +4060,9 @@ RunSelfTest() {
     problems["upgrade Mobile Bank: not found"] := 2, problems["auto attack: couldn't find the hotbar"] := 1
     sessionProblems["upgrade Mobile Bank: not found"] := 5
     FileAppend("problems:`n" ProblemList(problems) "`n", "*")
+    counts := ParseCounts(samples[1])
+    for row in RatesRows()
+        FileAppend(Format("rates card: {:-10} {}`n", row[1], row[2]), "*")
     FileAppend(BuildPayload("status", true, true, "", true) "`n", "*")
     FileAppend(BuildPayload("alert", true, false, {title: "No new rebirths for 10 min", text: "stuck at 52"}) "`n", "*")
     FileAppend(BuildPayload("recovered", false, false, {title: "Back to normal", text: "Roblox closed - over"}) "`n", "*")
