@@ -115,6 +115,26 @@ fallback if that capture ever fails.
 
 The first OCR read can take a few seconds while Windows loads its OCR engine.
 
+### Control it from your phone (Discord bot)
+
+With a bot instead of a plain webhook, the messages come with buttons you can tap on
+your phone: **Status** (a status update now), **Screenshot**, **New room** (MAIN MENU,
+then a new room at the start day; in the day only) and **Reload Roblox** (close it and
+relaunch into a new room). The last two ask "are you sure?" first. The same four are
+slash commands: `/status`, `/screenshot`, `/newroom`, `/reloadroblox`. Only your
+Discord user ID (Discord page) is obeyed, and only while the macro is open on your PC.
+
+1. Go to https://discord.com/developers/applications, **New Application**, any name.
+2. **Bot** page: **Reset Token**, copy it, and paste it into the macro's Discord page
+   ("Bot token"). It's kept in `data\` on your PC only.
+3. In the macro, click **Copy the bot's invite link**, open it in a browser and pick
+   your server.
+4. In Discord, right-click the channel the messages should go to, **Copy Channel ID**
+   (Developer Mode on), and paste it into "Channel ID". Fill in your user ID too.
+5. The line under the token says `Bot: connected as <name>` when it's working.
+
+With a bot set, it posts every message; the webhook is only used without one.
+
 ## Hotkeys
 
 | Key | What it does |

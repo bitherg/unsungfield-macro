@@ -34,7 +34,19 @@
 #   -ImagePath file.png -Popup -X -Y -W -H          (skill popup finder)
 #   -ImagePath file.png -Row <y> [-X -Y -W -H]      (hotbar slots along that row)
 #   -ImagePath file.png -Counts -X -Y -W -H [-Scale] (rebirths / ascensions panel)
+#
+# Discord bot mode (started by the macro when a bot token is set):
+#   -Bot -Dir <work dir> -ParentPid <macro pid> -Channel <channel id> -Owner <user id>
+#   Stays connected to Discord's gateway and takes the button taps / slash commands
+#   (/status /screenshot /newroom /reloadroblox) from the owner only. Each one goes
+#   to <Dir>\bot_cmds.txt as "command<TAB>application id<TAB>interaction token<TAB>user"
+#   for the macro, which does it and answers. The token is read from <Dir>\bot_auth.txt
+#   ("Authorization: Bot <token>", the file curl uses too), never from the command line.
+#   <Dir>\bot_state.txt says how it's going ("connected as ...", "error: ...").
 param(
+    [switch]$Bot,
+    [string]$Channel = "",
+    [string]$Owner = "",
     [switch]$Server,
     [string]$Dir = "",
     [int]$ParentPid = 0,
@@ -50,6 +62,117 @@ param(
     [switch]$Counts
 )
 $ErrorActionPreference = "Stop"
+
+# ---------------------------------------------------------------- Discord bot
+# (first, before the OCR engine and the C# parts load: the bot needs none of them)
+if ($Bot) {
+    $ErrorActionPreference = "Continue"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $stateFile = Join-Path $Dir "bot_state.txt"; $cmdFile = Join-Path $Dir "bot_cmds.txt"
+    function Set-BotState([string]$s) { try { [IO.File]::WriteAllText($stateFile, (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " " + $s) } catch { } }
+    $parent = $null
+    if ($ParentPid) { try { $parent = Get-Process -Id $ParentPid } catch { exit } }
+    $token = ""
+    try { $token = ([IO.File]::ReadAllText((Join-Path $Dir "bot_auth.txt")) -replace '^\s*Authorization:\s*Bot\s+', '').Trim() } catch { }
+    if (-not $token) { Set-BotState "error: no bot token"; exit }
+    $api = "https://discord.com/api/v10"
+    $auth = @{ Authorization = "Bot $token" }
+    # slash command -> the macro's name for it; the two that leave the game ask "are you sure?" first
+    $map = @{ "status" = "status"; "screenshot" = "shot"; "newroom" = "newroom"; "reloadroblox" = "reload" }
+    $sure = @{ "newroom" = "Make a new room? This leaves the room you're in: MAIN MENU, then the walk into a new room at the start day (only works in the day)."
+               "reload"  = "Reload Roblox? This closes Roblox and relaunches it into a new room." }
+    $slash = @(
+        @{ name = "status";       description = "Send a status update now (screenshot and chart included)" },
+        @{ name = "screenshot";   description = "Send a screenshot of the game now" },
+        @{ name = "newroom";      description = "Leave this room: MAIN MENU, then a new room at the start day" },
+        @{ name = "reloadroblox"; description = "Close Roblox and relaunch it into a new room" })
+
+    function Send-Gateway($ws, $obj) {
+        $b = [Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 6 -Compress))
+        [void]$ws.SendAsync([ArraySegment[byte]]::new($b), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    }
+    # The answer to a tap must go out within 3 s: done here, the macro follows up later.
+    function Send-Callback($i, $body) {
+        $b = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 8 -Compress))
+        try { Invoke-RestMethod -Method Post -Uri "$api/interactions/$($i.id)/$($i.token)/callback" -ContentType "application/json; charset=utf-8" -Body $b | Out-Null }
+        catch { Set-BotState ("connected; an answer failed: " + $_.Exception.Message) }
+    }
+    function Handle-Interaction($i) {
+        $user = if ($i.member) { [string]$i.member.user.id } else { [string]$i.user.id }
+        $cmd = ""
+        if ($i.type -eq 2) { $cmd = $map[[string]$i.data.name] }                                   # slash command
+        elseif ($i.type -eq 3 -and ([string]$i.data.custom_id) -like 'uf:*') { $cmd = ([string]$i.data.custom_id).Substring(3) }   # button
+        if (-not $cmd) { return }
+        if ($Owner -and $user -ne $Owner) {
+            Send-Callback $i @{ type = 4; data = @{ content = "Only the macro's owner can use these."; flags = 64 } }
+            return
+        }
+        $yes = $cmd.EndsWith("!"); $cmd = $cmd.TrimEnd('!')
+        if (-not $map.ContainsValue($cmd)) { return }
+        if ($sure.ContainsKey($cmd) -and -not $yes) {
+            Send-Callback $i @{ type = 4; data = @{ content = $sure[$cmd]; flags = 64
+                components = @(@{ type = 1; components = @(@{ type = 2; style = 4; label = "Yes, do it"; custom_id = "uf:$cmd!" }) }) } }
+            return
+        }
+        Send-Callback $i @{ type = 5; data = @{ flags = 64 } }                                       # "thinking...", only you see it
+        try { [IO.File]::AppendAllText($cmdFile, "$cmd`t$($i.application_id)`t$($i.token)`t$user`n") } catch { }
+    }
+
+    $seq = $null
+    while ($true) {
+        if ($parent -and $parent.HasExited) { exit }
+        $ws = New-Object Net.WebSockets.ClientWebSocket
+        try { [void]$ws.ConnectAsync([Uri]"wss://gateway.discord.gg/?v=10&encoding=json", [Threading.CancellationToken]::None).GetAwaiter().GetResult() }
+        catch { Set-BotState ("error: can't reach Discord (" + $_.Exception.InnerException.Message + ") - trying again in 30 s"); Start-Sleep 30; continue }
+        $buf = New-Object byte[] 65536; $msg = New-Object IO.MemoryStream
+        $interval = 41250; $nextBeat = [DateTime]::MaxValue; $acked = $true; $recv = $null
+        while ($ws.State -eq [Net.WebSockets.WebSocketState]::Open) {
+            if ($parent -and $parent.HasExited) { try { [void]$ws.CloseAsync(1000, "", [Threading.CancellationToken]::None).Wait(2000) } catch { }; exit }
+            if ([DateTime]::UtcNow -ge $nextBeat) {
+                if (-not $acked) { break }                                   # no answer to the last heartbeat: a dead line, reconnect
+                Send-Gateway $ws @{ op = 1; d = $seq }; $acked = $false; $nextBeat = [DateTime]::UtcNow.AddMilliseconds($interval)
+            }
+            if (-not $recv) { $recv = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) }
+            try { if (-not $recv.Wait(250)) { continue } } catch { break }
+            $r = $recv.Result; $recv = $null
+            if ($r.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) {
+                $code = [int]$ws.CloseStatus
+                if ($code -eq 4004) { Set-BotState "error: Discord says the bot token is wrong - copy it again from the Developer Portal (Bot > Reset Token)"; exit }
+                if ($code -ge 4010 -and $code -le 4014) { Set-BotState "error: Discord closed the connection (code $code)"; exit }
+                break
+            }
+            $msg.Write($buf, 0, $r.Count)
+            if (-not $r.EndOfMessage) { continue }
+            $m = $null
+            try { $m = [Text.Encoding]::UTF8.GetString($msg.ToArray()) | ConvertFrom-Json } catch { }
+            $msg.SetLength(0)
+            if (-not $m) { continue }
+            if ($m.s -ne $null) { $seq = $m.s }
+            if ($m.op -eq 10) {                                              # hello: start the heartbeat, identify
+                $interval = [int]$m.d.heartbeat_interval
+                $nextBeat = [DateTime]::UtcNow.AddMilliseconds($interval * (Get-Random -Minimum 0.1 -Maximum 0.9))
+                Send-Gateway $ws @{ op = 2; d = @{ token = $token; intents = 0; properties = @{ os = "windows"; browser = "unsungfield-macro"; device = "unsungfield-macro" } } }
+            }
+            elseif ($m.op -eq 11) { $acked = $true }
+            elseif ($m.op -eq 1) { Send-Gateway $ws @{ op = 1; d = $seq } }
+            elseif ($m.op -eq 7 -or $m.op -eq 9) { break }                     # reconnect / session gone: start over
+            elseif ($m.op -eq 0 -and $m.t -eq "READY") {
+                $appId = [string]$m.d.application.id; $name = [string]$m.d.user.username
+                $note = ""
+                try {                                                            # the slash commands, in the channel's server
+                    $guild = (Invoke-RestMethod -Uri "$api/channels/$Channel" -Headers $auth).guild_id
+                    $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $slash -Depth 4 -Compress))
+                    Invoke-RestMethod -Method Put -Uri "$api/applications/$appId/guilds/$guild/commands" -Headers $auth -ContentType "application/json; charset=utf-8" -Body $body | Out-Null
+                } catch { $note = "; slash commands not set up (invite the bot with the applications.commands scope): " + $_.Exception.Message }
+                Set-BotState ("connected as $name" + $note)
+            }
+            elseif ($m.op -eq 0 -and $m.t -eq "INTERACTION_CREATE") { Handle-Interaction $m.d }
+        }
+        try { $ws.Dispose() } catch { }
+        Set-BotState "reconnecting to Discord"
+        Start-Sleep 5
+    }
+}
 
 Add-Type -TypeDefinition @"
 using System.Runtime.InteropServices;

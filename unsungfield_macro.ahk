@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.10.3"
+VERSION    := "1.11"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -138,6 +138,8 @@ SETTINGS := [
     ["clickMs",         "Ascend",   "ClickEveryMs",            1500,  200, 60000, "clickMs"],
     ["webhook",         "Webhook",  "Url",                     "",    "", "",   "url"],
     ["userId",          "Webhook",  "UserId",                  "",    "", "",   "userId"],
+    ["botToken",        "Webhook",  "BotToken",                "",    "", "",   "botToken"],
+    ["botChannel",      "Webhook",  "BotChannel",              "",    "", "",   "botChannel"],
     ["notifyAscend",    "Webhook",  "MessageOnAscend",         1,     0, 1,     "notifyAsc"],
     ["pingAscend",      "Webhook",  "PingOnAscend",            1,     0, 1,     "ping"],
     ["notifyStartStop", "Webhook",  "MessageOnStartStop",      1,     0, 1,     "startStop"],
@@ -266,6 +268,8 @@ lastPassAt := 0           ; when the last upgrade pass ran
 pauseStart := 0           ; when F3 paused the run
 nextWeaponCheck := 0      ; when to look at the hotbar between auto attack redos
 nextChatCheck := 0        ; when to look whether Roblox's chat is open (and close it)
+botPid     := 0           ; the helper's Discord bot process (-Bot), while a bot is set
+pendingNewRoom := false   ; "New room" asked from Discord: done in the main loop (in the day)
 nextReconnect := 0        ; no clicking Reconnect again before this
 rj         := NewRejoin()  ; the walk through the game's menus after a reconnect (rj.on while it runs)
 dcSeen     := ""          ; what the last look for Roblox's "Disconnected" box found ("" = not looked since)
@@ -299,6 +303,7 @@ BuildGui()
 ui.win.Show(WinActive(ROBLOX) ? "NoActivate" : "")
 StartHelper()                       ; loading Windows OCR takes a few seconds
 OnExit(OnQuit)
+SetTimer(BotTick, 1000)              ; the Discord bot (buttons from your phone), when one is set
 SetTimer(UpdateRuntime, 1000)
 SetTimer(WatchUserInput, 250)
 A_TrayMenu.Insert("1&", "Show the window", ShowMainWindow)
@@ -432,6 +437,166 @@ WebhookUrl(path := "", query := "") {
     return base path (q = "" ? "" : "?" q)
 }
 ValidUserId(id) => RegExMatch(id, "^\d{15,21}$")
+
+; ---------------------------------------------------------------- Discord bot
+; With a bot token and a channel set, the bot posts every message (instead of the
+; webhook) and the status messages carry buttons: Status, Screenshot, New room,
+; Reload Roblox. The helper's -Bot process stays connected to Discord and hands
+; each tap from your user ID to the macro (BotTick); the macro does it and answers.
+ValidBotToken(t) => RegExMatch(t, "^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$")
+BotOn() => ValidBotToken(cfg.botToken) && ValidUserId(cfg.botChannel)
+CanPost() => BotOn() || ValidWebhook(cfg.webhook)
+
+; Where a message goes: the bot's channel, or the webhook (path "/<message id>").
+DiscordUrl(path := "", query := "") => BotOn() ? "https://discord.com/api/v10/channels/" cfg.botChannel "/messages" path
+    : WebhookUrl(path = "" ? "" : "/messages" path, query)
+
+; curl's extra arguments for the bot: the token comes from a file (in your temp
+; folder), so it never shows on a command line or in the log.
+AuthArg() => BotOn() ? ' -H @"' BotAuthFile() '"' : ""
+BotAuthFile() {
+    f := WORK_DIR "\bot_auth.txt"
+    DirCreate(WORK_DIR)
+    line := "Authorization: Bot " cfg.botToken
+    try if FileExist(f) && FileRead(f) == line
+        return f
+    try FileDelete(f)
+    FileAppend(line, f)
+    return f
+}
+
+; The bot's application id (the first part of its token is that number in base64).
+BotAppId() {
+    if !ValidBotToken(cfg.botToken)
+        return ""
+    b64 := StrSplit(cfg.botToken, ".")[1]
+    b64 .= SubStr("===", 1, Mod(4 - Mod(StrLen(b64), 4), 4))
+    if !DllCall("Crypt32\CryptStringToBinary", "str", b64, "uint", 0, "uint", 1, "ptr", 0, "uint*", &n := 0, "ptr", 0, "ptr", 0)
+        return ""
+    buf := Buffer(n)
+    DllCall("Crypt32\CryptStringToBinary", "str", b64, "uint", 0, "uint", 1, "ptr", buf, "uint*", &n, "ptr", 0, "ptr", 0)
+    id := StrGet(buf, n, "UTF-8")
+    return RegExMatch(id, "^\d{15,21}$") ? id : ""
+}
+
+; The link that adds the bot to a server: it may see the channel, post, attach
+; files and embeds, and have slash commands (view channel, send messages, embed
+; links, attach files, read history = 117760).
+CopyBotInvite() {
+    if !(id := BotAppId()) {
+        SetStatus("Paste the bot token first (Developer Portal > your app > Bot > Reset Token)")
+        return
+    }
+    A_Clipboard := "https://discord.com/oauth2/authorize?client_id=" id "&scope=bot%20applications.commands&permissions=117760"
+    SetStatus("Invite link copied: open it in a browser and pick your server")
+}
+
+; The bot line on the Discord page: set up?, and what its process last said.
+ShowBotStatus() {
+    if !IsSet(ui) || !IsObject(ui) || !ui.HasOwnProp("botStatus")
+        return
+    s := "", c := TH.dim
+    if cfg.botToken = "" && cfg.botChannel = ""
+        s := "No bot: messages go through the webhook below (no buttons)."
+    else if !ValidBotToken(cfg.botToken)
+        s := "That doesn't look like a bot token.", c := TH.bad
+    else if !ValidUserId(cfg.botChannel)
+        s := "Paste the channel ID too (Developer Mode on, right-click the channel).", c := TH.bad
+    else {
+        st := ""
+        try st := Trim(FileRead(WORK_DIR "\bot_state.txt"), " `r`n")
+        st := RegExReplace(st, "^\d{4}-\d\d-\d\d (\d\d:\d\d):\d\d ", "$1  ")
+        s := st = "" ? "Bot set: connecting..." : "Bot: " st
+        c := InStr(st, "connected as") ? TH.good : InStr(st, "error") ? TH.bad : TH.dim
+        if !ValidUserId(cfg.userId)
+            s .= "`nAdd your user ID below: only that account's taps are obeyed.", c := TH.bad
+    }
+    ui.botStatus.SetFont("c" c)
+    ui.botStatus.Value := s
+}
+
+; Every second: keeps the bot process running while a bot is set, and does what
+; was asked from Discord.
+BotTick() {
+    global botPid
+    static tokenUsed := "", lastStart := 0
+    if !BotOn() || !ValidUserId(cfg.userId) {
+        if botPid && ProcessExist(botPid)
+            ProcessClose(botPid)
+        botPid := 0
+    } else {
+        if botPid && ProcessExist(botPid) && cfg.botToken cfg.botChannel cfg.userId != tokenUsed
+            ProcessClose(botPid), botPid := 0             ; (changed in the settings: start it again)
+        if (!botPid || !ProcessExist(botPid)) && A_TickCount - lastStart > 30000 {
+            lastStart := A_TickCount, tokenUsed := cfg.botToken cfg.botChannel cfg.userId
+            BotAuthFile()
+            try FileDelete(WORK_DIR "\bot_state.txt")
+            try Run(Format('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{1}" -Bot -Dir "{2}" -ParentPid {3} -Channel {4} -Owner {5}'
+                , HELPER_PS1, WORK_DIR, ProcessExist(), cfg.botChannel, cfg.userId), , "Hide", &botPid)
+            Trace("discord bot: started (pid " botPid ")")
+        }
+    }
+    if ui.HasOwnProp("botStatus") && WinActive("ahk_id " ui.win.Hwnd)
+        ShowBotStatus()
+    ; what was tapped: "command<TAB>app id<TAB>interaction token<TAB>user" lines
+    f := WORK_DIR "\bot_cmds.txt"
+    if !FileExist(f)
+        return
+    text := ""
+    try {
+        FileMove(f, f ".work", 1)
+        text := FileRead(f ".work", "UTF-8")
+        FileDelete(f ".work")
+    }
+    loop parse text, "`n", "`r" {
+        p := StrSplit(A_LoopField, "`t")
+        if p.Length >= 4 && p[4] = cfg.userId && RegExMatch(p[2], "^\d+$") && RegExMatch(p[3], "^[\w.-]+$")
+            BotCommand(p[1], p[2], p[3])
+    }
+}
+
+; One command from your phone: start it (in the main loop, between clicks, where
+; it can't trip over a step in progress) and say what's happening.
+BotCommand(cmd, app, tok) {
+    global pendingReport, pendingNewRoom
+    Log("discord: '" cmd "' from your phone")
+    if cmd = "status" || cmd = "shot" {
+        if running {
+            pendingReport := cmd = "shot" ? "shot" : "status"
+            return BotReply(app, tok, cmd = "shot" ? "Taking a screenshot now." : "Sending a status update now.")
+        }
+        SetTimer(cmd = "shot" ? (() => SendReport("shot")) : RequestStatus, -50)
+        return BotReply(app, tok, "The macro is stopped, but here it comes" (cmd = "shot" ? ": a screenshot." : ": a status update."))
+    }
+    if !running
+        return BotReply(app, tok, "The macro is stopped: press F1 on the PC first.")
+    if rj.on
+        return BotReply(app, tok, "It's in the game's menus right now (" rj.why "): try again once it's back in the game.")
+    if cmd = "newroom" {
+        if !cfg.autoRejoin
+            return BotReply(app, tok, "'Reconnect, relaunch and rejoin' is switched off in the macro's Alerts page, so it can't walk the menus.")
+        pendingNewRoom := true
+        return BotReply(app, tok, phase = "Night" ? "It's night (MAIN MENU only works in the day): I'll go to a new room as soon as it's day."
+            : "Going to a new room now: MAIN MENU, then the walk to a new room at day " cfg.rejoinDay ". Watch for the 'Rejoined' message.")
+    }
+    if cmd = "reload" {
+        if !cfg.autoRejoin
+            return BotReply(app, tok, "'Reconnect, relaunch and rejoin' is switched off in the macro's Alerts page, so Roblox would stay closed. Not reloading.")
+        SetTimer(() => CloseRoblox("asked from Discord"), -50)
+        return BotReply(app, tok, "Reloading Roblox: closing it now, relaunching in about a minute, then into a new room.")
+    }
+}
+
+; The answer under the tap (only you see it): edits the "thinking..." message.
+BotReply(app, tok, text) {
+    DirCreate(WORK_DIR)
+    f := WORK_DIR "\reply" A_TickCount ".json"
+    try {
+        FileAppend('{"content":' Json(text) '}', f, "UTF-8-RAW")
+        Run(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time 20 -X PATCH -H "Content-Type: application/json" --data-binary @"' f
+            . '" "https://discord.com/api/v10/webhooks/' app '/' tok '/messages/@original" & del "' f '""', WORK_DIR, "Hide")
+    }
+}
 
 ; ================================================================ window
 ; Two windows. Stopped: the settings, with a sidebar of pages on the left and
@@ -626,8 +791,16 @@ BuildGui() {
     Buttons(["Try it now", (*) => TryAttack()])
 
     ; ---- Discord
-    Page("Discord", "Discord", "Messages to a channel through a webhook.")
-    Card("Webhook")
+    Page("Discord", "Discord", "Messages to a channel, through a bot (with buttons for your phone) or a webhook.")
+    Card("Bot (control it from your phone)")
+    ui.botToken   := TextRow("Bot token (Developer Portal > your app > Bot > Reset Token)", cfg.botToken, "Password")
+    ui.botChannel := TextRow("Channel ID to post in (right-click the channel, Copy Channel ID)", cfg.botChannel, "Number")
+    ui.botStatus  := Txt(Format("x{} y{} w{} h36", CX + 16, L.y - 4, CW - 32), "", "s9")
+    L.y += 36
+    Hint("With a bot set, it posts everything, with buttons: Status, Screenshot, New room, Reload Roblox (only your user ID below is obeyed).")
+    CardEnd()
+    Buttons(["Copy the bot's invite link", (*) => CopyBotInvite()])
+    Card("Webhook (without a bot)")
     ui.url       := TextRow("Webhook URL (for a thread, add ?thread_id=<id> at the end)", cfg.webhook)
     ui.urlStatus := Txt(Format("x{} y{} w{} h18", CX + 16, L.y - 4, CW - 32), "", "s9")
     L.y += 18
@@ -891,9 +1064,10 @@ class UiToggle {
 }
 
 ShowWebhookStatus() {
+    ShowBotStatus()
     if cfg.webhook = "" {
         ui.urlStatus.SetFont("c" TH.dim)
-        ui.urlStatus.Value := "Paste a webhook URL to get messages on your phone."
+        ui.urlStatus.Value := BotOn() ? "Not needed: the bot posts the messages." : "Paste a webhook URL to get messages on your phone."
     } else if ValidWebhook(cfg.webhook) {
         ui.urlStatus.SetFont("c" TH.good)
         ui.urlStatus.Value := Chr(0x2713) " Webhook looks good" (InStr(cfg.webhook, "thread_id") ? " (posts in a thread)" : "")
@@ -1244,6 +1418,9 @@ Redact(s) {
         s := StrReplace(s, home, "%USERPROFILE%")
     if IsSet(cfg) && IsObject(cfg) && cfg.userId != ""
         s := StrReplace(s, cfg.userId, "<userId>")
+    if IsSet(cfg) && IsObject(cfg) && cfg.HasOwnProp("botToken") && cfg.botToken != ""
+        s := StrReplace(s, cfg.botToken, "<botToken>")
+    s := RegExReplace(s, "(webhooks/\d+/)[\w.-]{40,}", "$1<token>")    ; (an interaction's answer address)
     return s
 }
 
@@ -1535,7 +1712,7 @@ Start() {
     opening := !WinExist(ROBLOX)         ; Roblox isn't open: Tick opens Unsungfield straight away
     if ConvertOldPositions(cfg)          ; old screen-pixel positions, now that Roblox is open
         ShowPositions()
-    statusOn := cfg.statusMin > 0 && ValidWebhook(cfg.webhook)
+    statusOn := cfg.statusMin > 0 && CanPost()
     if !cfg.autoAscend && !statusOn && !(cfg.autoUpgrade && order.Length) && !cfg.autoAttack {
         SetStatus("Nothing to do: turn on auto ascend, upgrade or attack, or add a webhook with status updates")
         return
@@ -1565,7 +1742,7 @@ Start() {
     KeepAwake(true)
     resumed := ResumeSession()           ; restarted within 10 min: same session
     TraceHeader(resumed ? "STARTED AGAIN (same session)" : "STARTED")
-    pendingReport := cfg.notifyStartStop && ValidWebhook(cfg.webhook) ? (resumed ? "resume" : "start") : ""
+    pendingReport := cfg.notifyStartStop && CanPost() ? (resumed ? "resume" : "start") : ""
     ShowCounts()
     UpdateButtons()
     Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
@@ -1598,7 +1775,7 @@ Stop() {
     RecordRun()                           ; ...and it goes into the history
     SetStatus("Stopped")
     ShowStopped()
-    if cfg.notifyStartStop && ValidWebhook(cfg.webhook)
+    if cfg.notifyStartStop && CanPost()
         SetTimer(SendStopReport, -100)
 }
 
@@ -1812,8 +1989,8 @@ RequestStatus() {
         SetTimer(RequestStatus, -200)
         return
     }
-    if !ValidWebhook(cfg.webhook) {
-        SetStatus("Add your webhook URL in the Webhook tab first")
+    if !CanPost() {
+        SetStatus("Set up the bot or a webhook on the Discord page first")
         return
     }
     acting := true, aborting := false
@@ -1827,8 +2004,8 @@ SendTest() {
         SetTimer(SendTest, -200)
         return
     }
-    if !ValidWebhook(cfg.webhook) {
-        SetStatus("Add your webhook URL in the Webhook tab first")
+    if !CanPost() {
+        SetStatus("Set up the bot or a webhook on the Discord page first")
         return
     }
     acting := true
@@ -1974,7 +2151,7 @@ WatchUserInput() {
 }
 
 TickBody() {
-    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase, nextChatCheck
+    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase, nextChatCheck, pendingNewRoom
     static lastHold := "", lastSkip := ""
     ; Started, rejoining or just back in the game: make sure the game's mouse lock is off.
     if lockCheckNow {
@@ -2000,6 +2177,13 @@ TickBody() {
     ; A low day, in the day: off to a new room (the walk runs from the next tick).
     if running && !paused && LowDayStep()     ; (it waits out an upgrade pass itself, and says so)
         return
+    ; "New room" from Discord: in the day (MAIN MENU only works then), between upgrade passes.
+    if running && !paused && pendingNewRoom && upgradeState != "progress" && phase != "Night" {
+        pendingNewRoom := false
+        Log("new room: asked from Discord - MAIN MENU, then a new room")
+        if GoToNewRoom("asked from Discord")
+            return
+    }
     if equipPending && !cfg.autoAttack {
         EquipStep()
         if !running || paused
@@ -2075,7 +2259,10 @@ TickReports() {
     }
     if running && !paused && pendingReport != "" {
         kind := pendingReport, pendingReport := ""
-        StatusReport(kind)
+        if kind = "shot"                 ; (a screenshot asked from Discord: the screen as it is)
+            SendReport("shot")
+        else
+            StatusReport(kind)
     }
     if running && !paused
         CheckAlerts()
@@ -2089,7 +2276,7 @@ TickReports() {
 CheckAlerts(robloxGone := false) {
     global lastBuyAt, dcSeen
     static lastUpg := 0
-    if !ValidWebhook(cfg.webhook) || !running || paused
+    if !CanPost() || !running || paused
         return
     ; an alert switched off on the Extras tab is dropped quietly (no "Back to normal")
     for key, on in Map("closed", cfg.alertClosed, "stuck", cfg.alertStuck, "overdue", cfg.ascOverdue, "dc", cfg.alertDc)
@@ -2151,7 +2338,7 @@ CheckAlerts(robloxGone := false) {
 ScreenCheck() {
     global nextDcCheck, dcSeen, menuCheckNow
     first := menuCheckNow, menuCheckNow := false     ; right after F1: look straight away
-    if !cfg.autoRejoin && !(cfg.alertDc && ValidWebhook(cfg.webhook))
+    if !cfg.autoRejoin && !(cfg.alertDc && CanPost())
         return
     now := A_TickCount
     reading := cfg.autoAscend || cfg.autoUpgrade
@@ -2726,7 +2913,7 @@ EndRejoin(ok, msg) {
 ; took, or where it gave up (pinged, with "Ping me in alerts").
 ReportRejoin(ok, msg) {
     global liveStale
-    if !cfg.alertDc || !ValidWebhook(cfg.webhook) || !running
+    if !cfg.alertDc || !CanPost() || !running
         return
     took := FmtDuration((A_TickCount - rj.start) / 1000)
     text := ok ? "Back in the game after " took " in the menus (" rj.why ")."
@@ -3728,7 +3915,7 @@ CheckCounts() {
         if running
             ascLog.Push([A_TickCount, ascGained])
         TrackRebirths(c, true)            ; rebirths go back to 0: a new starting point, not a loss
-        if cfg.notifyAscend && ValidWebhook(cfg.webhook) && SendReport("ascend")
+        if cfg.notifyAscend && CanPost() && SendReport("ascend")
             liveStale := true             ; the live status message moves below it next time
         return sc.Ret("ASCENSION seen: " Obj(c) " - tree memory cleared")
     }
@@ -3906,33 +4093,40 @@ LowDayStep() {
     lowDayNext := A_TickCount + 120000   ; (a failed try waits 2 minutes)
     Log(Format("low day: day {} is below the start day {} and it's {} - MAIN MENU, then a new room"
         , phaseDay, cfg.rejoinDay, phase = "Day" ? "day" : "an eclipse"))
-    SetStatus("Low day: going to the title screen")
+    return sc.Ret(GoToNewRoom(Format("low-day restart (day {}, start day {})", phaseDay, cfg.rejoinDay)))
+}
+
+; MAIN MENU, then the rejoin walk into a new room at the start day, leaving even a
+; private room (rj.newRoom). For the low-day restart and "New room" from Discord.
+; Only works in the day (or an eclipse). True once the menus are up and the walk began.
+GoToNewRoom(why) {
+    global lowReads, lowDayCheck, lowDayNext, rj
+    SetStatus("New room: going to the title screen")
     CloseTree()
     CloseChat("MAIN MENU doesn't work while it's open")
     if !(b := FindMainMenu()) {
-        NoteProblem("lowday", "low-day restart: can't find the MAIN MENU button (top left)")
+        NoteProblem("lowday", "new room: can't find the MAIN MENU button (top left)")
         DebugShot("no_main_menu")
-        return sc.Ret(false)
+        return false
     }
     ClickAt(b.x, b.y)
     loop 12 {
         Sleep 1000
         if aborting || !running
-            return sc.Ret(false)
+            return false
         ParkCursor()                     ; (off MAIN MENU: in the menus from here on, or about to be)
         if (p := MenuPlan(MenuLines("light"), NewRejoin())).kind != "" {
-            Trace("low day: the " p.kind " screen is up after " A_Index " s")
-            from := phaseDay
-            StartRejoin(Format("low-day restart (day {}, start day {})", from, cfg.rejoinDay), 0)
+            Trace("new room: the " p.kind " screen is up after " A_Index " s")
+            StartRejoin(why, 0)
             rj.newRoom := true
             lowReads := 0, lowDayCheck := true
             lowDayNext := A_TickCount + 600000
-            return sc.Ret(true)
+            return true
         }
     }
-    NoteProblem("lowday", "low-day restart: pressed MAIN MENU but the title screen didn't come up (night after all? chat open?)")
+    NoteProblem("lowday", "new room: pressed MAIN MENU but the title screen didn't come up (night after all? chat open?)")
     DebugShot("main_menu_no_title")
-    return sc.Ret(false)
+    return false
 }
 
 ; The game's MAIN MENU button, top left under Roblox's buttons ({x, y} of its middle).
@@ -4489,7 +4683,7 @@ Area(a, &x, &y, &w, &h) {
 SendReport(kind, extra := "") {
     global lastSent, liveMsgId, liveStale, problems
     static seq := 0
-    if !ValidWebhook(cfg.webhook)
+    if !CanPost()
         return false
     DirCreate(WORK_DIR)
     n := ++seq
@@ -4502,7 +4696,7 @@ SendReport(kind, extra := "") {
         liveStale := false
     edit := live && liveMsgId != ""
     shot := ""
-    if cfg.attachShot && Client(&cx, &cy, &cw, &ch) {
+    if (cfg.attachShot || kind = "shot") && Client(&cx, &cy, &cw, &ch) {
         file := WORK_DIR "\shot" n ".jpg"     ; JPEG: much smaller than a PNG, so a quicker upload
         if InStr(Helper("shot", cx, cy, cw, ch, file, HdrBoosted() ? "1.6" : "1"), "OK") = 1
             shot := file
@@ -4540,9 +4734,10 @@ SendReport(kind, extra := "") {
     ; thread id), the message id is digits and the paths are ours, so nothing in
     ; this line can break out of its quotes (the "&" is inside them). ?wait=true makes Discord answer with the message
     ; (for its id).
-    url := WebhookUrl(edit ? "/messages/" liveMsgId : "", live && !edit ? "wait=true" : "")
+    ; (with a bot: its channel, the token from a file; the bot's answer always has the message)
+    url := DiscordUrl(edit ? "/" liveMsgId : "", live && !edit ? "wait=true" : "")
     cmd := '"' A_WinDir '\System32\curl.exe" -s -o ' (live ? '"' body '"' : 'NUL')
-        . ' -w "%{http_code}" --max-time 40' (edit ? ' -X PATCH' : '')
+        . ' -w "%{http_code}" --max-time 40' (edit ? ' -X PATCH' : '') AuthArg()
         . ' -F "payload_json=<' payload ';type=application/json"'
     if shot != ""
         cmd .= ' -F "files[0]=@' shot ';type=image/jpeg;filename=status.jpg"'
@@ -4569,10 +4764,10 @@ SendReport(kind, extra := "") {
 
 ; Deletes one of our webhook's messages (the old live status message), in the background.
 DeleteMessage(id) {
-    if !RegExMatch(id, "^\d+$") || !ValidWebhook(cfg.webhook)
+    if !RegExMatch(id, "^\d+$") || !CanPost()
         return
-    try Run(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time 30 -X DELETE "'
-        . WebhookUrl("/messages/" id) '""', WORK_DIR, "Hide")
+    try Run(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time 30 -X DELETE' AuthArg() ' "'
+        . DiscordUrl("/" id) '""', WORK_DIR, "Hide")
 }
 
 ; Finishes off uploads that are done: logs them and deletes their files.
@@ -4659,9 +4854,9 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
     static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
                        , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
-                       , "exit", "Macro exited", "rejoin", "Rejoin")
+                       , "exit", "Macro exited", "rejoin", "Rejoin", "shot", "Screenshot")
     static colors := Map("status", 5793266, "ascend", 15844367, "start", 5763719, "resume", 5763719, "stop", 15548997
-                       , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997, "rejoin", 5763719)
+                       , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997, "rejoin", 5763719, "shot", 5793266)
     c := counts
     fields := []                         ; [name, value, inline]
     F(name, value, inline := true) => fields.Push([name, value, inline])
@@ -4714,6 +4909,11 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
         if kind = "stop" && startTick && cfg.stopSummary
             F("Session summary", SessionSummary(), false)
     }
+    if kind = "shot" {                   ; (a screenshot asked from Discord: just the essentials)
+        fields := fields.Length >= 2 ? [fields[1], fields[2]] : fields
+        F("Day / night", PhaseText(), false)
+        F("Doing now", activity != "" ? activity : running ? "-" : "Stopped", false)
+    }
     fs := ""
     for x in fields
         fs .= (A_Index > 1 ? "," : "") '{"name":' Json(x[1]) ',"value":' Json(x[2] = "" ? "-" : x[2]) ',"inline":' (x[3] ? "true" : "false") '}'
@@ -4723,7 +4923,7 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
            : kind = "rejoin" && IsObject(extra) ? extra.title
            : kind = "stop" && !cfg.stopSummary ? "Macro stopped" : titles[kind]
     s := '{'
-    if !edit                             ; (an edit can't change the name)
+    if !edit && !BotOn()                 ; (an edit can't change the name; a bot posts under its own)
         s .= '"username":"Unsungfield Macro",'
     s .= '"content":' Json(ping ? "<@" cfg.userId ">" : "")
     s .= ',"allowed_mentions":' (ping ? '{"users":[' Json(cfg.userId) ']}' : '{"parse":[]}')
@@ -4755,6 +4955,15 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
             a .= (A_Index > 1 ? "," : "") x
         s .= ',"attachments":[' a ']'
     }
+    ; With a bot: the buttons for your phone, under the status / start / test /
+    ; screenshot messages (a plain webhook can't have them). The two that leave the
+    ; game ask "are you sure?" first (the bot process does that).
+    if BotOn() && (kind = "status" || kind = "start" || kind = "resume" || kind = "test" || kind = "shot")
+        s .= ',"components":[{"type":1,"components":['
+            . '{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},'
+            . '{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},'
+            . '{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},'
+            . '{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]}]'
     s .= '}'
     return s
 }
@@ -4830,7 +5039,7 @@ StartHelper() {
 OnQuit(reason, *) {
     SaveSession()                        ; still running: start again within 10 min to carry on
     Log("exit (" reason ")" (running ? " - the session is saved, start within 10 min to carry on" : ""))
-    if running && cfg.notifyStartStop && ValidWebhook(cfg.webhook)
+    if running && cfg.notifyStartStop && CanPost()
         SendExitReport(reason)
     KeepAwake(false)
     StopHelper()
@@ -4856,8 +5065,8 @@ SendExitReport(reason) {
         f.Write(BuildPayload("exit", false, false, {title: "Macro exited", text: text}))
         f.Close()
         t := reason = "Logoff" || reason = "Shutdown" ? 4 : 8
-        RunWait(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time ' t
-            . ' -F "payload_json=<' payload ';type=application/json" "' WebhookUrl() '""', WORK_DIR, "Hide")
+        RunWait(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time ' t AuthArg()
+            . ' -F "payload_json=<' payload ';type=application/json" "' DiscordUrl() '""', WORK_DIR, "Hide")
     }
     try FileDelete(payload)
 }
@@ -5171,6 +5380,17 @@ RunSelfTest() {
             , WebhookUrl(), WebhookUrl("/messages/5"), WebhookUrl("", "wait=true")), "*")
     }
     cfg.webhook := saved
+    ; a bot (made-up token: its first part is "123456789012345678" in base64)
+    keepBot := [cfg.botToken, cfg.botChannel]
+    ; (put together from pieces, so GitHub's secret scanner doesn't take this fake one for a real token)
+    cfg.botToken := "MTIzNDU2Nzg5MDEyMzQ1Njc4" "." "GabcDe" "." "abcdefghij" "abcdefghij" "abcdefghij" "0123456789", cfg.botChannel := "987654321098765432"
+    FileAppend(Format("bot: on {}  app id {}  post {}  edit {}  auth file {}`n", BotOn() ? 1 : 0, BotAppId()
+        , DiscordUrl(), DiscordUrl("/5"), InStr(AuthArg(), "bot_auth.txt") ? "yes" : "no"), "*")
+    FileAppend(BuildPayload("status", true, true, "", true, true) "`n", "*")      ; (with the buttons, no username)
+    FileAppend(BuildPayload("shot", true) "`n", "*")
+    FileAppend(Format("bot token in the log: {}`n", Redact("token " cfg.botToken)), "*")
+    try FileDelete(WORK_DIR "\bot_auth.txt")
+    cfg.botToken := keepBot[1], cfg.botChannel := keepBot[2]
     ; Roblox's lost-connection box, with and without a Reconnect button (the server shut down)
     Ln(t, y) => {text: t, x: 1000, y: y, w: 200, h: 20, chat: false}
     for box in [[Ln("Disconnected", 500), Ln("Lost connection to the game server (Error Code: 277)", 540), Ln("Leave", 620), Ln("Reconnect", 660)]
