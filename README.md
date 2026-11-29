@@ -23,7 +23,10 @@ files or memory: it only presses keys and clicks the way you would.
   - Status updates, as one live message that edits itself.
   - An ascension message, with an optional ping.
   - Rebirth and ascension rates, with a chart. The chart shades day (no spawns),
-    night and eclipse, and marks each new in-game day.
+    night (Blitzkrieg nights in red) and eclipse, names each night's type, marks each
+    new in-game day, and lists rebirths per minute in each kind of phase.
+  - `chart.html` attached to the same messages: the chart to open in a browser, with
+    the numbers on hover, drag-to-zoom, a bar width choice and the per-phase table.
   - The day number and whether it's day or night, read off the panel on the left.
 - **Low-day restart.** On a day below the rejoin start day, it waits for the day (or
   an eclipse), presses MAIN MENU and walks the menus into a new room at the start day.
