@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.11.5"
+VERSION    := "1.11.6"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -463,7 +463,9 @@ DiscordUrl(path := "", query := "") => BotOn() ? "https://discord.com/api/v10/ch
 
 ; curl's extra arguments for the bot: the token comes from a file (in your temp
 ; folder), so it never shows on a command line or in the log.
-AuthArg() => BotOn() ? ' -H @"' BotAuthFile() '"' : ""
+AuthArg() => BotOn() ? ' -H @"' BotAuthFile() '"' BotAgent() : ""
+; (Discord wants a bot to say it is one: it refused PowerShell's browser-like agent, 11/29)
+BotAgent() => ' -A "DiscordBot (https://github.com/bitherg/unsungfield-macro, ' VERSION ')"'
 BotAuthFile() {
     f := WORK_DIR "\bot_auth.txt"
     DirCreate(WORK_DIR)
@@ -603,7 +605,7 @@ BotReply(app, tok, text) {
     f := WORK_DIR "\reply" A_TickCount ".json"
     try {
         FileAppend('{"content":' Json(text) '}', f, "UTF-8-RAW")
-        Run(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time 20 -X PATCH -H "Content-Type: application/json" --data-binary @"' f
+        Run(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time 20 -X PATCH' BotAgent() ' -H "Content-Type: application/json" --data-binary @"' f
             . '" "https://discord.com/api/v10/webhooks/' app '/' tok '/messages/@original" & del "' f '""', WORK_DIR, "Hide")
     }
 }
