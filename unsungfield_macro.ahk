@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6"
+VERSION    := "1.6.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -240,7 +240,7 @@ dcSeen     := ""          ; what the last look for Roblox's "Disconnected" box f
 menuCheckNow := false     ; look for the game's menus on the next tick (set on F1: you may start on the title screen)
 lockCheckNow := false     ; check the game's Ctrl mouse lock is off on the next tick (F1, rejoin start / end)
 traceDepth := 0           ; nesting of the steps in the detailed log
-ignoreInputBefore := 0    ; your mouse / keyboard input before this (the F1 / F3 press) doesn't hold the macro up
+ignoreInputBefore := 0    ; your mouse / keyboard input before this (up to 3 s after F1 / F3, 1.5 s after F7) doesn't hold the macro up
 userHold   := false       ; holding off: you're using the mouse / keyboard
 rl         := NewRelaunch() ; Roblox gone (closed, crashed, frozen, server shut down) and relaunching it
 rlog       := NewRobloxLog() ; what Roblox's own log says: on the app's Home page, or in which game
@@ -1351,7 +1351,10 @@ OpenTrace() {
 
 ; F7 / the button: you saw something go wrong. Flags the spot and saves a screenshot.
 MarkTrace(*) {
+    global ignoreInputBefore
     static n := 0
+    ; Pressing F7 isn't "using the PC": the macro doesn't hold off or give up a step for it.
+    ignoreInputBefore := Max(ignoreInputBefore, A_TickCount + 1500)
     n++
     Trace("")
     Trace("!!!!!!!!!!!!!!!! MARK " n ": you flagged a problem here !!!!!!!!!!!!!!!!", true)
@@ -1509,7 +1512,7 @@ Start() {
     ; The counts are read afresh: you may have ascended by hand since the last run.
     counts := "", hotbarAt := "", lastPassAt := 0, passTried := Map(), brokeCost := "", curNodes := [], revealTried := false
     nextStatus := A_TickCount + cfg.statusMin * 60000
-    ignoreInputBefore := A_TickCount, userHold := false    ; (pressing F1 isn't "using the PC")
+    ignoreInputBefore := A_TickCount + 3000, userHold := false    ; (pressing F1, letting go and moving off isn't "using the PC")
     rl := NewRelaunch()
     if opening    ; (no minute's wait, no "Roblox closed" alert: you asked for it to be opened)
         rl.gone := A_TickCount - 60000, rl.active := true, rl.fromStart := true
@@ -1722,7 +1725,7 @@ TogglePause() {
     ShiftClock(d)
     nextAttack := nextUpgrade := nextRead := 0    ; look at everything again right away
     paused := false, aborting := false
-    ignoreInputBefore := A_TickCount, userHold := false
+    ignoreInputBefore := A_TickCount + 3000, userHold := false    ; (the F3 press, and the next 3 s)
     Log(Format("carrying on after a {} pause", FmtDuration(d / 1000)))
     UpdateButtons()
     SetStatus("Running")
@@ -3687,12 +3690,12 @@ InChat(x, y) {
 PopupShown(b) {
     c := Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198)
     l := c[1], r := c[2], t := c[3]
-    ok := ButtonKind(l) = "gray" && ButtonKind(r) = "gray" && Near(t, PURPLE_NODE, 50)
+    ok := ButtonKind(l) = "gray" && ButtonKind(r) = "gray" && IsPurple(t)
     if !cfg.trace
         return ok
     Trace(Format("PopupShown {},{}: {}  (bar left {} {}, right {} {}, title {} {})", b.x, b.y, ok ? "yes" : "no"
         , Hex(l), ButtonKind(l) = "" ? "?" : ButtonKind(l), Hex(r), ButtonKind(r) = "" ? "?" : ButtonKind(r)
-        , Hex(t), Near(t, PURPLE_NODE, 50) ? "purple" : "not purple"))
+        , Hex(t), IsPurple(t) ? "purple" : "not purple"))
     return ok
 }
 
@@ -5313,7 +5316,26 @@ PopupTitleAt(b) => TealTitle(PopupPixels(b))
 
 ; [left of the button, title bar at +110, at +140]
 PopupPixels(b) => Pixels(b.x - 120, b.y, b.x + 110, b.y - 197, b.x + 140, b.y - 197)
-TealTitle(c) => Near(c[2], POPUP_TEAL, 45) || Near(c[3], POPUP_TEAL, 45)
+TealTitle(c) => IsTeal(c[2]) || IsTeal(c[3])
+
+; A popup title's teal: 61AFBF, or as Windows Auto HDR shows it (more saturated,
+; 4ADEF3 read through the HDR capture; 96FFFF in a washed-out plain capture).
+IsTeal(c) {
+    if Near(c, POPUP_TEAL, 45)
+        return true
+    r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+    return r <= 0xB4 && g >= 0xA0 && b >= 0xC0 && b - r >= 0x50 && g - r >= 0x40 && b + 8 >= g
+}
+
+; The Ascension popup's / node's purple: C973EA, any clear purple-magenta (Auto
+; HDR shifts it), or the pale pink a washed-out plain capture makes of it (FFCEFF).
+IsPurple(c) {
+    if Near(c, PURPLE_NODE, 50)
+        return true
+    r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+    return r >= 0x90 && b >= 0xC0 && g + 0x30 <= r && g + 0x40 <= b
+        || r >= 0xE6 && b >= 0xE6 && g >= 0xB0 && g <= 0xE0 && r - g >= 0x18
+}
 
 ; What a popup button pixel is: "green" (Upgrade), "gray" (MAXED) or "". Judged
 ; by colour family, not one exact colour: the button goes darker while the
