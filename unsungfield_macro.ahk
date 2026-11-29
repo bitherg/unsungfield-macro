@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6.2"
+VERSION    := "1.6.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -3658,7 +3658,9 @@ LocatePopup(nx := "", ny := "") {
     sc := TraceScope("LocatePopup", nx = "" ? "" : "node at " nx "," ny)
     best := ""
     for l in Ocr(cx, cy, cw, ch, "light", 1) {
-        if !RegExMatch(l.text, "i)max\s*ev|skill\s*fi|o\w{1,3}er\s*skill")
+        ; (or "Need 1325 rebirths" while you can't ascend yet - the popup can open
+        ; above the node then, so "205 px under the click" below misses it)
+        if !RegExMatch(l.text, "i)max\s*ev|skill\s*fi|o\w{1,3}er\s*skill|need\s*\S+\s*reb")
             continue
         b := {x: l.x + l.w // 2, y: l.y + l.h // 2}
         chat := InChat(b.x, b.y)
