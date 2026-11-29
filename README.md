@@ -219,6 +219,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\selftest.ps1      
 powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\selftest.ps1 -Update  # accept a change you meant
 ```
 
+The self test starts the macro script, which closes a running copy of it (single
+instance). `dev\tests\screens.ps1` doesn't: it runs every screen detector (tree skills,
+skill popup, hotbar, counts, tree tabs, day panel, MAIN MENU, full-screen reads) over
+the screenshots in `data\testshots\` and compares the reads with the last accepted run
+(`-Update` accepts). The screenshots stay on your PC (they show chat and room codes).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\screens.ps1
+```
+
 ## Disclaimer
 
 Use it at your own risk. Automating gameplay may be against the game's or Roblox's

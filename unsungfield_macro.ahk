@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.11.1"
+VERSION    := "1.11.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -5911,8 +5911,14 @@ Rescan() {
 ; more, and remembers that, so later passes don't keep shrinking the tree
 ; (only a newly revealed skill makes it try again). Never zooms so far that the
 ; level boxes get too small to read.
+; And the other way ("=", user 11/29): a zoom-out that showed nothing new is
+; undone, and a small tree with room around it is zoomed in. Without that the
+; tree only ever shrank: level boxes 79 px wide at 13:00 on 11/29, 42 px by
+; 16:03, until after an ascension its skills were too small to find.
 FitTree(nodes) {
     global treeMap, fitCount
+    static inStopped := -1               ; skills on screen when zooming in last went too far
+    out := false
     loop 4 {
         if !nodes.Length || aborting || nodes.Length <= fitCount || !NearEdge(nodes) || SmallestBox(nodes) < 34
             break
@@ -5921,12 +5927,42 @@ FitTree(nodes) {
         more := ScanTree()
         treeMap := Map(), btnOff.Clear()  ; zooming moves every skill
         Log(Format("zoomed out: {} -> {} skills on screen", nodes.Length, more.Length))
-        grew := more.Length > nodes.Length
-        nodes := more
-        if !grew {
-            fitCount := nodes.Length
+        if more.Length > nodes.Length {
+            nodes := more, out := true
+            continue
+        }
+        fitCount := more.Length
+        PressKey("=")                    ; (it showed nothing new: back to where it was)
+        Sleep 400
+        nodes := ScanTree()
+        Log(Format("zoomed back in: zooming out showed nothing new ({} skills on screen)", nodes.Length))
+        break
+    }
+    if out || nodes.Length = inStopped
+        return nodes
+    loop 4 {
+        b := SmallestBox(nodes)
+        if !nodes.Length || aborting || b >= 50 || NearEdge(nodes)     ; (60 px wide is the usual size)
+            break
+        PressKey("=")
+        Sleep 400
+        more := ScanTree()
+        treeMap := Map(), btnOff.Clear()
+        if more.Length < nodes.Length || NearEdge(more) {
+            n0 := nodes.Length
+            PressKey("-")                ; (a skill went off the edge or out of sight: one step back, and leave it)
+            Sleep 400
+            nodes := ScanTree(), inStopped := nodes.Length
+            Log(Format("zoom in: one step too far ({} -> {} skills{}) - back out", n0, more.Length, NearEdge(more) ? ", one at the edge" : ""))
             break
         }
+        if SmallestBox(more) <= b {
+            nodes := more, inStopped := nodes.Length
+            Log("zoom in: '=' didn't make the tree any bigger (level boxes " b " px wide) - leaving it")
+            break
+        }
+        Log(Format("zoomed in: level boxes {} -> {} px wide ({} skills on screen)", b, SmallestBox(more), more.Length))
+        nodes := more
     }
     return nodes
 }
