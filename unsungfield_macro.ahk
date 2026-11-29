@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.4"
+VERSION    := "1.4.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1601,12 +1601,12 @@ OrderKey() {
 
 ; One line per run: when it ended (UTC), runtime, ascensions, rebirths earned, the
 ; seconds between its ascensions and how many ascensions that covers, the buy order.
-AddHistory(endedUtc, runtimeS, ascs, rebs, gapSec, gapCount, orderKey) {
+AddHistory(endedUtc, runtimeS, ascs, rebs, gapSec, gapCount, buyOrder) {
     if runtimeS < 300                    ; too short to say anything
         return
     if !FileExist(HISTORY_FILE)
         try FileAppend("ended_utc,runtime_s,ascensions,rebirths_earned,seconds_between_ascensions,ascensions_timed,buy_order`n", HISTORY_FILE, "UTF-8")
-    try FileAppend(Format('{},{},{},{},{},{},"{}"`n', endedUtc, runtimeS, ascs, rebs, Round(gapSec), gapCount, StrReplace(orderKey, '"', "'")), HISTORY_FILE, "UTF-8")
+    try FileAppend(Format('{},{},{},{},{},{},"{}"`n', endedUtc, runtimeS, ascs, rebs, Round(gapSec), gapCount, StrReplace(buyOrder, '"', "'")), HISTORY_FILE, "UTF-8")
 }
 
 ; This run into the history (when it's stopped).
@@ -1617,10 +1617,10 @@ RecordRun() {
 
 ; From a list of [time ms, ascensions so far]: the seconds from its first to its
 ; last ascension, and how many ascensions that covers.
-AscGaps(log) {
+AscGaps(times) {
     sec := 0, count := 0
-    loop log.Length - 1
-        sec += (log[A_Index + 1][1] - log[A_Index][1]) / 1000, count += log[A_Index + 1][2] - log[A_Index][2]
+    loop times.Length - 1
+        sec += (times[A_Index + 1][1] - times[A_Index][1]) / 1000, count += times[A_Index + 1][2] - times[A_Index][2]
     return {sec: sec, count: count}
 }
 
@@ -2142,10 +2142,12 @@ RelaunchStep() {
     }
     if rl.tries >= RELAUNCH_TRIES && now >= rl.next
         return RelaunchGaveUp("Roblox is gone")
-    ; Still starting up (no window yet), or stuck that way. (The Roblox app
-    ; waiting in the tray with no window is neither: the link opens the game in it.)
-    if ProcessExist("RobloxPlayerBeta.exe") && RobloxWhere().where != "app" {
-        if now - Max(rl.gone, rl.launchedAt) > 300000
+    ; Roblox running with no window: still starting from the link run here (or
+    ; stuck that way after 5 minutes). One this macro didn't open is the Roblox
+    ; app waiting in the tray (its log may not even have a stage line yet): the
+    ; link opens the game in it.
+    if ProcessExist("RobloxPlayerBeta.exe") && rl.launchedAt {
+        if now - rl.launchedAt > 300000
             CloseRoblox("it was running without a window for 5 minutes")
         else
             SetStatus("Roblox is starting...")
@@ -2172,7 +2174,7 @@ RelaunchStep() {
 RobloxBack() {
     global rl
     Log("Roblox is open again" (rl.launchedAt ? Format(" ({} after the relaunch)", FmtDuration((A_TickCount - rl.launchedAt) / 1000)) : ""))
-    rl.gone := 0, rl.fromStart := false
+    rl.gone := 0, rl.fromStart := false, rl.launchedAt := 0   ; (a window that goes again later = to the tray, not "starting")
     if rl.active && cfg.autoRejoin && !rj.on
         StartRejoin("Roblox was relaunched", 20000)     ; the game takes a while to load
 }
@@ -4246,6 +4248,14 @@ RunSelfTest() {
     lastDebug := "debug\1128_130534_missing_MobileBank.png"
     problems["upgrade Mobile Bank: not found"] := 2, problems["auto attack: couldn't find the hotbar"] := 1
     sessionProblems["upgrade Mobile Bank: not found"] := 5
+    ; A noted problem (the log pointed at a temp file meanwhile); the same note again isn't counted.
+    global LOG_FILE
+    keepLog := LOG_FILE, LOG_FILE := A_Temp "\unsungfield_selftest.log"
+    NoteProblem("selftest", "upgrade Phoenix: not found")
+    NoteProblem("selftest", "upgrade Phoenix: not found")
+    LOG_FILE := keepLog
+    try FileDelete(A_Temp "\unsungfield_selftest.log")
+    FileAppend("noted problem: logged (no error)`n", "*")
     FileAppend("problems:`n" ProblemList(problems) "`n", "*")
     counts := ParseCounts(samples[1])
     for row in RatesRows()
@@ -5033,11 +5043,11 @@ TryBuy(&btn, info, rebBefore, &after, p := "") {
 }
 
 ; Logs `msg` unless it's what was last logged about `topic` (no repeats every pass).
-Note(topic, msg, problem := false) {
+Note(topic, msg, asProblem := false) {    ; (not "problem": that would hide Problem())
     if noted.Has(topic) && noted[topic] == msg
         return
     noted[topic] := msg
-    if problem
+    if asProblem
         Problem(msg)
     else
         Log(msg)
