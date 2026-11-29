@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.11.4"
+VERSION    := "1.11.5"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -5322,6 +5322,9 @@ RunSelfTest() {
     global LOG_FILE, TRACE_FILE, TRACE_OLD, SESSION_FILE, HISTORY_FILE
     dir := A_Temp "\unsungfield_selftest"
     DirCreate(dir)
+    ; The same output whatever your settings: no bot here (the bot has its own
+    ; part below), so the messages are the webhook kind.
+    cfg.botToken := "", cfg.botChannel := ""
     LOG_FILE := dir "\macro.log", TRACE_FILE := dir "\trace.log", TRACE_OLD := dir "\trace.old.log"
     SESSION_FILE := dir "\session.txt", HISTORY_FILE := dir "\history.csv"
     try FileDelete(TRACE_FILE)
