@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6.9"
+VERSION    := "1.7"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -2558,6 +2558,31 @@ DayStep(want) {
     return best
 }
 
+; Why a start day read off the lobby's "DAY 15" box can't be right ("" = fine).
+; The box is in a monospaced pixel font (Press Start 2P: 8 font px per letter,
+; letters 7 font px tall), so the OCR box's width says how many characters there
+; are: a dropped or doubled digit shows (idea from the Unsungrinder macro, which
+; checks the menu's day the same way). OCR's 5/8/S mix-ups keep the length, so
+; the day must also be one of the lobby's steps (up to 65; past that unknown).
+StartDayDoubt(l, v) {
+    ; ("DAY " is 4 characters on screen even when OCR drops the space)
+    want := StrLen(v) + (RegExMatch(l.text, "i)^\W*[a-z]{2,}") ? 4 : 0)
+    if l.h >= 6 {
+        u := l.h / 7
+        chars := Round((l.w + u) / (8 * u))
+        if chars != want
+            return Format("{} px wide = {} characters, '{}' has {}", l.w, chars, l.text, want)
+    }
+    v := Integer(v)
+    if v <= START_DAYS[START_DAYS.Length] {
+        for d in START_DAYS
+            if d = v
+                return ""
+        return "not one of the lobby's start days"
+    }
+    return ""
+}
+
 ; '>' clicks from day 1 to that day (as far as the list goes).
 DayClicks(day) {
     n := 0
@@ -2814,8 +2839,12 @@ MenuPlan(lines, st) {
             for l in lines
                 if !l.chat && l.x >= sd.x && l.x < sd.x + 0.66 * u && l.y > sd.y + sd.h && l.y < sd.y + 0.2 * u {
                     ay := ay != "" ? ay : MidY(l)
-                    if day = "" && (v := FixDigits(StrReplace(RegExReplace(l.text, "i)DAY"), " "))) != ""
-                        day := v, ay := MidY(l)
+                    if day = "" && (v := FixDigits(StrReplace(RegExReplace(l.text, "i)DAY"), " "))) != "" {
+                        if (why := StartDayDoubt(l, v)) = ""
+                            day := v, ay := MidY(l)
+                        else
+                            Trace("lobby: start day '" l.text "' -> " v " not trusted (" why ")")
+                    }
                 }
             ay := ay != "" ? ay : sd.y + sd.h // 2 + 0.113 * u
             tgt := DayStep(st.target)
@@ -2968,8 +2997,12 @@ AscendStep() {
                 }
                 Sleep 50
             }
-            if !btn
-                Trace("popup not where the remembered offset puts it (" b.x "," b.y ") after 6 looks")
+            if !btn {
+                ; Stale (on 11/29 a rejoin left -1,-125 behind while the popup now
+                ; opened 205 px under the click): forget it, it's learned again below.
+                Trace("popup not where the remembered offset puts it (" b.x "," b.y ") after 6 looks - forgetting the offset")
+                popupOff := ""
+            }
         }
         if !btn {
             Sleep 50
@@ -3149,6 +3182,24 @@ EquipWeaponBody() {
         if best
             found.Push({name: name, slot: best})
     }
+    ; The remembered weapon's slot shows as equipped but its name didn't read
+    ; (on 11/29 "A scenclecl Lil ac..." lost to Shattered Sun, which got pressed
+    ; and put the Lilac away): count it as that weapon, in its place in the list.
+    if (r := RememberedWeapon()) && (s := SlotN(slots, r.n)) && s.state = 1 {
+        pos := 0, known := false
+        for name in want
+            if name = r.name
+                pos := A_Index
+        for f in found
+            known := known || f.name = r.name || f.slot.n = r.n
+        if pos && !known {
+            i := 1
+            while i <= found.Length && WeaponRank(want, found[i].name) < pos
+                i++
+            found.InsertAt(i, {name: r.name, slot: s})
+            Trace("weapon: " r.name "'s remembered slot " r.n " is in hand though its name read '" s.text "' - counting it")
+        }
+    }
     if found.Length
         RememberWeapon(found[1].slot.n, found[1].name)
     else if NamesUnreadable(slots) {
@@ -3175,15 +3226,18 @@ EquipWeaponBody() {
         DebugShot("no_weapon")
         return "weapon not found, left the hotbar alone"
     }
-    for f in found
-        if f.slot.state = 1
-            return f.name " already equipped (slot " f.slot.n ")"
-    for f in found
-        if f.slot.state = -1 {
-            NoteProblem("weapon", "auto attack: couldn't tell if " f.name " (slot " f.slot.n ") is equipped, left it alone")
-            return "unsure if " f.name " is equipped, left it alone"
-        }
+    ; The list is in order of preference: only the first one found counts as done.
+    ; A later one in hand gets swapped for it (pressing the first's slot key).
     f := found[1]
+    if f.slot.state = 1
+        return f.name " already equipped (slot " f.slot.n ")"
+    if f.slot.state = -1 {
+        NoteProblem("weapon", "auto attack: couldn't tell if " f.name " (slot " f.slot.n ") is equipped, left it alone")
+        return "unsure if " f.name " is equipped, left it alone"
+    }
+    for g in found
+        if g.slot.state = 1
+            Log("auto attack: " g.name " (slot " g.slot.n ") is in hand - switching to " f.name ", first on the list")
     PressKey(f.slot.n = 10 ? "0" : String(f.slot.n))
     Sleep cfg.delay
     for s in ReadHotbar()
@@ -3209,20 +3263,33 @@ WeaponCheckStep() {
     slots := ReadHotbar()
     if !slots.Length
         return tsc.Ret("hotbar unreadable - no conclusion")
-    found := false
+    ; The remembered slot in hand, whatever its name read as: leave it (on 11/29 a
+    ; misread hotbar called the Lilac "put away" and the redo swapped it out).
+    if (r := RememberedWeapon()) && (s := SlotN(slots, r.n)) && s.state = 1 && WeaponRank(want, r.name) = 1
+        return tsc.Ret("remembered slot " r.n " (" r.name ") in hand - left alone")
+    ; The list is in order of preference: the first weapon found decides.
     for name in want {
         best := BestSlot(slots, name)
-        if best && best.state != 0       ; in hand (or can't tell): leave it
+        if !best
+            continue
+        if best.state != 0               ; in hand (or can't tell): leave it
             return tsc.Ret(name " in slot " best.n ", state " best.state " - left alone")
-        found := found || best != ""
+        ; Found but not in hand: redo the auto attack (it swaps out any later weapon)
+        weaponState := "put away - redoing the auto attack"
+        Problem("weapon check: " name " (first on the list) isn't in hand - redoing the auto attack now")
+        nextAttack := 0
+        return tsc.Ret(name " in slot " best.n " not in hand - redo")
     }
-    if !found && NamesUnreadable(slots) && (r := RememberedWeapon()) && (s := SlotN(slots, r.n)) {
-        if s.state != 0                  ; (Auto HDR: names unreadable, the remembered slot's frame says)
-            return tsc.Ret("names unreadable; remembered slot " r.n " state " s.state " - left alone")
-        found := true
-    }
-    if !found                            ; names unreadable this time: no conclusions
+    ; No name matched. With the names unreadable, the remembered slot's frame says.
+    if !NamesUnreadable(slots) || !(r && (s := SlotN(slots, r.n)))
         return tsc.Ret("no weapon name matched - no conclusion")
+    if s.state != 0
+        return tsc.Ret("names unreadable; remembered slot " r.n " state " s.state " - left alone")
+    ; A misaligned read (slots shifted by one, no names) can put the frame on the
+    ; wrong number: some other slot showing as equipped isn't a clear "put away".
+    for o in slots
+        if o.state = 1
+            return tsc.Ret("names unreadable; slot " o.n " shows equipped - no conclusion")
     weaponState := "put away - redoing the auto attack"
     Problem("weapon check: none of '" cfg.weapons "' is in hand - redoing the auto attack now")
     nextAttack := 0
@@ -3269,6 +3336,14 @@ BestSlot(slots, name, &scores := "") {
             best := s, bestScore := sc
     }
     return best
+}
+
+; A weapon's place in the Attack tab's list (1 = preferred), 999 if not on it.
+WeaponRank(want, name) {
+    for n in want
+        if n = name
+            return A_Index
+    return 999
 }
 
 WeaponNames() {
@@ -3322,6 +3397,9 @@ NameScore(text, name) {
     long := 0
     for w in words
         long += StrLen(w) >= 4
+    ; OCR also splits words at random ("A scenclecl Lil ac..."): failing the word by
+    ; word match, look for the word in the text run together without spaces.
+    flat := RegExReplace(StrLower(text), "[^a-z0-9]")
     score := 0
     for w in words {
         if long && StrLen(w) < 4
@@ -3331,11 +3409,25 @@ NameScore(text, name) {
                 || StrLen(w) >= 5 && StrLen(t) >= 5 && SubStr(t, 1, 5) = SubStr(w, 1, 5)
                 || StrLen(w) >= 5 && Abs(StrLen(t) - StrLen(w)) <= 3 && Lev(t, w) <= Max(1, StrLen(w) // 4) {
                 score++
-                break
+                continue 2
             }
         }
+        if StrLen(w) >= 5 && FlatHas(flat, w)
+            score++
     }
     return score
+}
+
+; Whether the run-together text holds the word: its first 5 letters, or any
+; stretch of its length within OCR-slip distance of it.
+FlatHas(flat, w) {
+    n := StrLen(w)
+    if InStr(flat, SubStr(w, 1, 5))
+        return true
+    loop StrLen(flat) - n + 1
+        if Lev(SubStr(flat, A_Index, n), w) <= Max(1, n // 4)
+            return true
+    return false
 }
 
 ; "Clicking Ascend", plus what the upgrades are waiting on and when they look again.
@@ -3690,7 +3782,9 @@ LocatePopup(nx := "", ny := "") {
     for l in Ocr(cx, cy, cw, ch, "light", 1) {
         ; (or "Need 1325 rebirths" while you can't ascend yet - the popup can open
         ; above the node then, so "205 px under the click" below misses it)
-        if !RegExMatch(l.text, "i)max\s*ev|skill\s*fi|o\w{1,3}er\s*skill|need\s*\S+\s*reb")
+        ; (or the green "RE-ASCEND" once you can: the description's "RE-ASCEND
+        ; here." fails PopupShown, and the lowest match wins anyway)
+        if !RegExMatch(l.text, "i)max\s*ev|skill\s*fi|o\w{1,3}er\s*skill|need\s*\S+\s*reb|re\W{0,2}a\s?scend")
             continue
         b := {x: l.x + l.w // 2, y: l.y + l.h // 2}
         chat := InChat(b.x, b.y)
@@ -3721,19 +3815,26 @@ InChat(x, y) {
 ; (ButtonKind, not one exact grey: the bar darkens while the mouse is on it.)
 ; (In the game's daytime look the grey bar comes out white: then the bar is checked
 ; at 4 points and the title at 2, so a bright sky behind a closed popup can't pass.)
+; Once the rebirths are full the bar is the green RE-ASCEND button instead: green
+; counts too. The title is checked at 3 points and 1 (bar grey/green) or 2 (white)
+; must be purple: the node was just clicked right above the button, so Roblox's
+; white hand cursor can sit on one of them (it read F6F6F6 there).
 PopupShown(b) {
-    c := Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198, b.x - 100, b.y, b.x + 100, b.y, b.x + 60, b.y - 198)
+    c := Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198, b.x - 100, b.y, b.x + 100, b.y, b.x + 60, b.y - 198
+        , b.x + 120, b.y - 198)
     l := c[1], r := c[2], t := c[3]
-    if ButtonKind(l) = "gray" && ButtonKind(r) = "gray"
-        ok := IsPurple(t)
+    purple := IsPurple(t) + IsPurple(c[6]) + IsPurple(c[7])
+    kl := ButtonKind(l), kr := ButtonKind(r)
+    if kl != "" && kl = kr
+        ok := purple >= 1
     else
         ok := PopupButtonKind(l) = "gray" && PopupButtonKind(r) = "gray" && PopupButtonKind(c[4]) = "gray"
-            && PopupButtonKind(c[5]) = "gray" && IsPurple(t) && IsPurple(c[6])
+            && PopupButtonKind(c[5]) = "gray" && purple >= 2
     if !cfg.trace
         return ok
-    Trace(Format("PopupShown {},{}: {}  (bar left {} {}, right {} {}, title {} {} / {})", b.x, b.y, ok ? "yes" : "no"
+    Trace(Format("PopupShown {},{}: {}  (bar left {} {}, right {} {}, title {} {} / {} / {}, {} of 3 purple)", b.x, b.y, ok ? "yes" : "no"
         , Hex(l), PopupButtonKind(l) = "" ? "?" : PopupButtonKind(l), Hex(r), PopupButtonKind(r) = "" ? "?" : PopupButtonKind(r)
-        , Hex(t), IsPurple(t) ? "purple" : "not purple", Hex(c[6])))
+        , Hex(t), IsPurple(t) ? "purple" : "not purple", Hex(c[6]), Hex(c[7]), purple))
     return ok
 }
 
@@ -4563,8 +4664,16 @@ RunSelfTest() {
     }
     ; weapon names as OCR reads them under the hotbar slots
     for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
-            , ["Shatterod Sun", "Shattered Sun"], ["Curve Blade +10", "Shattered Sun"]]
+            , ["Shatterod Sun", "Shattered Sun"], ["Curve Blade +10", "Shattered Sun"]
+            , ["A scenclecl Lil ac...", "Ascended Lilac"], ["Strararmacla +1", "Ascended Lilac"], ["UUSIIACKLEDI", "Shattered Sun"]]
         FileAppend(Format("name score '{}' vs '{}': {}`n", t[1], t[2], NameScore(t[1], t[2])), "*")
+    ; the lobby's start day box (OCR box sizes as read at 1440p: "DAY 1" = 64x12)
+    for t in [["DAY 1", 64, 12], ["DAY 15", 80, 12], ["DAY1", 64, 12], ["15", 28, 12], ["DAY 6S", 80, 12]
+            , ["DAY 5", 80, 12], ["DAY 155", 80, 12], ["DAY 55", 80, 12], ["DAY 30", 80, 12], ["DAY 75", 80, 12]] {
+        v := FixDigits(StrReplace(RegExReplace(t[1], "i)DAY"), " "))
+        why := StartDayDoubt({text: t[1], w: t[2], h: t[3]}, v)
+        FileAppend(Format("start day '{}' {}x{} -> {}: {}`n", t[1], t[2], t[3], v, why = "" ? "ok" : why), "*")
+    }
     ; session: save, wipe, carry on
     global running, upgrades, liveMsgId
     running := true, upgrades := 7, liveMsgId := "1234567890", sessionProblems["x: not found"] := 2
@@ -5272,6 +5381,7 @@ UpgradeSkillBody(name, p, target) {
 ; `btn` moves with it.
 TryBuy(&btn, info, rebBefore, &after, p := "") {
     sc := TraceScope("TryBuy", "button " btn.x "," btn.y "  before: " InfoStr(info))
+    sums := LvSums(btn), at := btn
     DoubleClickAt(btn.x, btn.y)
     Sleep 300
     loop 3 {
@@ -5283,6 +5393,11 @@ TryBuy(&btn, info, rebBefore, &after, p := "") {
         Trace("look " A_Index ": " InfoStr(after))
         if !after
             return sc.Out("popup gone", false)
+        ; Right after a buy the LV box can read as garbage, and then nothing else
+        ; here proves the buy (11/28: "can't afford Mobile Bank level 1 (tried
+        ; twice)", then "upgraded to level 3"): did the box itself change?
+        if after.lv = "" && btn == at && (why := LvBoxChanged(btn, sums)) != ""
+            return sc.Out("bought: " why, true)
         if after.lv != "" && info.lv != "" {
             if after.lv > info.lv
                 return sc.Out("bought: LV " info.lv " -> " after.lv, true)
@@ -5297,6 +5412,30 @@ TryBuy(&btn, info, rebBefore, &after, p := "") {
         Sleep 400
     }
     return sc.Out("no change seen in 3 looks", false)
+}
+
+; Pixel checksums of a skill popup's "LV a/b" box (where ReadSkillPopup reads it)
+; and of a plain stretch of its teal title bar, as a control: ["", ""] if the
+; helper didn't answer.
+LvSums(btn) {
+    s := StrSplit(Trim(Helper("sum", btn.x + 45, btn.y - 174, 110, 22, btn.x + 100, btn.y - 203, 50, 12), " `r`n"), " ")
+    return s.Length = 2 ? s : ["", ""]
+}
+
+; Why the LV box counts as changed since `before` (LvSums), or "". A tint over
+; the whole screen (the red rebirth flash) changes the title bar too: not a buy.
+; The new picture must also hold for 300 ms: a flicker that goes back isn't one.
+LvBoxChanged(btn, before) {
+    if before[1] = ""
+        return ""
+    s1 := LvSums(btn)
+    if s1[1] = "" || s1[1] = before[1] || s1[2] != before[2]
+        return ""
+    Sleep 300
+    s2 := LvSums(btn)
+    if s2[1] != s1[1] || s2[2] != before[2]
+        return ""
+    return "LV box changed (checksum " before[1] " -> " s1[1] ", unreadable as text)"
 }
 
 ; Logs `msg` unless it's what was last logged about `topic` (no repeats every pass).
