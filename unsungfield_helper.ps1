@@ -288,7 +288,9 @@ public static class UfNodes {
     }
     static bool Cyan(int r, int g, int b) {
         if (Math.Abs(r-118) <= 40 && Math.Abs(g-218) <= 35 && Math.Abs(b-239) <= 30) return true;
-        return r >= 60 && r <= 170 && g >= 235 && b >= 235;                                    // (HDR)
+        if (r >= 60 && r <= 170 && g >= 235 && b >= 235) return true;                           // (HDR, washed out)
+        // (HDR read through the HDR capture: Auto HDR's more saturated 4BE9FF)
+        return r >= 0x3C && r <= 0xAA && g >= 0xC0 && b >= 0xD8 && b + 8 >= g && g - r >= 0x40;
     }
     static bool Grey(int r, int g, int b) { return Math.Abs(r-201) <= 20 && Math.Abs(g-197) <= 20 && Math.Abs(b-188) <= 20; }
     // Returns {x, y, w, h, purple, gray} per level box, in bitmap coordinates.
@@ -344,7 +346,9 @@ public static class UfNodes {
             // (not bought: grey - or white, boosted by HDR; a bought skill's white name
             // sits higher up, so white doesn't outweigh its cyan here)
             bool isPurple = purple > aboveFill / 2;     // (the Ascension node: the old rule, its white label not counted)
-            res.Add(new int[] { minx, miny, bw, bh, isPurple ? 1 : 0, (isPurple ? grey : grey + white) > cyan ? 1 : 0 });
+            // (white = not bought only in a washed-out capture, where neither cyan nor grey is left;
+            // otherwise white above the box is the skill's name)
+            res.Add(new int[] { minx, miny, bw, bh, isPurple ? 1 : 0, grey > cyan || !isPurple && grey == 0 && cyan == 0 && white > 0 ? 1 : 0 });
         }
         return res;
     }
