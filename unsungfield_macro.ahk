@@ -1451,10 +1451,7 @@ Start() {
         SetStatus("unsungfield_helper.ps1 is missing - keep it next to this script")
         return
     }
-    if !WinExist(ROBLOX) {
-        SetStatus("Open Roblox first")
-        return
-    }
+    opening := !WinExist(ROBLOX)         ; Roblox isn't open: Tick opens Unsungfield straight away
     if ConvertOldPositions(cfg)          ; old screen-pixel positions, now that Roblox is open
         ShowPositions()
     statusOn := cfg.statusMin > 0 && ValidWebhook(cfg.webhook)
@@ -1479,6 +1476,8 @@ Start() {
     nextStatus := A_TickCount + cfg.statusMin * 60000
     ignoreInputBefore := A_TickCount, userHold := false    ; (pressing F1 isn't "using the PC")
     rl := NewRelaunch()
+    if opening    ; (no minute's wait, no "Roblox closed" alert: you asked for it to be opened)
+        rl.gone := A_TickCount - 60000, rl.active := true, rl.fromStart := true
     KeepAwake(true)
     resumed := ResumeSession()           ; restarted within 10 min: same session
     TraceHeader(resumed ? "STARTED AGAIN (same session)" : "STARTED")
@@ -1486,9 +1485,12 @@ Start() {
     ShowCounts()
     UpdateButtons()
     Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
-    SetStatus("Running")
+    if opening
+        Log("Roblox isn't open - opening Unsungfield")
+    SetStatus(opening ? "Opening Unsungfield" : "Running")
     ShowDash()
-    WinActivate(ROBLOX)
+    if WinExist(ROBLOX)
+        WinActivate(ROBLOX)
     SetTimer(Tick, -300)
 }
 
@@ -1777,7 +1779,7 @@ Tick() {
         SetStatus(cfg.autoRejoin ? "Roblox isn't open" : "Roblox isn't open - waiting")
         acting := true
         try {
-            CheckAlerts(true)
+            CheckAlerts(!rl.fromStart)
             RelaunchStep()
         } finally acting := false
         SetTimer(Tick, -2000)
@@ -2126,11 +2128,12 @@ ClickLeave(l) {
 ; new room. Up to RELAUNCH_TRIES tries, 5 minutes apart; a rejoin that gets back
 ; into the game starts the count over.
 
-NewRelaunch() => ({gone: 0, home: 0, tries: 0, next: 0, launchedAt: 0, active: false, why: "", gaveUp: false})
+NewRelaunch() => ({gone: 0, home: 0, tries: 0, next: 0, launchedAt: 0, active: false, why: "", gaveUp: false, fromStart: false})
 
+; (fromStart: F1 with Roblox closed - opened whatever the switch says.)
 RelaunchStep() {
     global rl
-    if !cfg.autoRejoin
+    if !cfg.autoRejoin && !rl.fromStart
         return
     now := A_TickCount
     if !rl.gone {
@@ -2154,8 +2157,12 @@ RelaunchStep() {
         return
     }
     rl.tries++, rl.next := now + 300000, rl.launchedAt := now, rl.active := true
-    Problem(Format("relaunching Roblox (try {} of {})", rl.tries, RELAUNCH_TRIES))
-    SetStatus(Format("Relaunching Roblox (try {} of {})", rl.tries, RELAUNCH_TRIES))
+    what := Format("{} (try {} of {})", rl.fromStart ? "opening Unsungfield" : "relaunching Roblox", rl.tries, RELAUNCH_TRIES)
+    if rl.fromStart && rl.tries = 1
+        Log(what)                        ; (asked for, not a problem)
+    else
+        Problem(what)
+    SetStatus(StrUpper(SubStr(what, 1, 1)) SubStr(what, 2))
     try Run(GAME_LINK)
     catch as e
         Problem("relaunch: couldn't open the game's link: " e.Message)
@@ -2165,7 +2172,7 @@ RelaunchStep() {
 RobloxBack() {
     global rl
     Log("Roblox is open again" (rl.launchedAt ? Format(" ({} after the relaunch)", FmtDuration((A_TickCount - rl.launchedAt) / 1000)) : ""))
-    rl.gone := 0
+    rl.gone := 0, rl.fromStart := false
     if rl.active && cfg.autoRejoin && !rj.on
         StartRejoin("Roblox was relaunched", 20000)     ; the game takes a while to load
 }
