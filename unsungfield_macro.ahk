@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.11.2"
+VERSION    := "1.11.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -5932,7 +5932,7 @@ FitTree(nodes) {
             continue
         }
         fitCount := more.Length
-        PressKey("=")                    ; (it showed nothing new: back to where it was)
+        ZoomIn()                         ; (it showed nothing new: back to where it was)
         Sleep 400
         nodes := ScanTree()
         Log(Format("zoomed back in: zooming out showed nothing new ({} skills on screen)", nodes.Length))
@@ -5940,11 +5940,12 @@ FitTree(nodes) {
     }
     if out || nodes.Length = inStopped
         return nodes
-    loop 4 {
+    tries := 0
+    loop 6 {
         b := SmallestBox(nodes)
         if !nodes.Length || aborting || b >= 50 || NearEdge(nodes)     ; (60 px wide is the usual size)
             break
-        PressKey("=")
+        way := ZoomIn()
         Sleep 400
         more := ScanTree()
         treeMap := Map(), btnOff.Clear()
@@ -5957,14 +5958,49 @@ FitTree(nodes) {
             break
         }
         if SmallestBox(more) <= b {
-            nodes := more, inStopped := nodes.Length
-            Log("zoom in: '=' didn't make the tree any bigger (level boxes " b " px wide) - leaving it")
+            nodes := more
+            ; that way did nothing: the next one (= / + key, numpad +, scroll wheel), each once
+            if ++tries < ZoomWays().Length && ZoomIn(true) != way {
+                Log("zoom in: " way " didn't make the tree any bigger - trying " ZoomIn("which"))
+                continue
+            }
+            inStopped := nodes.Length
+            Log("zoom in: none of " ZoomWaysText() " made the tree any bigger (level boxes " b " px wide) - leaving it")
             break
         }
-        Log(Format("zoomed in: level boxes {} -> {} px wide ({} skills on screen)", b, SmallestBox(more), more.Length))
+        Log(Format("zoomed in with {}: level boxes {} -> {} px wide ({} skills on screen)", way, b, SmallestBox(more), more.Length))
         nodes := more
     }
     return nodes
+}
+
+; Zooming in on the tree (the "+" key: user 11/29; the scroll wheel does it too).
+; Roblox sees the main keyboard's +/= key as "=", so that first; if it ever does
+; nothing, the numpad +, then the wheel over the middle of the tree. The one that
+; worked is used from then on. ZoomIn() zooms and returns which way it used;
+; ZoomIn(true) moves on to the next way; ZoomIn("which") names the current one.
+ZoomWays() => ["=", "NumpadAdd", "WheelUp"]
+ZoomWaysText() => "the +/= key, numpad + or the scroll wheel"
+ZoomIn(arg := "") {
+    static i := 1
+    if arg = true {
+        i := Mod(i, ZoomWays().Length) + 1
+        return ZoomWays()[i]
+    }
+    way := ZoomWays()[i]
+    if arg = "which"
+        return way
+    if way = "WheelUp" {
+        if Area(NODE_AREA, &x, &y, &w, &h) {
+            MouseMove x + w // 2, y + h // 2, 0
+            Nudge()
+        }
+        if cfg.trace
+            Trace("WHEEL up  from " Caller())
+        Send "{WheelUp}"
+    } else
+        PressKey(way)
+    return way
 }
 
 SmallestBox(nodes) {
