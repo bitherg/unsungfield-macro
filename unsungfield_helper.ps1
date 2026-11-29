@@ -999,7 +999,12 @@ public static class UfHotbar {
 # the slot's centre; state 1 = equipped, 0 = not, -1 = unsure).
 function Read-Hotbar($src, [int]$ox, [int]$oy, [int]$row) {
     $boxes = [UfHotbar]::Find($src, $row); $boosted = $false
-    if ($boxes.Count -eq 0) { $boxes = [UfHotbar]::FindBoosted($src, $row); $boosted = $true }    # (Auto HDR's brightened frames)
+    if ($boxes.Count -lt 3) {
+        # (brightened frames - Auto HDR or the daytime look - or Find stopped after one
+        # stray box: whichever sees more slots)
+        $b2 = [UfHotbar]::FindBoosted($src, $row)
+        if ($b2.Count -gt $boxes.Count) { $boxes = $b2; $boosted = $true }
+    }
     if ($boxes.Count -eq 0) { return }
     $top = $boxes[0][2]; $bot = $boxes[0][3]; $h = $bot - $top
     $sx = $boxes[0][0]; $sw = $boxes[$boxes.Count - 1][1] - $sx
