@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6.8"
+VERSION    := "1.6.9"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -5343,9 +5343,15 @@ DebugShot(reason) {
 
 ; The popup's button (green "Upgrade" or grey "MAXED") under a teal title bar.
 ; Checked left of the button text, and the title bar 197 px above.
-SkillButtonShown(b) {
-    c := PopupPixels(b)
-    return PopupButtonKind(c[1]) != "" && TealTitle(c)
+SkillButtonShown(b) => SkillPopupKind(PopupPixels(b)) != ""
+
+; "green" / "gray" when PopupPixels show an open skill popup, else "". A white
+; button (the grey one in the daytime look) is also what empty sky looks like, and
+; a bought skill's cyan passes for the title's teal: then both title spots must be teal.
+SkillPopupKind(c) {
+    if (k := ButtonKind(c[1])) != ""
+        return TealTitle(c) ? k : ""
+    return PopupButtonKind(c[1]) = "gray" && IsTeal(c[2]) && IsTeal(c[3]) ? "gray" : ""
 }
 
 ; The teal title bar 197 px above the button, checked on its right side (the
@@ -5447,8 +5453,8 @@ FindSkillPopup(p) {
 ReadSkillPopup(btn, quick := false) {
     info := {name: "", now: "", maxed: false, need: false, lv: "", max: "", cost: ""}
     pc := PopupPixels(btn)
-    kind := PopupButtonKind(pc[1])
-    if kind = "" || !TealTitle(pc) {
+    kind := SkillPopupKind(pc)
+    if kind = "" {
         if cfg.trace
             Trace(Format("ReadSkillPopup {},{}: no popup (button pixel {} = {}, title pixels {} / {}, want teal {})", btn.x, btn.y
                 , Hex(pc[1]), kind = "" ? "neither green nor grey" : kind, Hex(pc[2]), Hex(pc[3]), Hex(POPUP_TEAL)))
