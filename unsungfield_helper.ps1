@@ -453,17 +453,21 @@ public static class UfNodes {
             int bw = maxx - minx + 1, bh = maxy - miny + 1;
             if (bw < 18 || bh < 7 || bw < bh * 1.8 || bw > 140) continue;
             if (n < bw * bh * 0.6) continue;
+            // The hexagon's fill just above the box, at distances that grow with the
+            // box (6 / 10 / 14 px for a 19 px tall one, as measured): zoomed far out,
+            // fixed distances landed in a big dark label ("Midas", "Overclock") and
+            // those skills were missed (11/29 17:03, boxes 37x12).
             int above = 0, aboveFill = 0, purple = 0, cyan = 0, grey = 0, white = 0;
             for (int t = 0; t <= 8; t++) {
                 int sx = minx + bw * t / 8;
-                for (int dy = 6; dy <= 14; dy += 4) {
-                    int sy = miny - dy; if (sy < 0) continue; above++;
+                foreach (double share in new[] { 0.32, 0.53, 0.74 }) {
+                    int sy = miny - Math.Max(2, (int)Math.Round(bh * share)); if (sy < 0) continue; above++;
                     byte f = fill[sy*W+sx]; if (f > 0) aboveFill++; if (f == 2) purple++; if (f == 1) cyan++; if (f == 4) grey++; if (f == 3) white++;
                 }
             }
             if (above == 0 || aboveFill < above * 0.5) continue;
-            int sideFill = 0;
-            foreach (int sx in new[] { minx - 4, maxx + 4 }) {
+            int sideFill = 0, side = Math.Max(3, (int)Math.Round(bh * 0.21));      // (4 px at 19 px tall)
+            foreach (int sx in new[] { minx - side, maxx + side }) {
                 if (sx < 0 || sx >= W) continue;
                 if (fill[(miny + bh/2)*W + sx] > 0) sideFill++;
             }
