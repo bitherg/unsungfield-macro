@@ -938,8 +938,11 @@ public static class UfHotbar {
         if (!boosted) { int k = Cls(c); return k == 1 || k == 2 ? k : 0; }
         return Wh(c) ? 1 : Gr(c) ? 2 : 0;
     }
-    // Two readings of the same slot: a clear one wins over "can't tell", a clash is "can't tell".
-    static int Agree(int a, int b) { return b == -1 ? a : a == -1 ? b : a == b ? a : -1; }
+    // The side edges' reading a, checked by the bevel's b: a clash is "can't tell".
+    // Only ever more careful: the bevel alone never decides (no SDR shot of an
+    // equipped slot to prove it on yet, and a wrong "not equipped" means the macro
+    // presses the key and puts the weapon away).
+    static int Agree(int a, int b) { return b == -1 || a == b ? a : -1; }
     // Under Windows Auto HDR the game comes out brightened: the grey line and the
     // light frame turn white, the dark frame grey (BBB6AA). A boundary between two
     // slots then reads white | grey 2-4 | white 3-5; the equipped slot's frame is

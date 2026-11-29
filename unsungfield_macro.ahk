@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.7"
+VERSION    := "1.7.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -2093,7 +2093,20 @@ ScreenCheck() {
         return
     sc := TraceScope("ScreenCheck", first ? "just started: looking for the game's menus"
         : "rebirths stopped " (now - since) // 1000 " s ago: looking for the game's menus")
-    p := MenuPlan(MenuLines("light"), NewRejoin())
+    lines := MenuLines("light")
+    p := MenuPlan(lines, NewRejoin())
+    ; The tech tree opens over the title screen too (with only SKILLS / TECH), and
+    ; then hides its buttons: on 11/29 a kick to the title at 10:00 went unseen
+    ; for 8 minutes while the macro clicked for a missing ASCENSION tab. Close
+    ; the tree and look again. (Only the tree on its SKILLS page with no ASCENSION
+    ; tab: in the game the macro keeps ASCENSION picked, and rebirths at the 2500
+    ; cap would otherwise close it every 30 s.)
+    if p.kind = "" && MLine(lines, "i)^SKILLS$") && MLine(lines, "i)^TECH$") && !MLine(lines, "i)^ASCENSION$")
+        && MLine(lines, "i)reset\s*skills") {
+        Trace("the tech tree is open over whatever is under it: closing it to look")
+        if CloseTree()
+            p := MenuPlan(MenuLines("light"), NewRejoin())
+    }
     if p.kind = ""
         return sc.Ret("not in the menus")
     StartRejoin("the game's " p.kind " screen is showing", 0)
@@ -3778,8 +3791,15 @@ LocatePopup(nx := "", ny := "") {
     ; match must sit on the popup's grey bar under its purple title, and never
     ; in the chat's corner.
     sc := TraceScope("LocatePopup", nx = "" ? "" : "node at " nx "," ny)
-    best := ""
+    best := "", titles := []
     for l in Ocr(cx, cy, cw, ch, "light", 1) {
+        ; The popup's own title ("Ascension", white on purple) reads well, also when
+        ; the green RE-ASCEND button's words don't: the button's centre is a fixed
+        ; 153 px right of the title's start and 198 px below it (checked on every
+        ; saved popup, HDR and not, wherever the popup sat). The panel at the top
+        ; right has the same title: PopupShown rules it out.
+        if RegExMatch(l.text, "i)^\W*Ascension\W*$") && !InChat(l.x, l.y)
+            titles.Push({x: l.x + 153, y: l.y + l.h // 2 + 198})
         ; (or "Need 1325 rebirths" while you can't ascend yet - the popup can open
         ; above the node then, so "205 px under the click" below misses it)
         ; (or the green "RE-ASCEND" once you can: the description's "RE-ASCEND
@@ -3794,6 +3814,11 @@ LocatePopup(nx := "", ny := "") {
     }
     if best
         return sc.Ret(best)
+    for b in titles
+        if PopupShown(b) {
+            Trace("button found from the popup's title at " b.x "," b.y)
+            return sc.Ret(b)
+        }
     ; Text not recognised (it may change once you can ascend): the button
     ; is the bar about 205 px under the click.
     if nx = ""
