@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.4.1"
+VERSION    := "1.4.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -252,7 +252,9 @@ if A_Args.Length && A_Args[1] = "/test" {
 }
 ; `/menutest a.png b.png ...` prints what the rejoin would click on each screenshot, in order.
 if A_Args.Length && A_Args[1] = "/menutest" {
-    RunMenuTest()
+    try RunMenuTest()
+    catch as e                           ; (printed, not a dialog nobody may be there to close)
+        FileAppend(Format("ERROR {}: {} (line {}, {})`n{}`n", Type(e), e.Message, e.Line, e.What, e.Stack), "*")
     ExitApp()
 }
 
@@ -2233,7 +2235,7 @@ AwayStep(lg) {
 BackFromHome() {
     global rl
     Log("in the game again" (rl.launchedAt ? Format(" ({} after opening it)", FmtDuration((A_TickCount - rl.launchedAt) / 1000)) : ""))
-    rl.home := 0
+    rl.home := 0, rl.launchedAt := 0     ; (a window that goes later = to the tray, not "starting")
     if cfg.autoRejoin && !rj.on
         StartRejoin("joined from the Roblox home page", 20000)
 }
@@ -2408,7 +2410,32 @@ RobloxLogScan(st, text) {
 ; same step again. MenuPlan decides, RejoinStep clicks.
 
 NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phaseMiss: 0, loaded: false
-    , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay, dcSince: 0})
+    , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
+    , codeOk: false})
+
+; A lobby tab's button is the picked one: blue (3C4DA2) on both sides of its
+; text, where the others are white.
+TabPicked(t, px := "") {
+    s := ""
+    for x in [t.x1, t.x2] {
+        c := Integer(px ? px(x, t.y) : PixelGetColor(x, t.y)), r := c >> 16 & 0xFF, b := c & 0xFF
+        s .= Format(" {:06X}", c)
+        if !(b - r >= 60 && r < 140)
+            return (Trace("tab colours at y " t.y ":" s " - not picked"), false)
+    }
+    Trace("tab colours at y " t.y ":" s " - picked")
+    return true
+}
+
+; The colour (0xRRGGBB) at x,y of a picture file, for /menutest.
+FilePixel(file, x, y) {
+    hbm := LoadPicture(file)
+    hdc := DllCall("CreateCompatibleDC", "ptr", 0, "ptr")
+    old := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
+    c := DllCall("GetPixel", "ptr", hdc, "int", x, "int", y, "uint")        ; (0xBBGGRR)
+    DllCall("SelectObject", "ptr", hdc, "ptr", old), DllCall("DeleteDC", "ptr", hdc), DllCall("DeleteObject", "ptr", hbm)
+    return (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF
+}
 
 ; The game's own mouse lock (toggled with Ctrl, like Roblox's shift-lock) holds
 ; the cursor in the middle of the window: no click reaches a button and the
@@ -2563,6 +2590,12 @@ RejoinStep() {
         rj.next := now + 1500 + slow
         return sc.Ret("not green")
     }
+    if p.HasOwnProp("ifPicked") && TabPicked(p.ifPicked) {
+        rj.codeOk := true
+        Log("rejoin: lobby - " p.what " is already picked")
+        rj.next := now + 200
+        return sc.Ret(p.what " already picked")
+    }
     if p.kind = "disconnected" {
         rj.dcSince := rj.dcSince ? rj.dcSince : now
         if now - rj.dcSince > 300000 {
@@ -2679,9 +2712,16 @@ MenuPlan(lines, st) {
         x0 := t ? t.x - 40 : 0           ; the lobby panel (the title's server box is left of it)
         inPanel := (l) => l.x >= x0
         P(re) => MLine(lines, re, inPanel)
-        if !P("i)private\s*ro|room\s*code") {        ; the server type's description
-            if (b := P("i)^CODE\s*ONLY$"))
-                return Act("lobby", MidX(b), MidY(b), "CODE ONLY")
+        ; The server type's description says CODE ONLY is picked - but it's pale
+        ; grey on white and OCR often misses it, so RejoinStep also looks at the
+        ; button itself (blue = picked) before clicking it (st.codeOk).
+        if !st.codeOk && !P("i)private\s*ro|room\s*code") {
+            if (b := P("i)^CODE\s*ONLY$")) {
+                a := Act("lobby", MidX(b), MidY(b), "CODE ONLY")
+                m := Max(4, Round(b.h * 0.6))     ; (8 px at 1440p; the button's edge is ~20 px out)
+                a.ifPicked := {x1: b.x - m, x2: b.x + b.w + m, y: MidY(b)}
+                return a
+            }
             return Act("lobby", "", "", "can't see CODE ONLY")
         }
         sd := P("i)^START\s*DAY$"), chg := P("i)^CHANGE$")
@@ -4125,7 +4165,7 @@ RunMenuTest() {
             p := MenuPlan(lines := MenuLines(), st)
             out .= Format("live ({} lines read): {} -> {}{}   [phase '{}' loaded {}]`n", lines.Length
                 , p.kind = "" ? "(not a menu)" : p.kind
-                , p.x = "" ? "wait (" p.what ")" : "click " p.what " at " p.x "," p.y, p.green ? " if green" : ""
+                , p.x = "" ? "wait (" p.what ")" : "click " p.what " at " p.x "," p.y, p.green ? " if green" : p.HasOwnProp("ifPicked") ? " unless picked (blue)" : ""
                 , st.phase, st.loaded)
             continue
         }
@@ -4139,10 +4179,20 @@ RunMenuTest() {
                 lines.Push(l)
             }
         }
-        p := MenuPlan(lines, st)
         SplitPath(f, &name)
+        loop 2 {
+            p := MenuPlan(lines, st)
+            ; A tab that may already be picked: its colour, read off the picture
+            ; (as RejoinStep reads it off the screen), and if so the next step.
+            if A_Index = 1 && p.HasOwnProp("ifPicked") && TabPicked(p.ifPicked, FilePixel.Bind(String(f))) {
+                st.codeOk := true
+                out .= name ": " p.kind " -> " p.what " is already picked (blue)`n"
+                continue
+            }
+            break
+        }
         out .= Format("{}: {} -> {}{}   [phase '{}' loaded {}]`n", name, p.kind = "" ? "(not a menu)" : p.kind
-            , p.x = "" ? "wait (" p.what ")" : "click " p.what " at " p.x "," p.y, p.green ? " if green" : ""
+            , p.x = "" ? "wait (" p.what ")" : "click " p.what " at " p.x "," p.y, p.green ? " if green" : p.HasOwnProp("ifPicked") ? " unless picked (blue)" : ""
             , st.phase, st.loaded)
     }
     try FileDelete(tmp)
