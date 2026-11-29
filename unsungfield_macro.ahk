@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6.3"
+VERSION    := "1.6.4"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -3632,7 +3632,7 @@ FindNodeBody() {
 ; pink): the helper's node finder knows it by its level box ("ASC 52") with the
 ; node's colour above it. The node's middle is ~2.4 box heights above the box's
 ; (2.3 boosted, 2.7 not, measured at two zooms).
-NodeFromBoxes(x, y, w, h) {
+NodeFromBoxes(x, y, w, h, retried := false) {
     for line in StrSplit(Helper("nodes", x, y, w, h), "`n", "`r") {
         f := StrSplit(line, "|")
         if f.Length >= 6 && f[5] = "1" {
@@ -3641,6 +3641,17 @@ NodeFromBoxes(x, y, w, h) {
             Trace(Format("Ascension node from its level box at {},{} ({}x{}): {},{}", f[1], f[2], f[3], bh, n.x, n.y))
             return n
         }
+    }
+    ; Roblox draws its own cursor, and after clicking the node it sits right on the
+    ; node's level box: move it off the tree (empty space left of the panels) and
+    ; look once more.
+    MouseGetPos(&mx, &my)
+    if !retried && mx >= x && mx < x + w && my >= y && my < y + h && Client(&cx, &cy, &cw, &ch) {
+        Trace(Format("no Ascension level box - the cursor is over the tree ({},{}): moving it off and looking again", mx, my))
+        MouseMove cx + Round(cw * 0.08), cy + Round(ch * 0.45), 0
+        Nudge()
+        Sleep 150
+        return NodeFromBoxes(x, y, w, h, true)
     }
     Trace("no Ascension level box either")
     return ""
