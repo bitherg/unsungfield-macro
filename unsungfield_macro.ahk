@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6.4"
+VERSION    := "1.6.5"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -3700,15 +3700,21 @@ InChat(x, y) {
 ; bar. Unbought skills are the same grey, so check the bar's width (well past
 ; its text on both sides) and the purple title, not just one grey pixel.
 ; (ButtonKind, not one exact grey: the bar darkens while the mouse is on it.)
+; (In the game's daytime look the grey bar comes out white: then the bar is checked
+; at 4 points and the title at 2, so a bright sky behind a closed popup can't pass.)
 PopupShown(b) {
-    c := Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198)
+    c := Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198, b.x - 100, b.y, b.x + 100, b.y, b.x + 60, b.y - 198)
     l := c[1], r := c[2], t := c[3]
-    ok := ButtonKind(l) = "gray" && ButtonKind(r) = "gray" && IsPurple(t)
+    if ButtonKind(l) = "gray" && ButtonKind(r) = "gray"
+        ok := IsPurple(t)
+    else
+        ok := PopupButtonKind(l) = "gray" && PopupButtonKind(r) = "gray" && PopupButtonKind(c[4]) = "gray"
+            && PopupButtonKind(c[5]) = "gray" && IsPurple(t) && IsPurple(c[6])
     if !cfg.trace
         return ok
-    Trace(Format("PopupShown {},{}: {}  (bar left {} {}, right {} {}, title {} {})", b.x, b.y, ok ? "yes" : "no"
-        , Hex(l), ButtonKind(l) = "" ? "?" : ButtonKind(l), Hex(r), ButtonKind(r) = "" ? "?" : ButtonKind(r)
-        , Hex(t), IsPurple(t) ? "purple" : "not purple"))
+    Trace(Format("PopupShown {},{}: {}  (bar left {} {}, right {} {}, title {} {} / {})", b.x, b.y, ok ? "yes" : "no"
+        , Hex(l), PopupButtonKind(l) = "" ? "?" : PopupButtonKind(l), Hex(r), PopupButtonKind(r) = "" ? "?" : PopupButtonKind(r)
+        , Hex(t), IsPurple(t) ? "purple" : "not purple", Hex(c[6])))
     return ok
 }
 
@@ -5320,7 +5326,7 @@ DebugShot(reason) {
 ; Checked left of the button text, and the title bar 197 px above.
 SkillButtonShown(b) {
     c := PopupPixels(b)
-    return ButtonKind(c[1]) != "" && TealTitle(c)
+    return PopupButtonKind(c[1]) != "" && TealTitle(c)
 }
 
 ; The teal title bar 197 px above the button, checked on its right side (the
@@ -5347,7 +5353,15 @@ IsPurple(c) {
         return true
     r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
     return r >= 0x90 && b >= 0xC0 && g + 0x30 <= r && g + 0x40 <= b
-        || r >= 0xE6 && b >= 0xE6 && g >= 0xB0 && g <= 0xE0 && r - g >= 0x18
+        || r >= 0xE6 && b >= 0xE6 && g >= 0x90 && g <= 0xE0 && r - g >= 0x18
+}
+
+; ButtonKind for a popup's button (its title already checked): the game's daytime
+; look (and a washed-out HDR capture) turns the grey button white, so white is grey here.
+PopupButtonKind(c) {
+    if (k := ButtonKind(c)) != ""
+        return k
+    return Min(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) >= 0xE6 ? "gray" : ""
 }
 
 ; What a popup button pixel is: "green" (Upgrade), "gray" (MAXED) or "". Judged
@@ -5413,7 +5427,7 @@ FindSkillPopup(p) {
 ReadSkillPopup(btn, quick := false) {
     info := {name: "", now: "", maxed: false, need: false, lv: "", max: "", cost: ""}
     pc := PopupPixels(btn)
-    kind := ButtonKind(pc[1])
+    kind := PopupButtonKind(pc[1])
     if kind = "" || !TealTitle(pc) {
         if cfg.trace
             Trace(Format("ReadSkillPopup {},{}: no popup (button pixel {} = {}, title pixels {} / {}, want teal {})", btn.x, btn.y

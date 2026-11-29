@@ -284,7 +284,7 @@ public static class UfNodes {
     // of a skill not bought yet white. Both sets are accepted.
     static bool Purple(int r, int g, int b) {
         if (Math.Abs(r-201) <= 40 && Math.Abs(g-115) <= 40 && Math.Abs(b-234) <= 40) return true;
-        return r >= 235 && b >= 235 && g >= 190 && g <= 242 && r - g >= 12 && b - g >= 12;   // (HDR)
+        return r >= 235 && b >= 235 && g >= 150 && g <= 242 && r - g >= 12 && b - g >= 12;   // (HDR / daylight: FFE7FF, FFA9FF)
     }
     static bool Cyan(int r, int g, int b) {
         if (Math.Abs(r-118) <= 40 && Math.Abs(g-218) <= 35 && Math.Abs(b-239) <= 30) return true;
@@ -910,9 +910,11 @@ public static class UfHotbar {
     // one has no grey at all (two slots' width between boundaries: split in two).
     // Used when Find sees no slots. Same output as Find.
     static bool Wh(Color c) { return Math.Min(c.R, Math.Min(c.G, c.B)) >= 228; }
+    // the frame line between the whites: light grey BBB6AA (HDR) or darker 837F77
+    // (the game's own daytime look, HDR off)
     static bool Gr(Color c) {
         int mx = Math.Max(c.R, Math.Max(c.G, c.B)), mn = Math.Min(c.R, Math.Min(c.G, c.B));
-        return mx - mn <= 20 && mx >= 0xB0 && mx <= 0xE2;
+        return mx - mn <= 20 && mx >= 0xB0 && mx <= 0xE2 || mx - mn <= 0x30 && mx >= 0x40 && mx <= 0x9A;
     }
     public static List<int[]> FindBoosted(Bitmap bmp, int y) {
         int W = bmp.Width, H = bmp.Height;
