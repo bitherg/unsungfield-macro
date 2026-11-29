@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.8"
+VERSION    := "1.9"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -140,6 +140,7 @@ SETTINGS := [
     ["pingAlerts",      "Alerts",   "PingOnAlerts",            1,     0, 1,     "pingAlerts"],
     ["autoRejoin",      "Alerts",   "ClickReconnect",          1,     0, 1,     "rejoin"],
     ["rejoinDay",       "Alerts",   "RejoinStartDay",          15,    1, 9999,  "rejoinDay"],
+    ["lowDayRestart",   "Alerts",   "LowDayRestart",           1,     0, 1,     "lowDay"],
     ["key",             "Settings", "TreeKey",                 "k",   "", "",   "key"],
     ["delay",           "Settings", "UiDelayMs",               500,   100, 5000, "delay"],
     ["readSec",         "Settings", "ReadCountsEverySeconds",  10,    2, 600,   "readSec"],
@@ -184,6 +185,10 @@ phaseSince := 0       ; when that phase began (0 = it was already on when first 
 phaseSeen  := 0       ; when the panel last read
 nextPhase  := 0
 phaseLog   := []      ; [tick, "D"/"N"/"E"/"?", day] at each change this run, for the chart
+lowReads   := 0       ; panel reads in a row that gave a day below the start day
+lowDayNext := 0       ; no low-day restart before this tick
+lowDayFloor := 0      ; a restart's new room began on this (low) day: only restart below it
+lowDayCheck := false  ; look at the day the new room starts on, after a low-day restart
 clicks     := 0
 popupBtn   := ""      ; where the popup's button was found last time
 popupOff   := ""      ; {dx, dy} from the node click to the popup's button
@@ -651,6 +656,8 @@ BuildGui() {
     ui.rejoin    := Toggle("Reconnect, relaunch and rejoin", cfg.autoRejoin
         , "Clicks Reconnect; relaunches Roblox if it closes, crashes or freezes; then walks the menus into a new code-only Dawn room.", 2)
     ui.rejoinDay := NumRow("Start day of the new room", cfg.rejoinDay)
+    ui.lowDay    := Toggle("Restart when the day is below that", cfg.lowDayRestart
+        , "In the day (or an eclipse) on a lower day: MAIN MENU, then the same walk into a new room.", 2)
     CardEnd()
 
     ; ---- Advanced
@@ -1486,6 +1493,7 @@ Start() {
     global nextRead, nextStatus, pendingReport, nextUpgrade, upgrades, maxed, levels
     global treeMap, btnOff, layoutMap, popupOpen, upgradeState, fitCount, retries, nextAttack, waitingFor
     global rebGained, lastReb, lastRebAt, pendingReb, rateLog, ascLog, equipPending, phaseLog, nextPhase
+    global lowReads, lowDayNext, lowDayFloor, lowDayCheck
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
     global rj, dcSeen, menuCheckNow, lockCheckNow
@@ -1512,7 +1520,7 @@ Start() {
     treeMap := Map(), btnOff := Map(), layoutMap := Map(), popupOpen := false, upgradeState := "", fitCount := 0
     waitingFor := "", waitCost := "", noted.Clear()
     rebGained := 0, lastReb := "", lastRebAt := 0, pendingReb := "", rateLog := [], ascLog := []
-    phaseLog := [], nextPhase := 0
+    phaseLog := [], nextPhase := 0, lowReads := 0, lowDayNext := 0, lowDayFloor := 0, lowDayCheck := false
     if phase != ""                       ; (the phase read before the start carries on)
         phaseLog.Push([A_TickCount, SubStr(phase, 1, 1), phaseDay])
     equipPending := cfg.equipOnStart
@@ -1956,6 +1964,9 @@ TickBody() {
         TickReports()
         return
     }
+    ; A low day, in the day: off to a new room (the walk runs from the next tick).
+    if running && !paused && upgradeState != "progress" && LowDayStep()
+        return
     if equipPending && !cfg.autoAttack {
         EquipStep()
         if !running || paused
@@ -2522,7 +2533,7 @@ RobloxLogScan(st, text) {
 
 NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phaseMiss: 0, loaded: false
     , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
-    , codeOk: false})
+    , codeOk: false, newRoom: false})     ; newRoom: leave the room we're in (low-day restart), even a private one
 
 ; A lobby tab's button is the picked one: blue (3C4DA2) on both sides of its
 ; text, where the others are white.
@@ -2906,6 +2917,7 @@ MenuPlan(lines, st) {
             }
         }
         st.phase := "", st.loaded := false, st.dayClicks := 0, st.blind := 0, st.dayMiss := 0, st.dayDir := "", st.dayOk := ""
+        st.newRoom := false                  ; (the next title screen is the new room's)
         if (b := P("i)^START\s*GAME$"))
             return Act("lobby", MidX(b), MidY(b), "START GAME (day " (day != "" ? day : "?") ")", 10000)
         if (inv := P("i)INVITE\s*FRIENDS")) && u
@@ -2961,6 +2973,12 @@ MenuPlan(lines, st) {
     for re in ["i)^SERVERS$", "i)^SETTINGS$", "i)^UPDATES$", "i)^STORE$", "i)FEEDBACK"]
         n += F(re) ? 1 : 0
     if sv && n >= 3 {
+        ; Low-day restart: the room we just left is the one to get away from, private
+        ; or not, and the save is loaded (we were in the game): straight to SERVERS.
+        if st.newRoom {
+            st.phase := "public", st.loaded := true      ; (so a deploy screen means BACK)
+            return Act("title", MidX(sv), MidY(sv), "SERVERS (a new room: the day was too low)")
+        }
         s := (st2 := F("i)^SETTINGS$")) ? MidY(st2) - MidY(sv) : sv.h * 5.7   ; button spacing, 80 px at 1440p
         ; The server box ("PUBLIC SERVER  DAY 27" / "PRIVATE ROOM  DAWN"), above PLAY.
         ; It's inside the chat corner, so chat lines count here.
@@ -3573,12 +3591,13 @@ CheckCounts() {
 ; coloured difficulty word only reads now and then. (All 30 debug shots of 11/29,
 ; dimmed by the tree and red-tinted ones too, gave the day and the phase.)
 ReadPhase() {
-    global phase, phaseNote, phaseDay, phaseSince, phaseSeen
+    global phase, phaseNote, phaseDay, phaseSince, phaseSeen, lowReads, lowDayFloor, lowDayCheck
     if !Client(&cx, &cy, &cw, &ch)
         return false
     lines := Ocr(cx + cw * 0.008, cy + ch * 0.326, cw * 0.152, ch * 0.18, "dark", 2)
     res := PhaseFromLines(lines)
     if !res {
+        lowReads := 0
         ; unreadable for 2 minutes (menus, a flash, the panel hidden): unknown from then on
         if phase != "" && A_TickCount - phaseSeen > 120000 {
             Trace("phase: the day panel hasn't read for 2 min - phase unknown")
@@ -3588,6 +3607,19 @@ ReadPhase() {
         return false
     }
     phaseSeen := A_TickCount
+    lowReads := res.day < cfg.rejoinDay ? lowReads + 1 : 0
+    ; The first look after a low-day restart's walk: the day the new room began on.
+    ; Still low (the lobby only goes so far: past 65 is unknown) = don't restart
+    ; again while the day stays at or above it, or it would go round in circles.
+    if lowDayCheck && !rj.on && rj.deployed {
+        lowDayCheck := false
+        lowDayFloor := res.day < cfg.rejoinDay ? res.day : 0
+        if lowDayFloor
+            Problem(Format("low-day restart: the new room began on day {}, still below the start day {} - "
+                . "no more restarts unless the day drops below {}", res.day, cfg.rejoinDay, res.day))
+        else
+            Log(Format("low-day restart: the new room is on day {}", res.day))
+    }
     if res.phase != phase {
         Trace(Format("phase: {} -> {} (day {}{})", phase = "" ? "unknown" : phase, res.phase, res.day, res.note != "" ? ", " res.note : ""))
         phaseSince := phase = "" ? 0 : A_TickCount
@@ -3621,6 +3653,63 @@ PhaseFromLines(lines) {
 }
 
 TitleCase(s) => RegExReplace(s, "(\w+)", "$T1")
+
+; Low-day restart: on a day below the start day (two panel reads in a row agreeing),
+; in the day or an eclipse (MAIN MENU only works then), press MAIN MENU and walk the
+; menus into a new room, the same walk as after a disconnect but leaving even a
+; private room. Never in the middle of buying, and at most once every 10 minutes.
+LowDayStep() {
+    global lowDayNext, lowReads, lowDayCheck, rj
+    if !(cfg.lowDayRestart && cfg.autoRejoin) || rj.on || A_TickCount < lowDayNext
+        || phaseDay = "" || lowReads < 2 || phaseDay >= cfg.rejoinDay
+        || lowDayFloor && phaseDay >= lowDayFloor || A_TickCount - phaseSeen > 30000
+        return false
+    if phase != "Day" && phase != "Eclipse" {
+        SetStatus(Format("Day {} is below the start day {}: waiting for the day to restart", phaseDay, cfg.rejoinDay))
+        return false
+    }
+    sc := TraceScope("LowDayStep", Format("day {} ({}), start day {}", phaseDay, phase, cfg.rejoinDay))
+    lowDayNext := A_TickCount + 120000   ; (a failed try waits 2 minutes)
+    Log(Format("low day: day {} is below the start day {} and it's {} - MAIN MENU, then a new room"
+        , phaseDay, cfg.rejoinDay, phase = "Day" ? "day" : "an eclipse"))
+    SetStatus("Low day: going to the title screen")
+    CloseTree()
+    if !(b := FindMainMenu()) {
+        NoteProblem("lowday", "low-day restart: can't find the MAIN MENU button (top left)")
+        DebugShot("no_main_menu")
+        return sc.Ret(false)
+    }
+    ClickAt(b.x, b.y)
+    loop 12 {
+        Sleep 1000
+        if aborting || !running
+            return sc.Ret(false)
+        if (p := MenuPlan(MenuLines("light"), NewRejoin())).kind != "" {
+            Trace("low day: the " p.kind " screen is up after " A_Index " s")
+            from := phaseDay
+            StartRejoin(Format("low-day restart (day {}, start day {})", from, cfg.rejoinDay), 0)
+            rj.newRoom := true
+            lowReads := 0, lowDayCheck := true
+            lowDayNext := A_TickCount + 600000
+            return sc.Ret(true)
+        }
+    }
+    NoteProblem("lowday", "low-day restart: pressed MAIN MENU but the title screen didn't come up (night after all? chat open?)")
+    DebugShot("main_menu_no_title")
+    return sc.Ret(false)
+}
+
+; The game's MAIN MENU button, top left under Roblox's buttons ({x, y} of its middle).
+; Its grey reads in one OCR mode or the other, depending on what's behind it.
+FindMainMenu() {
+    if !Client(&cx, &cy, &cw, &ch)
+        return ""
+    for mode in ["light", "dark"]
+        for l in Ocr(cx, cy, cw * 0.15, ch * 0.12, mode, 2)
+            if RegExMatch(l.text, "i)^\W*MAIN\s*MENU\W*$")
+                return {x: MidX(l), y: MidY(l)}
+    return ""
+}
 
 ; A change of phase or day, for the chart (only while running, never twice the same).
 PhaseMark(code, day) {
@@ -4821,6 +4910,14 @@ RunSelfTest() {
               , [Ln("Leave", 620), Ln("Are you sure?", 540)]] {
         pl := MenuPlan(box, NewRejoin())
         FileAppend(Format("box {}: {} -> {}`n", A_Index, pl.kind = "" ? "(not a menu)" : pl.kind, pl.x = "" ? "wait" : pl.what " at " pl.x "," pl.y), "*")
+    }
+    ; the title screen of a private room: a normal rejoin plays on in it, a low-day restart leaves it
+    title := [Ln("PRIVATE ROOM DAWN", 480), Ln("PLAY", 620), Ln("SERVERS", 700), Ln("SETTINGS", 780)
+            , Ln("UPDATES", 860), Ln("STORE", 940), Ln("FEEDBACK", 1020)]
+    for nr in [false, true] {
+        st := NewRejoin(), st.newRoom := nr
+        pl := MenuPlan(title, st)
+        FileAppend(Format("private title, new room {}: {} -> {}`n", nr, pl.kind, pl.what), "*")
     }
     ; weapon names as OCR reads them under the hotbar slots
     for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
