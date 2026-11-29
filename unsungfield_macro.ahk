@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.9.3"
+VERSION    := "1.9.4"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -38,20 +38,38 @@ GAME_LINK  := "roblox://experiences/start?placeId=94376490993311"
 GAME_PLACE := "94376490993311"
 RELAUNCH_TRIES := 5
 ROBLOX_LOGS := EnvGet("LOCALAPPDATA") "\Roblox\logs"
-INI        := A_ScriptDir "\unsungfield_macro.ini"
-LOG_FILE   := A_ScriptDir "\unsungfield_macro.log"
 HELPER_PS1 := A_ScriptDir "\unsungfield_helper.ps1"
+; Everything the macro writes (settings, logs, history, screenshots) lives in data\,
+; so the folder itself shows just the macro, its helper and the readme.
+DATA_DIR   := A_ScriptDir "\data"
+INI        := DATA_DIR "\unsungfield_macro.ini"
+LOG_FILE   := DATA_DIR "\unsungfield_macro.log"
 WORK_DIR   := A_Temp "\unsungfield_macro"
 REQ_FILE   := WORK_DIR "\req.txt"
 OUT_FILE   := WORK_DIR "\out.txt"
-SESSION_FILE := A_ScriptDir "\unsungfield_session.txt"
-HISTORY_FILE := A_ScriptDir "\unsungfield_history.csv"
-LOG_DIR    := A_ScriptDir "\logs"
+SESSION_FILE := DATA_DIR "\unsungfield_session.txt"
+HISTORY_FILE := DATA_DIR "\unsungfield_history.csv"
+LOG_DIR    := DATA_DIR "\logs"
+DEBUG_DIR  := DATA_DIR "\debug"
 ; The detailed debug log (Settings > "Detailed debug log"): every decision, click,
 ; key, pixel check and helper request, with millisecond times. Safe to share:
 ; webhook tokens and the Discord user ID are blanked out.
-TRACE_FILE := A_ScriptDir "\unsungfield_trace.log"
-TRACE_OLD  := A_ScriptDir "\unsungfield_trace.old.log"   ; the previous 20 MB
+TRACE_FILE := DATA_DIR "\unsungfield_trace.log"
+TRACE_OLD  := DATA_DIR "\unsungfield_trace.old.log"   ; the previous 20 MB
+MoveToDataDir()
+
+; Up to v1.9.3 these sat next to the script: moved into data\ on the first start
+; (never overwriting one that's already there).
+MoveToDataDir() {
+    DirCreate(DATA_DIR)
+    for name in ["unsungfield_macro.ini", "unsungfield_macro.log", "unsungfield_session.txt", "unsungfield_history.csv"
+               , "unsungfield_trace.log", "unsungfield_trace.old.log"]
+        if FileExist(A_ScriptDir "\" name) && !FileExist(DATA_DIR "\" name)
+            try FileMove(A_ScriptDir "\" name, DATA_DIR "\" name)
+    for name in ["logs", "debug", "screens_keep"]
+        if DirExist(A_ScriptDir "\" name) && !DirExist(DATA_DIR "\" name)
+            try DirMove(A_ScriptDir "\" name, DATA_DIR "\" name)
+}
 
 ; Colours sampled from the game (RGB).
 GREEN_TAB   := 0x3FA058   ; the selected tab at the bottom of the tech tree
@@ -5930,7 +5948,7 @@ DebugShot(reason) {
     if !Client(&cx, &cy, &cw, &ch)
         return
     lastShot[reason] := A_TickCount
-    dir := A_ScriptDir "\debug"
+    dir := DEBUG_DIR
     DirCreate(dir)
     files := []
     loop files dir "\*.png"
@@ -5946,7 +5964,7 @@ DebugShot(reason) {
     }
     file := dir "\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"
     if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1 {
-        global lastDebug := "debug\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"    ; (named in the next status update)
+        global lastDebug := "data\debug\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"    ; (named in the next status update)
         Log("  saved " lastDebug)
     }
 }
