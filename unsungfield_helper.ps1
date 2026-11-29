@@ -88,6 +88,12 @@ if ($Bot) {
         @{ name = "newroom";      description = "Leave this room: MAIN MENU, then a new room at the start day" },
         @{ name = "reloadroblox"; description = "Close Roblox and relaunch it into a new room" })
 
+    # Discord's own reason for a refused request ("Missing Access (code 50001)"), else the HTTP error.
+    function Get-DiscordError($err) {
+        $msg = $err.Exception.Message
+        try { if ($err.ErrorDetails -and $err.ErrorDetails.Message) { $j = $err.ErrorDetails.Message | ConvertFrom-Json; if ($j.message) { $msg = "$($j.message) (code $($j.code))" } } } catch { }
+        $msg
+    }
     function Send-Gateway($ws, $obj) {
         $b = [Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 6 -Compress))
         [void]$ws.SendAsync([ArraySegment[byte]]::new($b), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
@@ -159,12 +165,18 @@ if ($Bot) {
             elseif ($m.op -eq 7 -or $m.op -eq 9) { break }                     # reconnect / session gone: start over
             elseif ($m.op -eq 0 -and $m.t -eq "READY") {
                 $appId = [string]$m.d.application.id; $name = [string]$m.d.user.username
-                $note = ""
-                try {                                                            # the slash commands, in the channel's server
-                    $guild = (Invoke-RestMethod -Uri "$api/channels/$Channel" -Headers $auth).guild_id
-                    $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $slash -Depth 4 -Compress))
-                    Invoke-RestMethod -Method Put -Uri "$api/applications/$appId/guilds/$guild/commands" -Headers $auth -ContentType "application/json; charset=utf-8" -Body $body | Out-Null
-                } catch { $note = "; slash commands not set up (invite the bot with the applications.commands scope): " + $_.Exception.Message }
+                $note = ""; $guild = $null
+                # Two different 403s (11/29: one message for both hid which): the channel
+                # (the bot can't see it, so it can't post either), or the slash commands
+                # (invited without that scope: the buttons still work).
+                try { $guild = (Invoke-RestMethod -Uri "$api/channels/$Channel" -Headers $auth).guild_id }
+                catch { $note = " - but it CAN'T SEE the channel $Channel (" + (Get-DiscordError $_) + "): check the channel ID, and that the bot is in that server and allowed to view and post in that channel" }
+                if ($guild) {
+                    try {
+                        $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $slash -Depth 4 -Compress))
+                        Invoke-RestMethod -Method Put -Uri "$api/applications/$appId/guilds/$guild/commands" -Headers $auth -ContentType "application/json; charset=utf-8" -Body $body | Out-Null
+                    } catch { $note = "; the channel is fine, but the /commands aren't set up (" + (Get-DiscordError $_) + "): open the macro's invite link again (it adds them). The buttons work without them." }
+                }
                 Set-BotState ("connected as $name" + $note)
             }
             elseif ($m.op -eq 0 -and $m.t -eq "INTERACTION_CREATE") { Handle-Interaction $m.d }
