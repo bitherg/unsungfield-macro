@@ -36,7 +36,7 @@
 #   -ImagePath file.png -Counts -X -Y -W -H [-Scale] (rebirths / ascensions panel)
 #
 # Discord bot mode (started by the macro when a bot token is set):
-#   -Bot -Dir <work dir> -ParentPid <macro pid> -Channel <channel id> -Owner <user id>
+#   -Bot -Dir <work dir> -ParentPid <macro pid> -Channel <channel id> -Owner <user id>[,<user id>...]
 #   Stays connected to Discord's gateway and takes the button taps / slash commands
 #   (/start /status /screenshot /newroom /reloadroblox) from the owner only. Each one goes
 #   to <Dir>\bot_cmds.txt as "command<TAB>application id<TAB>interaction token<TAB>user"
@@ -114,7 +114,9 @@ if ($Bot) {
         if ($i.type -eq 2) { $cmd = $map[[string]$i.data.name] }                                   # slash command
         elseif ($i.type -eq 3 -and ([string]$i.data.custom_id) -like 'uf:*') { $cmd = ([string]$i.data.custom_id).Substring(3) }   # button
         if (-not $cmd) { return }
-        if (-not ($Owner -match '^\d{15,21}$') -or $user -ne $Owner) {               # (no owner set = nobody is obeyed)
+        # -Owner: the user IDs it obeys, "id,id" (no owner set = nobody is obeyed)
+        $owners = @($Owner -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d{15,21}$' })
+        if ($owners -notcontains $user) {
             Send-Callback $i @{ type = 4; data = @{ content = "Only the macro's owner can use these."; flags = 64 } }
             return
         }
