@@ -9,8 +9,7 @@
 #                                     scale: upscale before reading (default 2)
 #        -> one line per OCR line: text|x|y|w|h   (screen px)
 #   shot <x> <y> <w> <h> <png path>    -> OK | ERROR <msg>
-#   post <webhook url> <payload json path> [png path]
-#        -> OK <http code> | ERROR <msg>
+#   (Discord uploads are done by the macro itself, with curl.exe.)
 #   nodes <x> <y> <w> <h>              skill nodes of the tech tree in that rectangle
 #        -> one line per node: x|y|w|h|purple|gray   (its dark level box, screen px;
 #           purple = 1 for the Ascension node, gray = 1 for a skill not bought yet)
@@ -522,18 +521,6 @@ function Grab([int]$gx, [int]$gy, [int]$gw, [int]$gh) {
     $bmp
 }
 
-# Discord: multipart upload through the curl.exe that ships with Windows.
-# Values go in with --form-string / file references, so nothing is shell-parsed.
-function Send-Webhook([string]$url, [string]$payloadPath, [string]$png) {
-    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
-    $a = @("-s", "-o", "NUL", "-w", "%{http_code}", "--max-time", "30",
-           "-F", ("payload_json=<" + $payloadPath + ";type=application/json"))
-    if ($png -and (Test-Path $png)) { $a += @("-F", ("files[0]=@" + $png + ";type=image/png;filename=status.png")) }
-    $a += $url
-    $code = & $curl @a 2>$null
-    if ($code -match '^2\d\d$') { "OK $code" } else { "ERROR http $code" }
-}
-
 # The hotbar: slots are boxes with a 1 px grey line just inside a bevelled frame
 # (white top/left, dark bottom/right). The equipped slot's frame is flipped
 # (dark left, white right). Walking a row through the slots, two boxes meet
@@ -801,7 +788,6 @@ function Handle([string]$text) {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
             try { $src.Save($p[5], [System.Drawing.Imaging.ImageFormat]::Png); "OK" } finally { $src.Dispose() }
         }
-        "post" { Send-Webhook $p[1] $p[2] ($(if ($p.Count -gt 3) { $p[3] } else { "" })) }
         "nodes" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
             try { @(Find-Nodes $src ([int]$p[1]) ([int]$p[2])) } finally { $src.Dispose() }

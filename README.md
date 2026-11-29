@@ -26,6 +26,8 @@ files or memory: it only presses keys and clicks the way you would.
   - The time left to 100 ascensions.
   - What it's doing right now, and the problems it hit.
   - A session summary when you stop.
+  - A message if the macro closes while it's running (quit, restarted, Windows
+    shutting down), so a silent stop doesn't go unnoticed.
 - **Alerts.** A pinged message if rebirths stop coming in, an ascension is long
   overdue, Roblox shows its "Disconnected" box, or the Roblox window closes. A "Back
   to normal" message follows when it's fixed.
@@ -41,6 +43,8 @@ files or memory: it only presses keys and clicks the way you would.
   rates and chart.
 - **History.** Each run is saved to a CSV file, so you can see which buy order
   ascends fastest.
+- **Stays awake.** While it runs, Windows won't sleep or turn the screen off (a
+  dark or locked screen can't be read).
 - **A dark settings window**, and a small bar over Roblox that shows what it's doing.
 
 ## Requirements
@@ -51,9 +55,12 @@ files or memory: it only presses keys and clicks the way you would.
 - Windows PowerShell 5.1 and `curl.exe`. Both come with Windows.
 - The Roblox desktop app.
 
-It has been used at 2560×1440 with 125% scaling. Other resolutions should work,
-because positions are found on screen rather than hard-coded. If something is missed,
-check the `debug` folder (see [Troubleshooting](#troubleshooting)).
+It has been used and tuned at 2560×1440 with 125% scaling, with Roblox fullscreen.
+The menus, the tree, the hotbar and the counts are found on screen, but the checks
+for the skill and Ascension popups use distances measured at 1440p, so at other
+resolutions (or with Roblox in a smaller window) those may be missed. The positions
+you set with F6 are screen positions, so keep the Roblox window where it was. If
+something is missed, check the `debug` folder (see [Troubleshooting](#troubleshooting)).
 
 ## Setup
 
@@ -108,8 +115,8 @@ keeps them out of the repository.
 | --- | --- |
 | `unsungfield_macro.ini` | Your settings. **It holds your webhook URL, so don't share it.** |
 | `unsungfield_macro.log` | Today's log. Older days move to `logs\`, and the last 7 days are kept. |
-| `unsungfield_trace.log` | The detailed debug log (Settings tab): every decision, click, key press, pixel check and screen read, to the millisecond. At 20 MB it moves to `unsungfield_trace.old.log`. The webhook token, your user ID and your Windows user folder are blanked out, so it's safe to share. |
-| `debug\` | Screenshots taken when something goes wrong. The newest 30 are kept. |
+| `unsungfield_trace.log` | The detailed debug log (Settings tab): every decision, click, key press, pixel check and screen read, to the millisecond. At 20 MB it moves to `unsungfield_trace.old.log`. The webhook token, your user ID, your Windows user folder, server / room codes and the chat corner's text are blanked out. Other text read off the screen (such as names in the player list) is still in it, so look it over before sharing it publicly. |
+| `debug\` | Screenshots taken when something goes wrong. The newest 30 are kept. They show the screen as it was, server code and chat included. |
 | `unsungfield_session.txt` | The running session, so a restart can carry on. |
 | `unsungfield_history.csv` | One line per run, used for the buy order comparison. |
 
@@ -127,8 +134,9 @@ keeps them out of the repository.
   window is active.
 - **Rejoining gets stuck on a menu.** Each step is in the log (`rejoin: title -> PLAY
   (public server)` and so on). If a screen doesn't move on after 6 tries, a screenshot
-  goes to `debug\`. After 10 minutes it gives up, and the "No new rebirths" alert tells
-  you to step in. To check what it would click on your own screenshots, run
+  goes to `debug\`. After 10 minutes it stops that walk (with a screenshot), and starts
+  over the next time it sees the menus while rebirths have stopped. The "No new
+  rebirths" alert tells you to step in. To check what it would click on your own screenshots, run
   `AutoHotkey64.exe unsungfield_macro.ahk /menutest 1.png 2.png ...`, giving the
   screenshots in the order the screens come up.
 

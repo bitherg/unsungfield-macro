@@ -37,8 +37,6 @@ HELPER_PS1 := A_ScriptDir "\unsungfield_helper.ps1"
 WORK_DIR   := A_Temp "\unsungfield_macro"
 REQ_FILE   := WORK_DIR "\req.txt"
 OUT_FILE   := WORK_DIR "\out.txt"
-SHOT_FILE  := WORK_DIR "\status.png"
-PAYLOAD    := WORK_DIR "\payload.json"
 SESSION_FILE := A_ScriptDir "\unsungfield_session.txt"
 HISTORY_FILE := A_ScriptDir "\unsungfield_history.csv"
 LOG_DIR    := A_ScriptDir "\logs"
@@ -51,8 +49,9 @@ TRACE_OLD  := A_ScriptDir "\unsungfield_trace.old.log"   ; the previous 20 MB
 ; Colours sampled from the game (RGB).
 GREEN_TAB   := 0x3FA058   ; the selected tab at the bottom of the tech tree
 PURPLE_NODE := 0xC973EA   ; the Ascension node's fill
-POPUP_GRAY  := 0xC9C5BC   ; the button at the bottom of the node's popup (also an unbought skill!)
 POPUP_TEAL  := 0x61AFBF   ; a skill popup's title bar
+; (The Ascension popup's button is grey C9C5BC, like an unbought skill, and a
+; skill popup's Upgrade button green 2F9E4F: ButtonKind judges both by colour family.)
 
 ; Where to look, as fractions of the Roblox window: [x, y, w, h].
 PANEL_AREA := [0.55, 0.00, 0.45, 0.16]   ; "REBIRTHS 304/2500  ASCENSIONS 32/100"
@@ -63,7 +62,6 @@ NODE_AREA  := [0.10, 0.06, 0.78, 0.86]   ; where tree skills can be
 ; left of the hotbar. (Not the top: skill popups can open up there.)
 OVERLAY_AREA := [0.006, 0.935, 0.235, 0.055]
 
-UPGRADE_GREEN := 0x2F9E4F   ; a skill popup's "Upgrade" button
 
 ; Window colours.
 TH := {bg: "14171C", card: "1E232B", line: "262C35", text: "D8DEE6", dim: "7D8794"
@@ -778,16 +776,37 @@ MsNow() {
     return c * 1000 / freq
 }
 
-; Webhook tokens, the user ID and your Windows user folder never go into the detailed log.
+; Webhook tokens, the user ID, your Windows user folder and server / room codes
+; (anyone with a code-only room's code can join it) never go into the detailed log.
 Redact(s) {
     static home := EnvGet("USERPROFILE")
     s := RegExReplace(s, "i)(webhooks/\d+/)[\w-]+", "$1<token>")
+    ; "SERVER CODE SD5HYF": a word of 4+ letters / digits with a letter in it
+    ; (so a coordinate after a "|" is never taken for the code)
+    s := RegExReplace(s, "i)((?:SERVER|ROOM)\s*CODE[\s:]*)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{4,}", "$1<code>")
     s := StrReplace(s, A_Temp, "%TEMP%")
     if home != ""
         s := StrReplace(s, home, "%USERPROFILE%")
     if IsSet(cfg) && IsObject(cfg) && cfg.userId != ""
         s := StrReplace(s, cfg.userId, "<userId>")
     return s
+}
+
+; OCR answers ("text|x|y|w|h" lines) for the detailed log: lines in Roblox's chat
+; corner become "<chat>", so other players' messages and names stay out of it.
+; The title screen's server box sits there too and is kept, as it says which
+; kind of server the rejoin is on.
+RedactChat(s) {
+    out := ""
+    loop parse s, "`n", "`r" {
+        f := StrSplit(A_LoopField, "|")
+        if f.Length >= 5 && IsInteger(f[2]) && IsInteger(f[3]) && IsInteger(f[4]) && IsInteger(f[5])
+            && InChat(f[2] + f[4] // 2, f[3] + f[5] // 2) && !RegExMatch(f[1], "i)PUBLIC|PRIVATE|BEGINNER|\bROOM\b|\bDAY\b")
+            out .= "<chat>|" f[2] "|" f[3] "|" f[4] "|" f[5] "`n"
+        else
+            out .= A_LoopField "`n"
+    }
+    return RTrim(out, "`n")
 }
 
 ; Marks a step in the detailed log: "> Name" now and "< Name -> result (ms)" when
@@ -1019,6 +1038,7 @@ Start() {
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
     global rj, dcSeen, menuCheckNow, lockCheckNow
+    global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried
     if running
         return
     SaveSettings()
@@ -1047,7 +1067,10 @@ Start() {
     alertOn := Map(), nextDcCheck := 0, problems := Map(), sessionProblems := Map()
     weaponState := "", lastAttackAt := 0, liveMsgId := "", liveStale := false, liveBroken := false
     nextWeaponCheck := 0, nextReconnect := 0, rj := NewRejoin(), dcSeen := "", menuCheckNow := true, lockCheckNow := true
-    nextStatus :=A_TickCount + cfg.statusMin * 60000
+    ; The counts are read afresh: you may have ascended by hand since the last run.
+    counts := "", hotbarAt := "", lastPassAt := 0, passTried := Map(), brokeCost := "", curNodes := [], revealTried := false
+    nextStatus := A_TickCount + cfg.statusMin * 60000
+    KeepAwake(true)
     resumed := ResumeSession()           ; restarted within 10 min: same session
     TraceHeader(resumed ? "STARTED AGAIN (same session)" : "STARTED")
     pendingReport := cfg.notifyStartStop && ValidWebhook(cfg.webhook) ? (resumed ? "resume" : "start") : ""
@@ -1067,6 +1090,7 @@ Stop() {
         ShiftClock(A_TickCount - pauseStart)
     running := false, paused := false, aborting := true
     stopTick := A_TickCount
+    KeepAwake(false)
     Trace(Format("STOP requested (acting={} busy={} upgradeState='{}' upgrades={} clicks={})", acting, busy, upgradeState, upgrades, clicks))
     UpdateButtons()
     Log(Format("stopped after {} (+{} ascensions)", Runtime(), ascGained))
@@ -2349,16 +2373,32 @@ AscendMsg() {
 CheckCounts() {
     global counts, ascGained, popupBtn, maxed, levels, popupOff, treeMap, btnOff, layoutMap, fitCount, upgradeState, nextUpgrade, retries, waitingFor, waitCost
     global lastReadOk, liveStale
+    static oddAsc := "", oddN := 0       ; an unlikely ascension count, and how many reads in a row said it
     sc := TraceScope("CheckCounts", "had " (IsObject(counts) ? Obj(counts) : "none"))
     c := ReadCounts()
     if !c
         return sc.Ret("unreadable")
     lastReadOk := A_TickCount
+    odd := IsObject(counts) && (c.asc < counts.asc || c.asc > counts.asc + 5)
+    if !odd
+        oddAsc := "", oddN := 0
+    if odd {
+        ; Ascensions never go down, so a lower number is usually a misread, and so
+        ; is a big jump. But the number we had may have been the misread: once
+        ; three reads in a row agree, the new number is taken as the count
+        ; (without counting it as ascensions), so one bad read can't lock it in.
+        oddN := c.asc = oddAsc ? oddN + 1 : 1, oddAsc := c.asc
+        if oddN < 3
+            return sc.Ret(Format("ascensions read {} (had {}) - ignored as a misread ({} of 3 reads agreeing)", c.asc, counts.asc, oddN))
+        Log(Format("counts: ascensions read {} three times in a row (had {}) - taking it as the count", c.asc, counts.asc))
+        oddAsc := "", oddN := 0
+        counts := c
+        TrackRebirths(c, true)            ; a new starting point for the rebirths too
+        ShowCounts()
+        return sc.Ret("new ascension count " Obj(c))
+    }
     if IsObject(counts) && c.asc != counts.asc {
-        ; Ascensions never go down, so a lower number is a misread. A higher
-        ; one is checked again before it counts.
-        if c.asc < counts.asc || c.asc > counts.asc + 5
-            return sc.Ret(Format("ascensions read {} (had {}) - ignored as a misread", c.asc, counts.asc))
+        ; A higher one is checked again before it counts.
         Sleep 300
         c2 := ReadCounts()
         if !c2 || c2.asc != c.asc
@@ -2908,15 +2948,21 @@ CheckPosts() {
                 if (id := MessageId(b)) != ""
                     liveMsgId := id
             } else if p.live && p.edit && !ok && code != "" {
-                ; Deleted in Discord (404): post a new one. Anything else: editing
-                ; doesn't work here, so post new messages for the rest of this run.
-                liveMsgId := ""
-                if code != "404" {
-                    liveBroken := true
-                    Log("couldn't edit the live status message (http " code ") - posting new ones this run")
+                if code = "404" || code = "400" || code = "403" {
+                    ; Deleted in Discord (404): post a new one. 400 / 403: editing
+                    ; doesn't work here, so post new messages for the rest of this run.
+                    liveMsgId := ""
+                    if code != "404" {
+                        liveBroken := true
+                        Log("couldn't edit the live status message (http " code ") - posting new ones this run")
+                    }
+                    if running && pendingReport = ""
+                        pendingReport := "status"
+                } else {
+                    ; A timeout (000), rate limit (429) or Discord hiccup (5xx) passes:
+                    ; keep the message and edit it again at the next update.
+                    Log("couldn't edit the live status message (http " code ") - trying again at the next update")
                 }
-                if running && pendingReport = ""
-                    pendingReport := "status"
             }
             for file in [p.res, p.files*]
                 if file != ""
@@ -2956,9 +3002,10 @@ MessageId(body) {
 BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
-                       , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session")
+                       , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
+                       , "exit", "Macro exited")
     static colors := Map("status", 5793266, "ascend", 15844367, "start", 5763719, "resume", 5763719, "stop", 15548997
-                       , "test", 5793266, "alert", 15548997, "recovered", 5763719)
+                       , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997)
     c := counts
     fields := []                         ; [name, value, inline]
     F(name, value, inline := true) => fields.Push([name, value, inline])
@@ -3111,7 +3158,36 @@ StartHelper() {
 OnQuit(reason, *) {
     SaveSession()                        ; still running: start again within 10 min to carry on
     Log("exit (" reason ")" (running ? " - the session is saved, start within 10 min to carry on" : ""))
+    if running && cfg.notifyStartStop && ValidWebhook(cfg.webhook)
+        SendExitReport(reason)
+    KeepAwake(false)
     StopHelper()
+}
+
+; While running, Windows mustn't sleep or turn the screen off: a dark or locked
+; screen reads as nothing, and nothing gets clicked.
+KeepAwake(on) => DllCall("SetThreadExecutionState", "uint", on ? 0x80000003 : 0x80000000)   ; ES_CONTINUOUS (| SYSTEM | DISPLAY)
+
+; The macro is closing mid-run (F2, a restart to load a new copy, shutdown...):
+; say so on Discord, so a silent stop doesn't go unnoticed. Sent and waited for
+; right here (a few seconds at most), since nothing runs after this.
+SendExitReport(reason) {
+    static why := Map("Exit", "it was quit (F2, or its window was closed)", "Close", "it was closed"
+        , "Single", "it was started again (say, to load a new copy)", "Reload", "it was reloaded"
+        , "Logoff", "Windows is logging off", "Shutdown", "Windows is shutting down", "Error", "of an error")
+    DirCreate(WORK_DIR)
+    payload := WORK_DIR "\payload_exit.json"
+    text := "The macro closed because " (why.Has(reason) ? why[reason] : "of '" reason "'") "."
+        . (reason = "Logoff" || reason = "Shutdown" ? "" : " The session is saved: start it again within 10 minutes to carry on.")
+    try {
+        f := FileOpen(payload, "w", "UTF-8-RAW")
+        f.Write(BuildPayload("exit", false, false, {title: "Macro exited", text: text}))
+        f.Close()
+        t := reason = "Logoff" || reason = "Shutdown" ? 4 : 8
+        RunWait(A_ComSpec ' /c ""' A_WinDir '\System32\curl.exe" -s -o NUL --max-time ' t
+            . ' -F "payload_json=<' payload ';type=application/json" "' cfg.webhook '""', WORK_DIR, "Hide")
+    }
+    try FileDelete(payload)
 }
 
 StopHelper() {
@@ -3124,8 +3200,8 @@ StopHelper() {
 ; late answer to a request that timed out is thrown away instead of being
 ; taken as the answer to the next one.
 Helper(parts*) {
-    global busy
-    static seq := 0
+    global busy, helperPid
+    static seq := 0, timeouts := 0       ; timeouts: requests in a row the helper didn't answer
     req := ""
     if cfg.trace
         for p in parts
@@ -3150,11 +3226,20 @@ Helper(parts*) {
         FileAppend(line, REQ_FILE ".tmp", "UTF-8-RAW")
         FileMove(REQ_FILE ".tmp", REQ_FILE, 1)
         t0 := A_TickCount, stale := 0
-        deadline := A_TickCount + (parts[1] = "post" ? 45000 : 20000)   ; the first OCR waits for it to load
+        deadline := A_TickCount + 20000  ; (the first OCR waits for it to load)
         loop {
             if A_TickCount > deadline || !ProcessExist(helperPid) {
-                Trace(Format("HELPER {} #{} '{}' from {} after {} ms{}", ProcessExist(helperPid) ? "TIMED OUT" : "DIED"
+                alive := ProcessExist(helperPid)
+                Trace(Format("HELPER {} #{} '{}' from {} after {} ms{}", alive ? "TIMED OUT" : "DIED"
                     , id, req, Caller(), A_TickCount - t0, stale ? " (" stale " stale answers dropped)" : ""))
+                ; Alive but not answering (hung): every request would wait the full
+                ; 20 s. After two in a row, close it; the next request starts a new one.
+                if alive && ++timeouts >= 2 {
+                    timeouts := 0
+                    Log("the screen reader (helper) stopped answering - restarting it")
+                    try ProcessClose(helperPid)
+                    helperPid := 0
+                }
                 return ""
             }
             if FileExist(OUT_FILE) {
@@ -3163,8 +3248,11 @@ Helper(parts*) {
                 nl := InStr(text, "`n")
                 if nl && Trim(SubStr(text, 1, nl - 1), "`r ") = "#" id {
                     out := SubStr(text, nl + 1)
+                    timeouts := 0
                     if cfg.trace {
                         ans := Trim(out, "`r`n ")
+                        if parts[1] = "ocr"
+                            ans := RedactChat(ans)
                         Trace(Format("helper #{} {} ms  {}  [from {}]  -> {}", id, A_TickCount - t0, req, Caller()
                             , ans = "" ? "(nothing)" : StrLen(ans) > 700 ? SubStr(ans, 1, 700) " ...(" StrLen(ans) " chars)" : ans))
                         if InStr(ans, "ERROR") = 1
@@ -3269,6 +3357,7 @@ TraceSelfTest() {
     try TstThrow()
     Trace("webhook https://discord.com/api/webhooks/111222333/AbC-dEf_123 user 123456789012345678 temp " A_Temp "\x home " EnvGet("USERPROFILE") "\y")
     Trace("multi`nline`r`ntext")
+    Trace("ocr BUILD vA7Q2 SERVER CODE SD5HYF|72|1110|286|34 | ROOM CODE: K9P2QX|80|60|10|10 | MENU|670|1378|66|18")
     Trace(InfoStr({name: "Midas", now: "", maxed: false, need: true, lv: 1, max: 5, cost: 15}))
     Trace(NodeStr({x: 10, y: 20, bx: 1, by: 2, bw: 40, bh: 18, purple: false, gray: true}))
     Trace(Obj({a: 1, b: [1, 2], c: {d: "e"}}))
@@ -3277,10 +3366,10 @@ TraceSelfTest() {
     FileAppend("---- trace written by the test:`n" text "----`n", "*")
     for want in ["> TstOuter  outer detail", "    > TstInner", "< TstInner -> inner text", "< TstOuter -> inner-value"
                , "< TstThrow", "webhooks/111222333/<token>", "user <userId>", "temp %TEMP%\x", "home %USERPROFILE%\y"
-               , "multi | line | text", "title='Midas' LV 1/5", "10,20 grey box 40x18", "a=1 b=[1, 2] c={d=e}", "from TstClicker"]
+               , "multi | line | text", "SERVER CODE <code>|72|1110", "ROOM CODE: <code>|80", "MENU|670|1378", "title='Midas' LV 1/5", "10,20 grey box 40x18", "a=1 b=[1, 2] c={d=e}", "from TstClicker"]
         if !InStr(text, want)
             bad.Push("missing: " want)
-    for leak in ["AbC-dEf_123", "123456789012345678"]
+    for leak in ["AbC-dEf_123", "123456789012345678", "SD5HYF", "K9P2QX"]
         if InStr(text, leak)
             bad.Push("LEAKED: " leak)
     if InStr(text, EnvGet("USERPROFILE") "\")
@@ -3356,6 +3445,7 @@ RunSelfTest() {
     FileAppend(BuildPayload("alert", true, false, {title: "No new rebirths for 10 min", text: "stuck at 52"}) "`n", "*")
     FileAppend(BuildPayload("recovered", false, false, {title: "Back to normal", text: "Roblox closed - over"}) "`n", "*")
     FileAppend(BuildPayload("stop", false, true) "`n", "*")
+    FileAppend(BuildPayload("exit", false, false, {title: "Macro exited", text: "The macro closed because it was quit."}) "`n", "*")
     ; session: save, wipe, carry on
     global running, upgrades, liveMsgId
     running := true, upgrades := 7, liveMsgId := "1234567890", sessionProblems["x: not found"] := 2
