@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.9.2"
+VERSION    := "1.9.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -247,6 +247,7 @@ waitCost   := ""          ; rebirths the step it's saving up for costs ("" = unk
 lastPassAt := 0           ; when the last upgrade pass ran
 pauseStart := 0           ; when F3 paused the run
 nextWeaponCheck := 0      ; when to look at the hotbar between auto attack redos
+nextChatCheck := 0        ; when to look whether Roblox's chat is open (and close it)
 nextReconnect := 0        ; no clicking Reconnect again before this
 rj         := NewRejoin()  ; the walk through the game's menus after a reconnect (rj.on while it runs)
 dcSeen     := ""          ; what the last look for Roblox's "Disconnected" box found ("" = not looked since)
@@ -1496,7 +1497,7 @@ Start() {
     global lowReads, lowDayNext, lowDayFloor, lowDayCheck
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
-    global rj, dcSeen, menuCheckNow, lockCheckNow
+    global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck
     global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold, rl
     if running
         return
@@ -1527,7 +1528,7 @@ Start() {
     lastGainAt := lastReadOk := lastBuyAt := activeSince := A_TickCount
     alertOn := Map(), nextDcCheck := 0, problems := Map(), sessionProblems := Map()
     weaponState := "", lastAttackAt := 0, liveMsgId := "", liveStale := false, liveBroken := false
-    nextWeaponCheck := 0, nextReconnect := 0, rj := NewRejoin(), dcSeen := "", menuCheckNow := true, lockCheckNow := true
+    nextWeaponCheck := 0, nextChatCheck := 0, nextReconnect := 0, rj := NewRejoin(), dcSeen := "", menuCheckNow := true, lockCheckNow := true
     ; The counts are read afresh: you may have ascended by hand since the last run.
     counts := "", hotbarAt := "", lastPassAt := 0, passTried := Map(), brokeCost := "", curNodes := [], revealTried := false
     nextStatus := A_TickCount + cfg.statusMin * 60000
@@ -1947,7 +1948,7 @@ WatchUserInput() {
 }
 
 TickBody() {
-    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase
+    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase, nextChatCheck
     static lastHold := "", lastSkip := ""
     ; Started, rejoining or just back in the game: make sure the game's mouse lock is off.
     if lockCheckNow {
@@ -1964,6 +1965,11 @@ TickBody() {
             RejoinStep()
         TickReports()
         return
+    }
+    ; Roblox's chat open: close it (once a minute is plenty; it only opens if clicked or typed in).
+    if running && !paused && A_TickCount >= nextChatCheck {
+        nextChatCheck := A_TickCount + 60000
+        CloseChat("it covers the top-left corner")
     }
     ; A low day, in the day: off to a new room (the walk runs from the next tick).
     if running && !paused && upgradeState != "progress" && LowDayStep()
@@ -2715,6 +2721,7 @@ RejoinStep() {
         return CloseRoblox("10 minutes in the menus without getting back into the game")
     }
     sc := TraceScope("RejoinStep", Format("phase '{}' loaded {} deployed {}", rj.phase, rj.loaded, rj.deployed))
+    CloseChat("rejoining: it covers the server box")
     ParkCursor()                         ; (so it can't hide a word: "< B CK" on 11/29)
     lines := MenuLines()
     ; Roblox's "Gameplay has been paused" (still loading): clicks go nowhere until it's gone.
@@ -2839,6 +2846,52 @@ MenuLines(modes*) {
 
 MidX(l) => l.x + l.w // 2
 MidY(l) => l.y + l.h // 2
+
+; Roblox's chat (top left) covers the game's MAIN MENU / server box corner, its
+; lines get read as screen text, and MAIN MENU doesn't work while it's open (user,
+; 11/28). Its icon in Roblox's top bar (the speech bubble right of the menu button)
+; is filled white while the chat is open and an outline (often with an unread
+; count) while it's closed; clicking it toggles the chat. Measured on the 11/29
+; debug shots at 1440p: open = FFFFFF / F7F7F8 at the four points in the bubble,
+; closed = 161517 inside it; the top bar between the icons is dark either way.
+ChatOpen() {
+    if !Client(&cx, &cy, &cw, &ch)
+        return false
+    return ChatOpenFrom(Pixels(cx + 163, cy + 35, cx + 183, cy + 35, cx + 165, cy + 48, cx + 173, cy + 52, cx + 140, cy + 42))
+}
+
+; c: the four bubble points, then the top bar beside it.
+ChatOpenFrom(c) {
+    if c.Length < 5 || Max(c[5] >> 16 & 0xFF, c[5] >> 8 & 0xFF, c[5] & 0xFF) > 0x60
+        return false                     ; (no dark top bar there: no telling)
+    loop 4 {
+        r := c[A_Index] >> 16 & 0xFF
+        if r < 0xD0 || Min(r, c[A_Index] >> 8 & 0xFF, c[A_Index] & 0xFF) < 0x90   ; (white, or white under the red tint)
+            return false
+    }
+    return true
+}
+
+; Closes Roblox's chat if it's open. True when it's closed (or was already).
+; One click per 20 s at most, so a misread can't keep toggling it.
+CloseChat(why) {
+    static lastTry := 0
+    if !ChatOpen()
+        return true
+    if A_TickCount - lastTry < 20000
+        return false
+    lastTry := A_TickCount
+    if !Client(&cx, &cy, &cw, &ch)
+        return false
+    Log("chat: Roblox's chat is open - closing it (" why ")")
+    ClickAt(cx + 173, cy + 42)
+    Sleep 300
+    if !ChatOpen()
+        return true
+    NoteProblem("chat", "chat: clicked the chat icon but the chat still looks open")
+    DebugShot("chat_open")
+    return false
+}
 
 ; Puts the cursor at the window's right edge, off the menus' buttons and text, so
 ; it can't hide a word from the OCR (11/29 15:26: "< B CK" with it on BACK, and the
@@ -3748,6 +3801,7 @@ LowDayStep() {
         , phaseDay, cfg.rejoinDay, phase = "Day" ? "day" : "an eclipse"))
     SetStatus("Low day: going to the title screen")
     CloseTree()
+    CloseChat("MAIN MENU doesn't work while it's open")
     if !(b := FindMainMenu()) {
         NoteProblem("lowday", "low-day restart: can't find the MAIN MENU button (top left)")
         DebugShot("no_main_menu")
@@ -5030,6 +5084,15 @@ RunSelfTest() {
         r := PhaseFromLines(set)
         FileAppend(Format("day panel {}: {}`n", A_Index, r ? Format("day {} {} '{}'", r.day, r.phase, r.note) : "not read"), "*")
     }
+    ; Roblox's chat icon, as captured on the 11/29 debug shots (four points in the bubble, the top bar)
+    for t in [["11:39 closed", 0x161517, 0x84A8FF, 0x383739, 0x19181A, 0x171517]
+            , ["11:41 closed", 0x161518, 0x84A8FF, 0x38373A, 0x19181B, 0x161517]
+            , ["11:12 closed, red tint", 0x571012, 0xA26CAD, 0x6B2629, 0x571215, 0x571012]
+            , ["13:00 open", 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0x131317]
+            , ["13:33 open", 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0x19191E]
+            , ["15:26 open", 0xF7F7F8, 0xF7F7F8, 0xF7F7F8, 0xF7F7F8, 0x121215]
+            , ["no top bar (white screen)", 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF]]
+        FileAppend(Format("chat icon {}: {}`n", t[1], ChatOpenFrom([t[2], t[3], t[4], t[5], t[6]]) ? "open" : "closed"), "*")
     global phase, phaseNote, phaseDay, phaseSince, phaseSeen
     keep := [phase, phaseNote, phaseDay, phaseSince, phaseSeen]
     phase := "Night", phaseNote := "Blitzkrieg", phaseDay := 70, phaseSince := A_TickCount - 190200, phaseSeen := A_TickCount
