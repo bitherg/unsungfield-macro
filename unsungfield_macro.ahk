@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.11.7"
+VERSION    := "1.12"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -566,7 +566,7 @@ BotTick() {
         p := StrSplit(A_LoopField, "`t")
         ; (only your user ID, only the four commands, and ids / tokens that can't break out
         ; of the curl line: nothing from Discord is ever run, only matched against these)
-        if p.Length >= 4 && ValidUserId(cfg.userId) && p[4] == cfg.userId && RegExMatch(p[1], "^(status|shot|newroom|reload)$")
+        if p.Length >= 4 && ValidUserId(cfg.userId) && p[4] == cfg.userId && RegExMatch(p[1], "^(start|status|shot|newroom|reload)$")
             && RegExMatch(p[2], "^\d{15,21}$") && RegExMatch(p[3], "^[\w.-]{20,}$")
             BotCommand(p[1], p[2], p[3])
         else if A_LoopField != ""
@@ -579,6 +579,23 @@ BotTick() {
 BotCommand(cmd, app, tok) {
     global pendingReport, pendingNewRoom
     Log("discord: '" cmd "' from your phone")
+    ; Start / Resume: stopped = F1, paused = F3. Roblox comes to the front first (the
+    ; macro waits while another window is in front; a closed Roblox it opens itself).
+    if cmd = "start" {
+        if running && !paused
+            return BotReply(app, tok, "It's already running.")
+        if WinExist(ROBLOX) && !WinActive(ROBLOX) {
+            try WinActivate(ROBLOX)
+            try WinWaitActive(ROBLOX, , 2)
+        }
+        if running && paused {
+            TogglePause()
+            return BotReply(app, tok, "Carrying on (it was paused).")
+        }
+        Start()
+        return BotReply(app, tok, running ? "Started." (WinExist(ROBLOX) ? "" : " Roblox isn't open: opening Unsungfield first.")
+            : "Couldn't start: " ui.status.Value)
+    }
     if cmd = "shot" && !WinActive(ROBLOX)
         return BotReply(app, tok, "Roblox isn't the window in front on your PC, so no screenshot: it would show whatever is in front of it instead.")
     if cmd = "status" || cmd = "shot" {
@@ -820,7 +837,7 @@ BuildGui() {
     ui.botChannel := TextRow("Channel ID to post in (right-click the channel, Copy Channel ID)", cfg.botChannel, "Number")
     ui.botStatus  := Txt(Format("x{} y{} w{} h54", CX + 16, L.y - 4, CW - 32), "", "s9")
     L.y += 54
-    Hint("With a bot set, it posts everything, with buttons: Status, Screenshot, New room, Reload Roblox (only your user ID below is obeyed).", 2)
+    Hint("With a bot set, it posts everything, with buttons: Start / Resume, Status, Screenshot, New room, Reload Roblox (only your user ID below is obeyed).", 2)
     CardEnd()
     Buttons(["Copy the bot's invite link", (*) => CopyBotInvite()])
     Card("Webhook (without a bot)")
@@ -4994,8 +5011,9 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
     ; With a bot: the buttons for your phone, under the status / start / test /
     ; screenshot messages (a plain webhook can't have them). The two that leave the
     ; game ask "are you sure?" first (the bot process does that).
-    if BotOn() && (kind = "status" || kind = "start" || kind = "resume" || kind = "test" || kind = "shot")
+    if BotOn() && (kind = "status" || kind = "start" || kind = "resume" || kind = "test" || kind = "shot" || kind = "stop")
         s .= ',"components":[{"type":1,"components":['
+            . '{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},'
             . '{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},'
             . '{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},'
             . '{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},'
