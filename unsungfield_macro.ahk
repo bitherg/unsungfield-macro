@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.9"
+VERSION    := "1.9.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -2703,7 +2703,17 @@ RejoinStep() {
         return CloseRoblox("10 minutes in the menus without getting back into the game")
     }
     sc := TraceScope("RejoinStep", Format("phase '{}' loaded {} deployed {}", rj.phase, rj.loaded, rj.deployed))
-    p := MenuPlan(MenuLines(), rj)
+    ParkCursor()                         ; (so it can't hide a word: "< B CK" on 11/29)
+    lines := MenuLines()
+    ; Roblox's "Gameplay has been paused" (still loading): clicks go nowhere until it's gone.
+    for l in lines
+        if RegExMatch(l.text, "i)been\s*\W?[pdb]a[uv]s|gameplay.{0,12}pause") {
+            SetStatus("Rejoining: the game is still loading")
+            rj.next := now + 800
+            return sc.Ret("gameplay paused (loading): '" l.text "'")
+        }
+    snap := rj.Clone()                   ; (MenuPlan counts its clicks in rj: undone if this one waits)
+    p := MenuPlan(lines, rj)
     if p.kind = "" {
         if rj.deployed
             return (EndRejoin(true, "deployed - back in the game"), sc.Ret("done"))
@@ -2743,6 +2753,23 @@ RejoinStep() {
         rj.next := now + 200
         return sc.Ret(p.what " already picked")
     }
+    ; Only click a screen that holds still: one still sliding or zooming in takes
+    ; the click nowhere (11/29 15:26: BACK clicked while the deploy screen came in).
+    ; If it never holds still (something moving behind the button), click on the
+    ; third look anyway.
+    if !Steady(p.x, p.y) {
+        n := (rj.HasOwnProp("unsteady") && rj.unsteadyKey = key ? rj.unsteady : 0) + 1
+        if n < 3 {
+            for k, v in snap.OwnProps()      ; as if this read hadn't happened
+                rj.%k% := v
+            rj.unsteady := n, rj.unsteadyKey := key, rj.last := key, rj.seen := now
+            SetStatus("Rejoining - " p.kind ": waiting for the screen to hold still")
+            rj.next := A_TickCount + 300
+            return sc.Ret("screen still moving around " p.what " - not clicking yet")
+        }
+        Trace("rejoin: the screen around " p.what " keeps changing - clicking anyway")
+    }
+    rj.unsteady := 0
     if p.kind = "disconnected" {
         rj.dcSince := rj.dcSince ? rj.dcSince : now
         if now - rj.dcSince > 300000 {
@@ -2800,6 +2827,33 @@ MenuLines(modes*) {
 
 MidX(l) => l.x + l.w // 2
 MidY(l) => l.y + l.h // 2
+
+; Puts the cursor at the window's right edge, off the menus' buttons and text, so
+; it can't hide a word from the OCR (11/29 15:26: "< B CK" with it on BACK, and the
+; walk stuck) or keep a button in its hover colour. Menus only: in the game a move
+; can turn the camera.
+ParkCursor() {
+    if !Client(&cx, &cy, &cw, &ch)
+        return
+    px := cx + cw - 15, py := cy + ch // 2
+    MouseGetPos(&mx, &my)
+    if Abs(mx - px) <= 2 && Abs(my - py) <= 2
+        return
+    MouseMove px, py, 0
+    Nudge()
+}
+
+; Whether the area around a button holds still for a moment (two pixel checksums
+; 200 ms apart): a screen still sliding, zooming or fading in changes it.
+Steady(x, y, w := 160, h := 36) {
+    r := [Round(x - w / 2), Round(y - h / 2), w, h]
+    a := Trim(Helper("sum", r*), " `r`n")
+    Sleep 200
+    b := Trim(Helper("sum", r*), " `r`n")
+    if a != b
+        Trace(Format("steady {},{}: {} -> {} - still changing", x, y, a, b))
+    return a != "" && a = b
+}
 
 ; The first line outside the chat corner whose text matches re (and ok(line), if given).
 MLine(lines, re, ok := "") {
@@ -2950,13 +3004,18 @@ MenuPlan(lines, st) {
 
     ; the deploy screen:  [<]  5 OF 9  [>]  DEPLOY,  < BACK  RANDOM
     if F("i)^DEPLOY") || (F("i)^RANDOM$") && F("i)^OF\s*\d")) {
-        bk := F("i)^\W*BACK$"), rd := F("i)^RANDOM$")
+        rd := F("i)^RANDOM$")
+        ; (after a click the cursor sits on the word: "< B CK", "CK" left of RANDOM count too)
+        bk := F("i)^\W*BACK$") || rd && F("i)^\W*B?\s*A?\s*C\s*K$", (l) => Abs(MidY(l) - MidY(rd)) < rd.h && l.x < rd.x)
         if st.phase = "public" {
             ; Not our server: the save is loaded now, go back and make a room.
-            if !bk
-                return Act("deploy", "", "", "can't see BACK")
             st.loaded := true
-            return Act("deploy", MidX(bk), MidY(bk), "< BACK (not our server)", 1500)
+            if bk
+                return Act("deploy", MidX(bk), MidY(bk), "< BACK (not our server)", 1500)
+            ; BACK's button is left of RANDOM's, one button-width over (318 px at 1440p, RANDOM's word 103 px)
+            if rd
+                return Act("deploy", MidX(rd) - 3.08 * rd.w, MidY(rd), "< BACK (not our server, left of RANDOM)", 1500)
+            return Act("deploy", "", "", "can't see BACK")
         }
         st.deployed := true
         if (b := F("i)^DEPLOY"))
@@ -2964,6 +3023,9 @@ MenuPlan(lines, st) {
         if bk && rd
             return Act("deploy", (MidX(bk) + MidX(rd)) / 2, Min(MidY(bk), MidY(rd)) - 0.3 * (MidX(rd) - MidX(bk))
                 , "DEPLOY (above BACK / RANDOM)", 4000, true)
+        ; (DEPLOY's middle: 159 px left of RANDOM's word and 109 px up, the word 103 px wide)
+        if rd
+            return Act("deploy", MidX(rd) - 1.54 * rd.w, MidY(rd) - 1.06 * rd.w, "DEPLOY (above-left of RANDOM)", 4000, true)
         st.deployed := false
         return Act("deploy", "", "", "can't see DEPLOY")
     }
@@ -3684,6 +3746,7 @@ LowDayStep() {
         Sleep 1000
         if aborting || !running
             return sc.Ret(false)
+        ParkCursor()                     ; (off MAIN MENU: in the menus from here on, or about to be)
         if (p := MenuPlan(MenuLines("light"), NewRejoin())).kind != "" {
             Trace("low day: the " p.kind " screen is up after " A_Index " s")
             from := phaseDay

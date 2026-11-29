@@ -692,6 +692,7 @@ function Read-Lines($src, [int]$ox, [int]$oy, [string]$mode, [int]$SCALE, [strin
     # pixels a PNG on disk would give it, only quicker.
     $ms = New-Object System.IO.MemoryStream
     $dst.Save($ms, [System.Drawing.Imaging.ImageFormat]::Bmp)
+    $iw = $dst.Width; $ih = $dst.Height
     $dst.Dispose()
     $ms.Position = 0
     $stream  = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($ms)
@@ -702,12 +703,28 @@ function Read-Lines($src, [int]$ox, [int]$oy, [string]$mode, [int]$SCALE, [strin
         $bitmap.Dispose()
     } finally { $stream.Dispose(); $ms.Dispose() }
 
+    # Windows OCR straightens text it thinks is tilted (TextAngle, in degrees) and
+    # then gives the boxes in the straightened picture: on a full-screen read with
+    # slanted 3D shapes behind the menus that was 7.1 degrees, and the deploy
+    # screen's RANDOM came back 80 px off (11/29 15:26). Turn each box's middle back
+    # round the picture's centre (checked on that shot at +7.1 and -1.8 degrees).
+    $ang = 0.0
+    if ($result.TextAngle -ne $null) { $ang = [double]$result.TextAngle }
+    $cs = [Math]::Cos($ang * [Math]::PI / 180); $sn = [Math]::Sin($ang * [Math]::PI / 180)
+    $hx = $iw / 2.0; $hy = $ih / 2.0
+    $unskew = {
+        param($r)
+        if ($ang -eq 0) { return ,@($r.X, $r.Y, $r.Width, $r.Height) }
+        $mx = $r.X + $r.Width / 2 - $hx; $my = $r.Y + $r.Height / 2 - $hy
+        ,@(($hx + $mx * $cs - $my * $sn - $r.Width / 2), ($hy + $mx * $sn + $my * $cs - $r.Height / 2), $r.Width, $r.Height)
+    }
+
     if ($Words) {
         foreach ($line in $result.Lines) {
             foreach ($word in $line.Words) {
-                $r = $word.BoundingRect
+                $r = & $unskew $word.BoundingRect
                 "{0}|{1}|{2}|{3}|{4}" -f ($word.Text -replace '\|', '/'),
-                    [int]($ox + $r.X / $SCALE), [int]($oy + $r.Y / $SCALE), [int]($r.Width / $SCALE), [int]($r.Height / $SCALE)
+                    [int]($ox + $r[0] / $SCALE), [int]($oy + $r[1] / $SCALE), [int]($r[2] / $SCALE), [int]($r[3] / $SCALE)
             }
         }
         return
@@ -715,9 +732,9 @@ function Read-Lines($src, [int]$ox, [int]$oy, [string]$mode, [int]$SCALE, [strin
     foreach ($line in $result.Lines) {
         $x1 = [double]::MaxValue; $y1 = [double]::MaxValue; $x2 = 0.0; $y2 = 0.0
         foreach ($word in $line.Words) {
-            $r = $word.BoundingRect
-            $x1 = [Math]::Min($x1, $r.X); $y1 = [Math]::Min($y1, $r.Y)
-            $x2 = [Math]::Max($x2, $r.X + $r.Width); $y2 = [Math]::Max($y2, $r.Y + $r.Height)
+            $r = & $unskew $word.BoundingRect
+            $x1 = [Math]::Min($x1, $r[0]); $y1 = [Math]::Min($y1, $r[1])
+            $x2 = [Math]::Max($x2, $r[0] + $r[2]); $y2 = [Math]::Max($y2, $r[1] + $r[3])
         }
         "{0}|{1}|{2}|{3}|{4}" -f ($line.Text -replace '\|', '/'),
             [int]($ox + $x1 / $SCALE), [int]($oy + $y1 / $SCALE),
