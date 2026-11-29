@@ -5,6 +5,7 @@ unsungfield_macro.ini
 *.log
 logs/
 debug/
+screens_keep/
 unsungfield_session.txt
 unsungfield_session.txt.tmp
 unsungfield_history.csv

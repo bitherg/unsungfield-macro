@@ -8,7 +8,8 @@
 #                                           light = dark text on a light background
 #                                     scale: upscale before reading (default 2)
 #        -> one line per OCR line: text|x|y|w|h   (screen px)
-#   shot <x> <y> <w> <h> <path>        -> OK | ERROR <msg>   (.jpg path = JPEG, else PNG)
+#   shot <x> <y> <w> <h> <path> [gamma] -> OK | ERROR <msg>  (.jpg path = JPEG, else PNG;
+#                                      gamma > 1 darkens: Discord shots under Auto HDR)
 #   (Discord uploads are done by the macro itself, with curl.exe.)
 #   nodes <x> <y> <w> <h>              skill nodes of the tech tree in that rectangle
 #        -> one line per node: x|y|w|h|purple|gray   (its dark level box, screen px;
@@ -66,8 +67,17 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Imaging;
 public static class UfNodes {
-    static bool Purple(int r, int g, int b) { return Math.Abs(r-201) <= 40 && Math.Abs(g-115) <= 40 && Math.Abs(b-234) <= 40; }
-    static bool Cyan(int r, int g, int b) { return Math.Abs(r-118) <= 40 && Math.Abs(g-218) <= 35 && Math.Abs(b-239) <= 30; }
+    // With Windows Auto HDR boosting the game, captures come out brighter: the
+    // cyan 76DAEF turns 63FFFF, the purple C973EA a pale pink (FFE7FF) and the grey
+    // of a skill not bought yet white. Both sets are accepted.
+    static bool Purple(int r, int g, int b) {
+        if (Math.Abs(r-201) <= 40 && Math.Abs(g-115) <= 40 && Math.Abs(b-234) <= 40) return true;
+        return r >= 235 && b >= 235 && g >= 190 && g <= 242 && r - g >= 12 && b - g >= 12;   // (HDR)
+    }
+    static bool Cyan(int r, int g, int b) {
+        if (Math.Abs(r-118) <= 40 && Math.Abs(g-218) <= 35 && Math.Abs(b-239) <= 30) return true;
+        return r >= 60 && r <= 170 && g >= 235 && b >= 235;                                    // (HDR)
+    }
     static bool Grey(int r, int g, int b) { return Math.Abs(r-201) <= 20 && Math.Abs(g-197) <= 20 && Math.Abs(b-188) <= 20; }
     // Returns {x, y, w, h, purple, gray} per level box, in bitmap coordinates.
     public static List<int[]> Find(Bitmap bmp) {
@@ -104,12 +114,12 @@ public static class UfNodes {
             int bw = maxx - minx + 1, bh = maxy - miny + 1;
             if (bw < 18 || bh < 7 || bw < bh * 1.8 || bw > 140) continue;
             if (n < bw * bh * 0.6) continue;
-            int above = 0, aboveFill = 0, purple = 0, cyan = 0, grey = 0;
+            int above = 0, aboveFill = 0, purple = 0, cyan = 0, grey = 0, white = 0;
             for (int t = 0; t <= 8; t++) {
                 int sx = minx + bw * t / 8;
                 for (int dy = 6; dy <= 14; dy += 4) {
                     int sy = miny - dy; if (sy < 0) continue; above++;
-                    byte f = fill[sy*W+sx]; if (f > 0) aboveFill++; if (f == 2) purple++; if (f == 1) cyan++; if (f == 4) grey++;
+                    byte f = fill[sy*W+sx]; if (f > 0) aboveFill++; if (f == 2) purple++; if (f == 1) cyan++; if (f == 4) grey++; if (f == 3) white++;
                 }
             }
             if (above == 0 || aboveFill < above * 0.5) continue;
@@ -119,7 +129,10 @@ public static class UfNodes {
                 if (fill[(miny + bh/2)*W + sx] > 0) sideFill++;
             }
             if (sideFill < 1) continue;
-            res.Add(new int[] { minx, miny, bw, bh, purple > aboveFill / 2 ? 1 : 0, grey > cyan ? 1 : 0 });
+            // (not bought: grey - or white, boosted by HDR; a bought skill's white name
+            // sits higher up, so white doesn't outweigh its cyan here)
+            bool isPurple = purple > aboveFill / 2;     // (the Ascension node: the old rule, its white label not counted)
+            res.Add(new int[] { minx, miny, bw, bh, isPurple ? 1 : 0, (isPurple ? grey : grey + white) > cyan ? 1 : 0 });
         }
         return res;
     }
@@ -482,11 +495,25 @@ function Read-Counts($src, [int]$scale) {
             else { $x1 = [Math]::Min($x1, $n.x); $y1 = [Math]::Min($y1, $n.y); $x2 = [Math]::Max($x2, $n.x + $n.w); $y2 = [Math]::Max($y2, $n.y + $n.h) }
             $prevR = $n.x + $n.w; $ocr += $n.t
         }
-        if ($null -eq $x1 -or $ocr -notmatch '^([^/\\,.:;'']+)[/\\,.:;'']+([^/\\,.:;'']+)$') { continue }
+        $ocrOk = $null -ne $x1 -and $ocr -match '^([^/\\,.:;'']+)[/\\,.:;'']+([^/\\,.:;'']+)$'
+        if (-not $ocrOk) {
+            # OCR mangled the number ("358,vasoo" under Auto HDR's brightening): read it
+            # from the pixel font alone, starting at the first bright column after the label
+            # (all of it from the font then: no OCR characters to keep)
+            $x1 = $null; $y1 = [Math]::Max(0, $lbl.y - 2); $y2 = [Math]::Min($src.Height, $lbl.y + $lbl.h + 2)
+            for ($x = $lbl.x + $lbl.w + 2; $x -lt [Math]::Min($src.Width, $lbl.x + $lbl.w + 4 * $lbl.h) -and $null -eq $x1; $x++) {
+                for ($y = $y1; $y -lt $y2; $y++) {
+                    $c = $src.GetPixel($x, $y)
+                    if ([Math]::Max($c.R, [Math]::Max($c.G, $c.B)) -ge 150) { $x1 = $x; break }
+                }
+            }
+            if ($null -eq $x1) { continue }
+            $x2 = $x1 + 1; $j = $i + 1
+        }
         # never past the next word on the row ("ASCENSIONS")
         $stopX = $src.Width - 1
         if ($j -lt $words.Count -and [Math]::Abs($words[$j].y - $lbl.y) -le $lbl.h -and $words[$j].x -gt $x2) { $stopX = $words[$j].x - 2 }
-        $oa = $Matches[1]; $ob = $Matches[2]
+        if ($ocrOk) { $oa = $Matches[1]; $ob = $Matches[2] } else { $oa = $null; $ob = $null }
         $x1 = [Math]::Max(0, $x1 - 3); $y1 = [Math]::Max(0, $y1 - 2); $y2 = [Math]::Min($src.Height, $y2 + 2)
         if ($y2 - $y1 -lt 4) { continue }
         # OCR's box can stop short of the last digits (or run past them): from the
@@ -504,6 +531,10 @@ function Read-Counts($src, [int]$scale) {
         try { $read = [UfDigits]::ReadColumns($num, "0123456789/") } finally { $num.Dispose() }
         if ($read -notmatch '^(\d+)/(\d+)$') { continue }
         $pa = $Matches[1]; $pb = $Matches[2]
+        if (-not $ocrOk) {
+            $(if ($lbl.t -match '^(?i)REB') { "REBIRTHS " } else { "ASCENSIONS " }) + $pa + "/" + $pb
+            continue
+        }
         if ($pa.Length -ne $oa.Length -or $pb.Length -ne $ob.Length) { continue }
         $fix = {
             param($o, $p)
@@ -517,7 +548,20 @@ function Read-Counts($src, [int]$scale) {
 # Saves a screenshot: JPEG (quality 85) for a .jpg path, which is what Discord
 # gets (much smaller than a PNG), else PNG (debug\ shots: the pixel-colour
 # checks are tested on those, so they keep every pixel exact).
-function Save-Shot($bmp, [string]$path) {
+#   gamma: > 1 darkens (1.6 for Discord shots while Windows Auto HDR boosts the game,
+#   which makes plain captures washed out); 1 = as captured.
+function Save-Shot($bmp, [string]$path, [double]$gamma = 1.0) {
+    if ($gamma -ne 1.0) {
+        $dark = New-Object System.Drawing.Bitmap $bmp.Width, $bmp.Height
+        $g = [System.Drawing.Graphics]::FromImage($dark)
+        $ia = New-Object System.Drawing.Imaging.ImageAttributes
+        try {
+            $ia.SetGamma($gamma)
+            $g.DrawImage($bmp, (New-Object System.Drawing.Rectangle 0, 0, $bmp.Width, $bmp.Height), 0, 0, $bmp.Width, $bmp.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+        } finally { $g.Dispose(); $ia.Dispose() }
+        try { Save-Shot $dark $path } finally { $dark.Dispose() }
+        return
+    }
     if ($path -match '\.jpe?g$') {
         $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
         $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
@@ -799,7 +843,8 @@ function Handle([string]$text) {
         }
         "shot" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
-            try { Save-Shot $src $p[5]; "OK" } finally { $src.Dispose() }
+            $gamma = if ($p.Count -gt 6) { [double]::Parse($p[6], [Globalization.CultureInfo]::InvariantCulture) } else { 1.0 }
+            try { Save-Shot $src $p[5] $gamma; "OK" } finally { $src.Dispose() }
         }
         "nodes" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
