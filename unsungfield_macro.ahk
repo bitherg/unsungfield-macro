@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.6.7"
+VERSION    := "1.6.8"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -3127,15 +3127,16 @@ EquipWeaponBody() {
         return "no weapons listed, left the hotbar alone"
     ; Not found: a rebirth flash, a popup or the white flash of spawning in may be
     ; over it (that one lasts a few seconds after DEPLOY), so look again for ~10 s.
+    ; (under 3 slots = something covers it, such as the tree's tabs: not the hotbar)
     slots := ReadHotbar()
     loop 6 {
-        if slots.Length || aborting
+        if slots.Length >= 3 || aborting
             break
         SetStatus("Auto attack: waiting for the hotbar to show (" A_Index " of 6)")
         Sleep 1500
         slots := ReadHotbar()
     }
-    if !slots.Length {
+    if slots.Length < 3 {
         NoteProblem("weapon", "auto attack: couldn't find the hotbar (looked for its MENU button)")
         DebugShot("no_hotbar")
         return "hotbar not found, left it alone"
@@ -3159,7 +3160,8 @@ EquipWeaponBody() {
             for s in slots
                 if s.state = 1
                     return "names unreadable; slot " s.n " is in hand - left it alone"
-            NoteProblem("weapon", "auto attack: can't read the names under the hotbar slots, and no weapon slot remembered yet")
+            NoteProblem("weapon", "auto attack: can't read the names under the hotbar slots, and "
+                . (r ? "the remembered slot " r.n " isn't among the " slots.Length " seen" : "no weapon slot remembered yet"))
             DebugShot("no_weapon")
             return "names unreadable, left the hotbar alone"
         }
@@ -3557,7 +3559,14 @@ EnsureAscTab() {
 FindAscTab() {
     if !Area(TABS_AREA, &x, &y, &w, &h)
         return ""
-    for l in Ocr(x, y, w, h, "light")
+    lines := Ocr(x, y, w, h, "light"), sk := "", te := ""
+    for l in lines {
+        if RegExMatch(l.text, "i)^\W*SKILLS\W*$")
+            sk := l
+        else if RegExMatch(l.text, "i)^\W*TECH\W*$")
+            te := l
+    }
+    for l in lines
         if p := InStr(l.text, "ASCENS") {
             if StrLen(l.text) <= 10 {
                 Trace("FindAscTab: " Obj(l))
@@ -3569,6 +3578,15 @@ FindAscTab() {
             Trace("FindAscTab: cut out of the joined line '" l.text "': " Obj(t))
             return t
         }
+    ; ASCENSION's white letters on the green tab can be unreadable (at night, HDR off),
+    ; but SKILLS and TECH (dark on white) still say the tree is open: the tab is as
+    ; far right of TECH as TECH is of SKILLS (1064 / 1228 / 1395 at 1440p).
+    if IsObject(sk) && IsObject(te) && te.x > sk.x {
+        mid := MidX(te) + (MidX(te) - MidX(sk)), tw := Round(te.h * 7.5)
+        t := {text: "ASCENSION", x: mid - tw // 2, y: te.y, w: tw, h: te.h}
+        Trace("FindAscTab: no ASCENSION label, but SKILLS and TECH are there - the tab should be at " Obj(t))
+        return t
+    }
     Trace("FindAscTab: no ASCENSION label")
     return ""
 }
