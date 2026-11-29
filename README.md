@@ -34,13 +34,21 @@ files or memory: it only presses keys and clicks the way you would.
 - **Alerts.** A pinged message if rebirths stop coming in, an ascension is long
   overdue, Roblox shows its "Disconnected" box, or the Roblox window closes. A "Back
   to normal" message follows when it's fixed.
-- **Reconnect and rejoin.** After a disconnect it clicks Reconnect, then clicks
-  through the game's menus into a new code-only Dawn of the Armageddon room starting
-  on day 15, and deploys. Because the save has to be loaded first, it takes this route:
-  STAY HERE, PLAY, slot 1 PLAY, BACK, SERVERS, NEW GAME, Dawn, CONTINUE, CODE ONLY,
-  day 15, START GAME, PLAY, slot 1 PLAY, DEPLOY. It also does this whenever it finds
-  itself on those menus while rebirths have stopped. Set the start day in the box
-  next to that switch on the Extras tab.
+- **Reconnect, relaunch and rejoin.** After a disconnect it clicks Reconnect, then
+  clicks through the game's menus into a new code-only Dawn of the Armageddon room
+  starting on day 15, and deploys. Because the save has to be loaded first, it takes
+  this route: STAY HERE, PLAY, slot 1 PLAY, BACK, SERVERS, NEW GAME, Dawn, CONTINUE,
+  CODE ONLY, day 15, START GAME, PLAY, slot 1 PLAY, DEPLOY. It also does this whenever
+  it finds itself on those menus while rebirths have stopped. Set the start day on the
+  Alerts page.
+  - If Roblox closes or crashes, it opens the game again a minute later (from
+    [its page's](https://www.roblox.com/games/94376490993311/Unsungfield) link) and
+    walks the menus the same way. Up to 5 tries, 5 minutes apart.
+  - If the server shuts down and the box has no Reconnect button, it clicks Leave
+    and relaunches.
+  - If Roblox freezes ("Not Responding") for 2 minutes, if Reconnect keeps failing
+    for 5 minutes, or if the menus get nowhere for 10 minutes, it closes Roblox and
+    relaunches.
 - **Pause and resume.** F3 pauses. If you quit and restart within 10 minutes (for
   example to load an update), it carries on the same session, with the same runtime,
   rates and chart.
@@ -50,7 +58,10 @@ files or memory: it only presses keys and clicks the way you would.
   doing, and waits until you've left them alone for 5 seconds before it carries on.
 - **Stays awake.** While it runs, Windows won't sleep or turn the screen off (a
   dark or locked screen can't be read).
-- **A dark settings window**, and a small bar over Roblox that shows what it's doing.
+- **A dark settings window** with a sidebar of pages. While it runs, a compact
+  dashboard takes its place: counts, rates, the next ascension, what it's doing, and
+  Stop / Pause (the gear opens the settings). The tray icon brings it back, and a
+  small bar over Roblox shows what it's doing.
 
 ## Requirements
 
@@ -92,19 +103,23 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 
 ## Settings
 
-- **Main.** Your rebirths and ascensions, the session so far, runtime, and auto
+The pages in the sidebar:
+
+- **Ascend.** Your rebirths and ascensions, the session so far, runtime, and auto
   ascend on/off.
 - **Upgrades.** Auto upgrade on/off, and **Edit order on the tree** to pick skills
   and levels in order.
 - **Attack.** Auto attack, the weapon names (first = preferred, separated by commas),
   how often to redo the attack and check the weapon, and the Remote Shop position.
   For the position, press Set, hover over Remote Shop in Roblox, then press F6.
-- **Webhook.** Your Discord webhook URL, your Discord user ID (for pings), which
-  messages to send, and how often to send status updates.
-- **Extras.** Each alert, and each part of the status update, can be switched on or
-  off here, plus the start day for rejoining. With the "Disconnected" alert on, you
-  also get a message after each rejoin.
-- **Settings.** The tech tree key (default `k`), the delay after each click, how
+- **Discord.** Your webhook URL, your Discord user ID (for pings), and which
+  messages to send.
+- **Status updates.** How often, one live message or new ones, the screenshot and
+  chart, and what they show.
+- **Alerts.** Each alert, and recovery: reconnect, relaunch and rejoin, with the
+  start day of the new room. With the "Disconnected" alert on, you also get a
+  message after each rejoin.
+- **Advanced.** The tech tree key (default `k`), the delay after each click, how
   often to read the counts, manual positions if auto-detection ever misses, and
   the detailed debug log.
 
