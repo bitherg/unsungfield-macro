@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.4.4"
+VERSION    := "1.5"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1487,9 +1487,9 @@ Start() {
     ShowCounts()
     UpdateButtons()
     Log((resumed ? "started again" : "started") " (auto ascend " (cfg.autoAscend ? "on" : "off") ")")
-    if HdrOn()
-        Problem("Windows HDR is on: screen captures come out too bright (Discord screenshots), and colour checks"
-            . " like the Ascension node may miss - turn HDR off while macroing (Win+Alt+B)")
+    if HdrBoosted()
+        Log("Windows HDR + Auto HDR are on: the game's colours come out boosted in screen captures"
+            . " - the macro allows for that, and darkens the Discord screenshots")
     if opening
         Log("Roblox isn't open - opening Unsungfield")
     SetStatus(opening ? "Opening Unsungfield" : "Running")
@@ -2306,6 +2306,20 @@ HdrOn() {
             return true
     }
     return false
+}
+
+; HDR on and Windows' Auto HDR on for games: the game's colours come out boosted
+; in captures (washed out, pale). The detectors allow for that; the Discord
+; screenshots get darkened back. (Looked up at most once a minute.)
+HdrBoosted() {
+    static at := 0, last := false
+    if at && A_TickCount - at < 60000
+        return last
+    at := A_TickCount
+    auto := ""
+    try auto := RegRead("HKCU\Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings")
+    last := HdrOn() && InStr(auto, "AutoHDREnable=1") > 0
+    return last
 }
 
 ; ---------------------------------------------------------------- where Roblox is
@@ -3505,7 +3519,7 @@ FindNodeBody() {
     loop 40 {
         if sy >= y + h || !PixelSearch(&fx, &fy, x, sy, x + w, y + h, PURPLE_NODE, 40) {
             Trace("no purple node in the tree area (" strays " stray purple pixels skipped)")
-            return ""
+            return NodeFromBoxes(x, y, w, h)
         }
         ; A real node is a solid patch, not a stray pixel.
         if Near(PixelGetColor(fx, fy + 10), PURPLE_NODE, 45) && Near(PixelGetColor(fx, fy + 20), PURPLE_NODE, 45) {
@@ -3520,6 +3534,24 @@ FindNodeBody() {
         sy := fy + 1
     }
     Trace("gave up after 40 stray purple pixels")
+    return NodeFromBoxes(x, y, w, h)
+}
+
+; With Windows Auto HDR boosting the game, the node isn't purple on screen (a pale
+; pink): the helper's node finder knows it by its level box ("ASC 52") with the
+; node's colour above it. The node's middle is ~2.4 box heights above the box's
+; (2.3 boosted, 2.7 not, measured at two zooms).
+NodeFromBoxes(x, y, w, h) {
+    for line in StrSplit(Helper("nodes", x, y, w, h), "`n", "`r") {
+        f := StrSplit(line, "|")
+        if f.Length >= 6 && f[5] = "1" {
+            bh := Integer(f[4])
+            n := {x: f[1] + f[3] // 2, y: f[2] + bh // 2 - Round(bh * 2.4), h: bh * 5}
+            Trace(Format("Ascension node from its level box at {},{} ({}x{}): {},{}", f[1], f[2], f[3], bh, n.x, n.y))
+            return n
+        }
+    }
+    Trace("no Ascension level box either")
     return ""
 }
 
@@ -3750,7 +3782,7 @@ SendReport(kind, extra := "") {
     shot := ""
     if cfg.attachShot && Client(&cx, &cy, &cw, &ch) {
         file := WORK_DIR "\shot" n ".jpg"     ; JPEG: much smaller than a PNG, so a quicker upload
-        if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1
+        if InStr(Helper("shot", cx, cy, cw, ch, file, HdrBoosted() ? "1.6" : "1"), "OK") = 1
             shot := file
     }
     ; The rate chart needs a few minutes of readings first.
