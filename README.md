@@ -44,6 +44,11 @@ files or memory: it only presses keys and clicks the way you would.
   - If Roblox closes or crashes, it opens the game again a minute later (from
     [its page's](https://www.roblox.com/games/94376490993311/Unsungfield) link) and
     walks the menus the same way. Up to 5 tries, 5 minutes apart.
+  - If the Roblox app is on its Home page (or another of its pages) instead of in
+    the game, it opens Unsungfield right away and walks the menus. It waits until
+    you've stopped using the mouse and keyboard, and tries again 90 s later if the game
+    didn't open. It tells the app from the game by reading Roblox's own log
+    (`%LOCALAPPDATA%\Roblox\logs`). In a different game it only waits and clicks nothing.
   - If the server shuts down and the box has no Reconnect button, it clicks Leave
     and relaunches.
   - If Roblox freezes ("Not Responding") for 2 minutes, if Reconnect keeps failing

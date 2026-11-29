@@ -1,4 +1,4 @@
-﻿#Requires AutoHotkey v2.0
+#Requires AutoHotkey v2.0
 #SingleInstance Force
 Persistent
 CoordMode "Mouse", "Screen"
@@ -30,12 +30,14 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.3"
+VERSION    := "1.4"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
 GAME_LINK  := "roblox://experiences/start?placeId=94376490993311"
+GAME_PLACE := "94376490993311"
 RELAUNCH_TRIES := 5
+ROBLOX_LOGS := EnvGet("LOCALAPPDATA") "\Roblox\logs"
 INI        := A_ScriptDir "\unsungfield_macro.ini"
 LOG_FILE   := A_ScriptDir "\unsungfield_macro.log"
 HELPER_PS1 := A_ScriptDir "\unsungfield_helper.ps1"
@@ -241,6 +243,7 @@ traceDepth := 0           ; nesting of the steps in the detailed log
 ignoreInputBefore := 0    ; your mouse / keyboard input before this (the F1 / F3 press) doesn't hold the macro up
 userHold   := false       ; holding off: you're using the mouse / keyboard
 rl         := NewRelaunch() ; Roblox gone (closed, crashed, frozen, server shut down) and relaunching it
+rlog       := NewRobloxLog() ; what Roblox's own log says: on the app's Home page, or in which game
 
 ; `AutoHotkey.exe unsungfield_macro.ahk /test` checks the parsing and exits.
 if A_Args.Length && A_Args[1] = "/test" {
@@ -1792,6 +1795,19 @@ Tick() {
         SetTimer(Tick, -2000)
         return
     }
+    ; The Roblox app's Home page (or another of its pages), not a game: open
+    ; Unsungfield and walk the menus, as after a relaunch. In another game: wait,
+    ; nothing gets clicked there.
+    lg := RobloxWhere()
+    if lg.where = "app" || lg.where = "game" && lg.place != "" && lg.place != GAME_PLACE {
+        acting := true
+        try AwayStep(lg)
+        finally acting := false
+        SetTimer(Tick, -2000)
+        return
+    }
+    if rl.home && lg.where = "game"      ; in Unsungfield after opening it from Home
+        BackFromHome()
     if !WinActive(ROBLOX) {
         ; Just relaunched and you're away: bring the game to the front so it can carry on.
         if rl.active && A_TimeIdlePhysical > 60000 {
@@ -2110,7 +2126,7 @@ ClickLeave(l) {
 ; new room. Up to RELAUNCH_TRIES tries, 5 minutes apart; a rejoin that gets back
 ; into the game starts the count over.
 
-NewRelaunch() => ({gone: 0, tries: 0, next: 0, launchedAt: 0, active: false, why: "", gaveUp: false})
+NewRelaunch() => ({gone: 0, home: 0, tries: 0, next: 0, launchedAt: 0, active: false, why: "", gaveUp: false})
 
 RelaunchStep() {
     global rl
@@ -2121,18 +2137,11 @@ RelaunchStep() {
         rl.gone := now
         Log("Roblox is gone" (rl.why != "" ? " (" rl.why ")" : "") " - relaunching it in a minute")
     }
-    if rl.tries >= RELAUNCH_TRIES && now >= rl.next {
-        SetStatus("Roblox is gone - gave up relaunching it after " RELAUNCH_TRIES " tries")
-        if !rl.gaveUp {
-            rl.gaveUp := true
-            Problem("relaunch: gave up after " RELAUNCH_TRIES " tries")
-            SetAlert("relaunch", true, "Couldn't relaunch Roblox"
-                , "Tried " RELAUNCH_TRIES " times, 5 minutes apart, and the game never got going again. Over to you.")
-        }
-        return
-    }
-    ; Still starting up (no window yet), or stuck that way.
-    if ProcessExist("RobloxPlayerBeta.exe") {
+    if rl.tries >= RELAUNCH_TRIES && now >= rl.next
+        return RelaunchGaveUp("Roblox is gone")
+    ; Still starting up (no window yet), or stuck that way. (The Roblox app
+    ; waiting in the tray with no window is neither: the link opens the game in it.)
+    if ProcessExist("RobloxPlayerBeta.exe") && RobloxWhere().where != "app" {
         if now - Max(rl.gone, rl.launchedAt) > 300000
             CloseRoblox("it was running without a window for 5 minutes")
         else
@@ -2159,6 +2168,65 @@ RobloxBack() {
     rl.gone := 0
     if rl.active && cfg.autoRejoin && !rj.on
         StartRejoin("Roblox was relaunched", 20000)     ; the game takes a while to load
+}
+
+RelaunchGaveUp(what) {
+    global rl
+    SetStatus(what " - gave up opening the game after " RELAUNCH_TRIES " tries")
+    if !rl.gaveUp {
+        rl.gaveUp := true
+        Problem("relaunch: gave up after " RELAUNCH_TRIES " tries")
+        SetAlert("relaunch", true, "Couldn't relaunch Roblox"
+            , "Tried " RELAUNCH_TRIES " times and the game never got going again. Over to you.")
+    }
+}
+
+; On the Roblox app's Home page (or in another game): opens Unsungfield from its
+; link (with "Reconnect, relaunch and rejoin" on), and again 90 s later if it
+; didn't take, up to RELAUNCH_TRIES times. Waits while you're using the PC.
+AwayStep(lg) {
+    global rl, rj
+    if rj.on
+        rj.on := false, Log("rejoin: Roblox left the game - stopped walking the menus")
+    CheckAlerts()
+    if lg.where = "game" {
+        SetStatus("Roblox is in another game (place " lg.place ") - waiting for Unsungfield")
+        return
+    }
+    if !cfg.autoRejoin {
+        SetStatus("On the Roblox home page - join Unsungfield, or turn on 'Reconnect, relaunch and rejoin'")
+        return
+    }
+    now := A_TickCount
+    if !rl.home {
+        rl.home := now
+        Log("Roblox is on its home page, not in the game - opening Unsungfield")
+    }
+    if UserActive() {
+        SetStatus("On the Roblox home page - opening Unsungfield once you stop using the mouse / keyboard")
+        return
+    }
+    if rl.tries >= RELAUNCH_TRIES && now >= rl.next
+        return RelaunchGaveUp("Still on the Roblox home page")
+    if now < rl.next {
+        SetStatus(Format("On the Roblox home page - opening Unsungfield again in {} s", Ceil((rl.next - now) / 1000)))
+        return
+    }
+    rl.tries++, rl.next := now + 90000, rl.launchedAt := now, rl.active := true
+    Problem(Format("opening Unsungfield from the Roblox home page (try {} of {})", rl.tries, RELAUNCH_TRIES))
+    SetStatus(Format("On the Roblox home page - opening Unsungfield (try {} of {})", rl.tries, RELAUNCH_TRIES))
+    try Run(GAME_LINK)
+    catch as e
+        Problem("couldn't open the game's link: " e.Message)
+}
+
+; In the game again after AwayStep opened it: walk the menus into a room.
+BackFromHome() {
+    global rl
+    Log("in the game again" (rl.launchedAt ? Format(" ({} after opening it)", FmtDuration((A_TickCount - rl.launchedAt) / 1000)) : ""))
+    rl.home := 0
+    if cfg.autoRejoin && !rj.on
+        StartRejoin("joined from the Roblox home page", 20000)
 }
 
 ; Back in the game after a relaunch (or any rejoin): the tries start over.
@@ -2203,6 +2271,118 @@ RobloxFrozen() {
     }
     since := 0
     return 2
+}
+
+; ---------------------------------------------------------------- where Roblox is
+; The Roblox app (Home and its other pages) and the games run in one process and
+; one window, so the window alone doesn't say whether you're in the game.
+; Roblox's own log does: "setStage: (stage:LuaApp)" = the app's pages,
+; "(stage:UGCGame)" then "! Joining game '...' place N" = in game N. The log is
+; the one the crash handler names for that process, read only where it has grown.
+
+NewRobloxLog() => ({pid: 0, path: "", lookedAt: 0, pos: 0, where: "", place: "", readAt: 0})
+
+; rlog, brought up to date: .where = "app", "game" (.place: which one, "" while
+; joining) or "" (can't tell - taken as the game, as before).
+RobloxWhere() {
+    global rlog
+    pid := (hwnd := WinExist(ROBLOX)) ? WinGetPID(hwnd) : ProcessExist("RobloxPlayerBeta.exe")
+    if !pid {
+        rlog := NewRobloxLog()
+        return rlog
+    }
+    if pid != rlog.pid
+        rlog := NewRobloxLog(), rlog.pid := pid
+    now := A_TickCount
+    if rlog.path = "" && (!rlog.lookedAt || now - rlog.lookedAt >= 10000) {
+        rlog.lookedAt := now
+        if (rlog.path := RobloxLogPath(pid)) != ""
+            Trace("roblox log (pid " pid "): " rlog.path)
+    }
+    if rlog.path != "" && now - rlog.readAt >= 1500 {
+        rlog.readAt := now
+        was := rlog.where "|" rlog.place
+        try ReadRobloxLog(rlog)
+        catch as e
+            Trace("roblox log: couldn't read it: " e.Message)
+        if rlog.where "|" rlog.place != was
+            Trace("roblox log: " (rlog.where = "app" ? "on the app's pages (Home)" : rlog.where = "game" ? "in a game, place " (rlog.place != "" ? rlog.place : "(joining)") : "?"))
+    }
+    return rlog
+}
+
+; The log file of Roblox process pid: the one its crash handler was started for
+; (its command line has --annotation=PID=<pid> and --attachment=<name>=<path>),
+; else the newest Player log.
+RobloxLogPath(pid) {
+    try for p in ComObjGet("winmgmts:").ExecQuery("SELECT CommandLine FROM Win32_Process WHERE Name = 'RobloxCrashHandler.exe'") {
+        cl := p.CommandLine
+        if RegExMatch(cl, "--annotation=PID=" pid "\b") && RegExMatch(cl, '--attachment=[^="]*=([^"]+?\.log)', &m) && FileExist(m[1])
+            return m[1]
+    }
+    best := "", bestAt := ""
+    loop files ROBLOX_LOGS "\*_Player_*_last.log" {
+        if InStr(A_LoopFileName, "CrashHandler") || A_LoopFileSize < 4096     ; (the link's starter writes ~1 KB and quits)
+            || !RegExMatch(A_LoopFileName, "_(\d{8}T\d{6}Z)_Player_", &t)
+            continue
+        if t[1] > bestAt
+            best := A_LoopFilePath, bestAt := t[1]
+    }
+    return best
+}
+
+; Reads what's new in the log into st. The first time, from the end backwards
+; (4 MB at a time) until a stage / join line turns up.
+ReadRobloxLog(st) {
+    f := FileOpen(st.path, "r")
+    if !f
+        return
+    len := f.Length
+    if len < st.pos
+        st.pos := 0
+    if !st.pos {
+        hi := len
+        loop {
+            lo := Max(0, hi - 0x400000)
+            c := LogChunk(f, lo, hi - lo)
+            if hi = len
+                st.pos := lo + c[2]      ; (a half-written last line: read next time)
+            if RobloxLogScan(st, c[1]) || !lo
+                break
+            hi := lo + 4096              ; (overlapping, for a line cut in two)
+        }
+    } else if len > st.pos {
+        c := LogChunk(f, st.pos, len - st.pos)     ; (whole lines only: the rest next time)
+        RobloxLogScan(st, c[1])
+        st.pos += c[2]
+    }
+    f.Close()
+}
+
+; n bytes of f from `from`, up to the last line end: [text, bytes used].
+LogChunk(f, from, n) {
+    buf := Buffer(Max(n, 1)), f.Pos := from
+    n := f.RawRead(buf, n)
+    used := n
+    while used && NumGet(buf, used - 1, "UChar") != 10
+        used--
+    return [used ? StrGet(buf, used, "UTF-8") : "", used]
+}
+
+; Applies the stage / join lines in text to st, in order. True if there were any.
+RobloxLogScan(st, text) {
+    found := false, p := 1
+    while p := RegExMatch(text, "setStage: \(stage:(\w+)\)|leaveUGCGameInternal|! Joining game '[^']*' place (\d+)", &m, p) {
+        found := true
+        if m[2] != ""
+            st.where := "game", st.place := m[2]
+        else if m[1] = "UGCGame"
+            st.where := "game", st.place := ""
+        else
+            st.where := "app", st.place := ""
+        p += m.Len
+    }
+    return found
 }
 
 ; ================================================================ rejoin
@@ -4063,6 +4243,27 @@ RunSelfTest() {
     counts := ParseCounts(samples[1])
     for row in RatesRows()
         FileAppend(Format("rates card: {:-10} {}`n", row[1], row[2]), "*")
+    ; Roblox's log, written a bit at a time (made-up lines in its format)
+    lf := A_Temp "\unsungfield_selftest_roblox.log"
+    try FileDelete(lf)
+    st := NewRobloxLog(), st.path := lf
+    LogT(x) => "2026-01-01T00:00:00.000Z,1.0,5608,6 [FLog::SingleSurfaceApp] " x "`n"
+    LogJ(id, place) => "2026-01-01T00:00:01.000Z,2.0,58d8,6 [FLog::Output] ! Joining game '" id "' place " place " at 10.0.0.1`n"
+    steps := [["Home", LogT("setStage: (stage:Native)") LogT("setStage: (stage:LuaApp)")]
+        , ["open the game (line half written)", LogT("launchUGCGameInternal") LogT("setStage: (stage:UGCGame)") SubStr(LogJ("aaaa-1111", GAME_PLACE), 1, 60)]
+        , ["the rest of the line", SubStr(LogJ("aaaa-1111", GAME_PLACE), 61)]
+        , ["new room (teleport)", LogJ("bbbb-2222", GAME_PLACE)]
+        , ["Leave", LogT("leaveUGCGameInternal") LogT("setStage: (stage:LuaApp)")]
+        , ["another game", LogT("setStage: (stage:UGCGame)") LogJ("cccc-3333", "1234567")]]
+    for s in steps {
+        FileAppend(s[2], lf, "UTF-8-RAW")
+        ReadRobloxLog(st)
+        FileAppend(Format("roblox log: {:-34} -> {} {}`n", s[1], st.where, st.place), "*")
+    }
+    st := NewRobloxLog(), st.path := lf         ; first look at a log already written
+    ReadRobloxLog(st)
+    FileAppend(Format("roblox log: {:-34} -> {} {}`n", "(read from the end)", st.where, st.place), "*")
+    FileDelete(lf)
     FileAppend(BuildPayload("status", true, true, "", true) "`n", "*")
     FileAppend(BuildPayload("alert", true, false, {title: "No new rebirths for 10 min", text: "stuck at 52"}) "`n", "*")
     FileAppend(BuildPayload("recovered", false, false, {title: "Back to normal", text: "Roblox closed - over"}) "`n", "*")
