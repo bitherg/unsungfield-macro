@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.10"
+VERSION    := "1.10.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -3740,21 +3740,37 @@ CheckCounts() {
 ; 3 red-tinted ones. Both reads together: day, phase and type on all of them.
 ReadPhase() {
     global phase, phaseNote, phaseDay, phaseSince, phaseSeen, lowReads, lowDayFloor, lowDayCheck
+    static panel := [0.008, 0.326], lastWide := 0
     if !Client(&cx, &cy, &cw, &ch)
         return false
-    lines := Ocr(cx + cw * 0.008, cy + ch * 0.326, cw * 0.152, ch * 0.18, "dark", 2)
-    for l in Ocr(cx + cw * 0.008, cy + ch * 0.326, cw * 0.152, ch * 0.18, "colour", 2)
-        lines.Push(l)
-    res := PhaseFromLines(lines)
+    res := PhaseAt(panel, cx, cy, cw, ch)
+    ; Not where it was: the panel can move (user, 11/29), so look down the whole left
+    ; side once (at most every 30 s), and read it properly where it turned up.
+    if !res && A_TickCount - lastWide >= 30000 {
+        lastWide := A_TickCount
+        if (w := PhaseFromLines(Ocr(cx, cy + ch * 0.05, cw * 0.25, ch * 0.85, "dark", 1))) {
+            was := panel
+            panel := [(w.at.x - 16 * cw / 2560 - cx) / cw, (w.at.y - 25 * ch / 1440 - cy) / ch]
+            Log(Format("day panel: found at {},{} (was looked for at {},{})", w.at.x, w.at.y
+                , Round(cx + was[1] * cw + 16 * cw / 2560), Round(cy + was[2] * ch + 25 * ch / 1440)))
+            res := PhaseAt(panel, cx, cy, cw, ch) || w
+        }
+    }
     if !res {
         lowReads := 0
         ; unreadable for 2 minutes (menus, a flash, the panel hidden): unknown from then on
         if phase != "" && A_TickCount - phaseSeen > 120000 {
-            Trace("phase: the day panel hasn't read for 2 min - phase unknown")
+            Log("day panel: can't read the day for 2 minutes - day / night unknown until it can")
             phase := "", phaseNote := "", phaseSince := 0
             PhaseMark("?", "")
         }
         return false
+    }
+    ; What it sees, in the log: on the first read and whenever the day or phase changes.
+    if res.day != phaseDay || res.phase != phase || res.note != "" && res.note != phaseNote {
+        type := res.note != "" ? res.note : res.phase = phase ? phaseNote : ""
+        Log(Format("day panel: Day {}  ·  {}{}  ·  {}", res.day, res.phase, type != "" ? " (" type ")" : ""
+            , res.phase = "Day" ? "no spawns" : "spawns"))
     }
     phaseSeen := A_TickCount
     lowReads := res.day < cfg.rejoinDay ? lowReads + 1 : 0
@@ -3783,28 +3799,47 @@ ReadPhase() {
     return true
 }
 
-; {phase, day, note} from the OCR lines of the day panel, or "" when it isn't there.
-; note = the night type (NightType), "" if none read. Of several phase lines (the
-; dark and the colour read), the one that gave a type wins.
+; The day panel read at its spot (client fractions of the region's top-left; the
+; region is the panel's size at 1440p, 390x260 px, scaled): dark and colour reads.
+PhaseAt(panel, cx, cy, cw, ch) {
+    x := cx + panel[1] * cw, y := cy + panel[2] * ch
+    lines := Ocr(x, y, cw * 0.152, ch * 0.18, "dark", 2)
+    for l in Ocr(x, y, cw * 0.152, ch * 0.18, "colour", 2)
+        lines.Push(l)
+    return PhaseFromLines(lines)
+}
+
+; {phase, day, note, at} from the OCR lines of the day panel, or "" when it isn't
+; there. note = the night type (NightType), "" if none read; at = the "Day N" line.
+; A "Day N" line only counts with the phase line under it, in the same column (3
+; to 12 of its line heights down: the progress bar can sit between them), so the
+; Rewards panel's own "Day 1" and chat text can't pass for it. Of several phase
+; lines (the dark and the colour read), the one that gave a type wins.
 PhaseFromLines(lines) {
-    dayL := ""
-    for l in lines
-        if RegExMatch(l.text, "^\W*Day\s*(\d{1,4})\b", &m)
-            dayL := l, day := Integer(m[1])
-    if !dayL
-        return ""
     best := ""
-    for l in lines {
-        ; (case matters: "Day 75" is the header, "DAY" the phase)
-        if l.y < dayL.y + dayL.h * 3 || Abs(l.x - dayL.x) > 40
-            || !RegExMatch(l.text, "^\W*(DAY|NIGHT|NIGH|IGHT|ECLIPSE|ECLIP)\b\s*(.*)$", &m)
+    for dl in lines {
+        if !RegExMatch(dl.text, "^\W*Day\s*([0-9OoIil|SsBZz]{1,4})\W*$", &dm) || (day := DayNumber(dm[1])) = ""
             continue
-        p := SubStr(m[1], 1, 1) = "E" ? "Eclipse" : m[1] = "DAY" ? "Day" : "Night"
-        r := {phase: p, day: day, note: p = "Day" ? "" : NightType(m[2])}
-        if !best || best.note = "" && r.note != ""
-            best := r
+        for l in lines {
+            ; (case matters: "Day 75" is the header, "DAY" the phase)
+            if l.y < dl.y + dl.h * 3 || l.y > dl.y + dl.h * 12 || Abs(l.x - dl.x) > 40
+                || !RegExMatch(l.text, "^\W*(DAY|NIGHT|NIGH|IGHT|ECLIPSE|ECLIP)\b\s*(.*)$", &m)
+                continue
+            p := SubStr(m[1], 1, 1) = "E" ? "Eclipse" : m[1] = "DAY" ? "Day" : "Night"
+            r := {phase: p, day: day, note: p = "Day" ? "" : NightType(m[2]), at: dl}
+            if !best || best.note = "" && r.note != ""
+                best := r
+        }
     }
     return best
+}
+
+; The day number as OCR read it: "Day 1" comes out "Dayi" (11/29 16:37: the macro
+; couldn't see day 1), so 1 also from i / l / I / |, 0 from O, 5 from S, 8 from B, 2 from Z.
+DayNumber(s) {
+    s := RegExReplace(s, "[Oo]", "0"), s := RegExReplace(s, "[Iil|]", "1"), s := RegExReplace(s, "[Ss]", "5")
+    s := RegExReplace(s, "B", "8"), s := RegExReplace(s, "[Zz]", "2")
+    return RegExMatch(s, "^\d{1,4}$") ? Integer(s) : ""
 }
 
 TitleCase(s) => RegExReplace(s, "(\w+)", "$T1")
@@ -5164,7 +5199,11 @@ RunSelfTest() {
               , [PanelLn("Day 71", 36, 494, 56, 18), PanelLn("ECLIPSE - ARMAGEDDON • DUSK VIOLET", 42, 626)]
               , [PanelLn("Day 73", 36, 494, 58, 18), PanelLn("NIGHT - BRUTAL • DAWI", 42, 658)]
               , [PanelLn("Day 66", 36, 494, 58, 18), PanelLn("NIGHT - NIGHTMARE NOOF", 42, 658)]
-              , [PanelLn("Day 76", 36, 494, 58, 18), PanelLn("NIGHT - EASY MIDNIGY", 42, 658)]] {
+              , [PanelLn("Day 76", 36, 494, 58, 18), PanelLn("NIGHT - EASY MIDNIGY", 42, 658)]
+              , [PanelLn("Dayi", 36, 494, 46, 18), PanelLn("TIME TEFi", 43, 576), PanelLn("DAY", 42, 626)]          ; (day 1, 11/29 16:37)
+              , [PanelLn("Day 70", 37, 494, 57, 17), PanelLn("NIGHT - BLITZKRIEG", 42, 626), PanelLn("Day 1", 279, 832, 38, 15)]   ; (+ the Rewards panel's "Day 1")
+              , [PanelLn("Day 1", 279, 832, 38, 15), PanelLn("DAYS STREAK", 348, 886)]                            ; (the Rewards panel alone)
+              , [PanelLn("Day 12", 36, 800, 58, 18), PanelLn("NIGHT - BRUTAL", 42, 964)]] {                     ; (the panel moved down)
         r := PhaseFromLines(set)
         FileAppend(Format("day panel {}: {}`n", A_Index, r ? Format("day {} {} '{}'", r.day, r.phase, r.note) : "not read"), "*")
     }
@@ -6028,9 +6067,10 @@ DebugShot(reason) {
             if A_Index <= files.Length - 29
                 try FileDelete(A_LoopField)
     }
-    file := dir "\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"
+    name := FormatTime(, "MMdd_HHmmss") "_" reason ".png"     ; (once: the log named the next second's file on 11/29)
+    file := dir "\" name
     if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1 {
-        global lastDebug := "data\debug\" FormatTime(, "MMdd_HHmmss") "_" reason ".png"    ; (named in the next status update)
+        global lastDebug := "data\debug\" name    ; (named in the next status update)
         Log("  saved " lastDebug)
     }
 }
