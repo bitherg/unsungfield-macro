@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.7.1"
+VERSION    := "1.7.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -229,6 +229,7 @@ liveMsgId  := ""          ; the Discord status message being edited in place
 liveStale  := false       ; something was posted below it: move it to the bottom next time
 liveBroken := false       ; editing it failed this run: post new status messages instead
 revealTried := false      ; zoomed out this upgrade pass to look for a hidden skill
+layoutMissed := Map()     ; skill -> {x, y}: where the last layout fit expected the skills it didn't see
 brokeCost  := ""          ; "Need N rebirths" on the last skill that couldn't be afforded
 waitCost   := ""          ; rebirths the step it's saving up for costs ("" = unknown)
 lastPassAt := 0           ; when the last upgrade pass ran
@@ -3370,7 +3371,34 @@ WeaponNames() {
 ; The hotbar's slots: [{n, x, y, state, text}], state 1 = equipped, 0 = not,
 ; -1 = unsure; text = the name under the slot as OCR read it. The helper finds
 ; the slot boxes to the right of the MENU button.
+;
+; A read whose first slot sits a slot or more right of the MENU button is not the
+; hotbar as it is: right after the tree closes its tab bar is still fading out over
+; the slots, and the helper reads 2-4 nameless "slots" numbered from the wrong one
+; (11/29 13:33: "slot 2" was really slot 5; pressing 2 put the Lilac away). Such a
+; read is retried and, if it stays like that, counts as no read at all.
 ReadHotbar() {
+    loop 3 {
+        slots := ReadHotbarOnce()
+        if !slots.Length || !HotbarShifted(slots)
+            return slots
+        Trace(Format("hotbar: first slot at x={}, {} px right of the MENU button - the tree's tab bar still fading over it? looking again"
+            , slots[1].x, slots[1].x - (hotbarAt.x + hotbarAt.w)))
+        Sleep 300
+    }
+    Trace("hotbar: still shifted - taken as unreadable")
+    return []
+}
+
+HotbarShifted(slots) {
+    if !IsObject(hotbarAt)
+        return false
+    n := slots.Length
+    pitch := n >= 2 ? (slots[n].x - slots[1].x) / (n - 1) : 102 * hotbarAt.h / 18
+    return slots[1].x - (hotbarAt.x + hotbarAt.w) > 1.5 * pitch
+}
+
+ReadHotbarOnce() {
     global hotbarAt
     if !Client(&cx, &cy, &cw, &ch)
         return []
@@ -4699,6 +4727,18 @@ RunSelfTest() {
         why := StartDayDoubt({text: t[1], w: t[2], h: t[3]}, v)
         FileAppend(Format("start day '{}' {}x{} -> {}: {}`n", t[1], t[2], t[3], v, why = "" ? "ok" : why), "*")
     }
+    ; hotbar reads (slot x positions as seen 11/29, MENU button 670+66 wide): the real
+    ; row, one slot, and the shifted ones read while the tree's tab bar fades out
+    global hotbarAt
+    keepBar := hotbarAt, hotbarAt := {x: 670, y: 1378, w: 66, h: 18}
+    for xs in [[804, 906, 1008, 1108, 1210, 1312, 1412, 1514, 1616], [794], [1108, 1210, 1312, 1412]
+            , [906, 1008, 1108, 1210, 1312, 1412, 1514, 1616], [1210, 1312]] {
+        slots := [], s := ""
+        for x in xs
+            slots.Push({n: A_Index, x: x}), s .= (s = "" ? "" : ",") x
+        FileAppend(Format("hotbar slots at {}: {}`n", s, HotbarShifted(slots) ? "shifted - read again" : "ok"), "*")
+    }
+    hotbarAt := keepBar
     ; session: save, wipe, carry on
     global running, upgrades, liveMsgId
     running := true, upgrades := 7, liveMsgId := "1234567890", sessionProblems["x: not found"] := 2
@@ -4877,6 +4917,8 @@ NodeStr(n) => IsObject(n) ? Format("{},{}{}{} box {}x{}", n.x, n.y, n.purple ? "
 ; skill is then where the layout puts it, give or take. Each match is still
 ; checked against the popup's title before anything is bought.
 FitLayout(nodes) {
+    global layoutMissed
+    layoutMissed := Map()
     found := Map(), asc := "", tr := ""
     for n in nodes
         if n.purple
@@ -4907,8 +4949,10 @@ FitLayout(nodes) {
                 best := n, bestD := d
         if best
             found[nd[1]] := best, used[best] := true
-        else
+        else {
             missed .= nd[1] " (expected " Round(px) "," Round(py) ")  "
+            layoutMissed[nd[1]] := {x: Round(px), y: Round(py)}
+        }
     }
     if cfg.trace {
         m := ""
@@ -5021,12 +5065,33 @@ RevealSkill(name) {
     revealTried := true
     if popupOpen
         ClosePopup(curNodes)
-    PressKey("-")
-    Sleep 400
-    treeMap := Map(), btnOff.Clear()     ; zooming moves every skill
-    Rescan()
-    Log(Format("zoomed out to look for {}: {} skills on screen", name, curNodes.Length))
-    return LocateSkill(name, curNodes)
+    ; Once, or a second time when the layout still puts it under the chat or off
+    ; the screen (zooming draws the tree in towards the middle).
+    loop 2 {
+        PressKey("-")
+        Sleep 400
+        treeMap := Map(), btnOff.Clear()     ; zooming moves every skill
+        Rescan()
+        Log(Format("zoomed out to look for {}: {} skills on screen", name, curNodes.Length))
+        if (n := LocateSkill(name, curNodes)) || A_Index = 2 || aborting || !running
+            return n
+        if (why := HiddenSpot(name)) = "" || SmallestBox(curNodes) < 34
+            return ""
+        Trace("RevealSkill " name ": still " why " - zooming out once more")
+    }
+}
+
+; Why the last layout fit has `name` where no scan can see it ("" if it doesn't):
+; under the chat, or outside the part of the screen the tree is scanned in.
+HiddenSpot(name) {
+    if !layoutMissed.Has(name)
+        return ""
+    p := layoutMissed[name]
+    if InChat(p.x, p.y)
+        return Format("at {},{}, under the chat", p.x, p.y)
+    if Area(NODE_AREA, &x, &y, &w, &h) && (p.x < x || p.x > x + w || p.y < y || p.y > y + h)
+        return Format("at {},{}, off the screen", p.x, p.y)
+    return ""
 }
 
 ; A skill the pass needs isn't on screen (or wouldn't open): say so, log what
@@ -5211,6 +5276,13 @@ LocateSkill(name, nodes) {
         Trace("in the layout after the rescan")
         return sc.Out(NodeStr(n), n)
     }
+    ; The layout puts it under the chat (where the scan ignores every skill) or off
+    ; the screen: opening the other skills one by one can't find it, zooming out
+    ; can (11/29 13:00: Phoenix under the chat, 6 s of clicking every skill, twice).
+    if (why := HiddenSpot(name)) != "" {
+        Trace("the layout puts " name " " why " - not opening skills one by one")
+        return sc.Out("not found (" why ")", "")
+    }
     Trace("still not matched - opening unknown skills one by one")
     for n in nodes {
         if n.purple || Known(n)
@@ -5362,14 +5434,27 @@ UpgradeSkillBody(name, p, target) {
         if !after {
             ; The popup closed after the click (TryBuy already looked for it
             ; elsewhere): open the skill again and let its level box say.
-            Trace("the popup is gone after the click - opening " name " again to check")
-            ClickAt(p.x, p.y)
-            popupOpen := true
-            Sleep 250
-            if (nb := OpenedPopupButton(p, name)) && (after := ReadSkillPopup(nb, true)) {
-                btn := nb
-                bought := after.lv != "" && info.lv != "" ? after.lv > info.lv : after.maxed && !info.maxed
-                Trace("reopened: " InfoStr(after) " -> bought=" bought)
+            ; (11/29 13:32 twice: a red flash over the popup spot for over a second
+            ; after the buy, the popup back and a level up 3 s later; so a second
+            ; look after a pause)
+            loop 2 {
+                if A_Index = 2 {
+                    Trace("still no popup - waiting a moment (a screen flash?) and opening " name " once more")
+                    Sleep 1200
+                    ClosePopup(curNodes)
+                } else
+                    Trace("the popup is gone after the click - opening " name " again to check")
+                ClickAt(p.x, p.y)
+                popupOpen := true
+                Sleep 250
+                if (nb := OpenedPopupButton(p, name)) && (after := ReadSkillPopup(nb, true)) {
+                    btn := nb
+                    bought := after.lv != "" && info.lv != "" ? after.lv > info.lv : after.maxed && !info.maxed
+                    Trace("reopened: " InfoStr(after) " -> bought=" bought)
+                    break
+                }
+                if aborting || !running
+                    break
             }
         }
         if !after {
