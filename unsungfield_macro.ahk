@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.11.3"
+VERSION    := "1.11.4"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -300,6 +300,16 @@ InstallKeybdHook()
 InstallMouseHook()
 
 BuildGui()
+; `/guitest <page> <file>` (a layout check for changes to the window): the settings
+; window off screen and not activated, on that page; its handle goes to <file> for
+; a capture (PrintWindow), and it closes itself after 10 s. No helper, no game input.
+if A_Args.Length >= 3 && A_Args[1] = "/guitest" {
+    ShowPage(A_Args[2])
+    ui.win.Show("x-4000 y0 NoActivate")
+    FileAppend(ui.win.Hwnd, A_Args[3])
+    Sleep 10000
+    ExitApp()
+}
 ui.win.Show(WinActive(ROBLOX) ? "NoActivate" : "")
 StartHelper()                       ; loading Windows OCR takes a few seconds
 OnExit(OnQuit)
@@ -613,7 +623,7 @@ BuildGui() {
     win.OnEvent("Close", (*) => running ? HideSettings() : ExitApp())
     ui.win := win
     ui.pages := Map(), ui.navItems := Map(), ui.hoverOf := Map(), ui.hand := Map()
-    L := {pg: "", y: 0, bg: TH.bg, card: "", cardY: 0}   ; the page being built and where the next row goes
+    L := {pg: "", y: 0, bg: TH.bg, card: "", cardY: 0, maxY: 0}   ; the page being built, where the next row goes, the lowest page's bottom
     CX := 218, CW := 444                 ; the page's left edge and width (the sidebar is 0..190)
 
     Reg(ctrl) {
@@ -629,6 +639,8 @@ BuildGui() {
     }
     ; A page: its title and a line about what it's for.
     Page(name, title, sub) {
+        if L.pg != ""
+            L.maxY := Max(L.maxY, L.y)   ; (the page before: how far down it went)
         L.pg := name, L.bg := TH.bg, ui.pages[name] := []
         Txt(Format("x{} y22 w{} h34", CX, CW), title, "s16 bold cFFFFFF")
         Txt(Format("x{} y58 w{} h20", CX, CW), sub, "s9 c" TH.dim)
@@ -719,7 +731,7 @@ BuildGui() {
     }
 
     ; ---- sidebar (always visible)
-    win.Add("Text", "x0 y0 w190 h716 Background" TH.side)
+    side := win.Add("Text", "x0 y0 w190 h716 Background" TH.side)     ; (heights / places set at the end, to fit the tallest page)
     win.Add("Text", "x24 y24 w150 h28 Background" TH.side, "UNSUNGFIELD").SetFont("s14 bold cFFFFFF")
     win.Add("Text", "x24 y52 w150 h18 Background" TH.side, "macro v" VERSION).SetFont("s8 c" TH.dim)
     ui.state := win.Add("Text", "x24 y78 w150 h20 Background" TH.side)
@@ -795,9 +807,9 @@ BuildGui() {
     Card("Bot (control it from your phone)")
     ui.botToken   := TextRow("Bot token (Developer Portal > your app > Bot > Reset Token)", cfg.botToken, "Password")
     ui.botChannel := TextRow("Channel ID to post in (right-click the channel, Copy Channel ID)", cfg.botChannel, "Number")
-    ui.botStatus  := Txt(Format("x{} y{} w{} h36", CX + 16, L.y - 4, CW - 32), "", "s9")
-    L.y += 36
-    Hint("With a bot set, it posts everything, with buttons: Status, Screenshot, New room, Reload Roblox (only your user ID below is obeyed).")
+    ui.botStatus  := Txt(Format("x{} y{} w{} h54", CX + 16, L.y - 4, CW - 32), "", "s9")
+    L.y += 54
+    Hint("With a bot set, it posts everything, with buttons: Status, Screenshot, New room, Reload Roblox (only your user ID below is obeyed).", 2)
     CardEnd()
     Buttons(["Copy the bot's invite link", (*) => CopyBotInvite()])
     Card("Webhook (without a bot)")
@@ -873,12 +885,21 @@ BuildGui() {
     Buttons(["Open detailed log", (*) => OpenTrace()], ["Mark a problem  ·  F7", (*) => MarkTrace()])
 
     ; ---- status bar (always visible): a coloured stripe (green = upgrading,
-    ; purple = ascending, ...) next to the current step
+    ; purple = ascending, ...) next to the current step. It goes under the
+    ; tallest page, and the window and sidebar grow to match (the Discord page
+    ; outgrew the old fixed height when the bot card came in, and its last rows
+    ; ended up under the bar).
+    L.maxY := Max(L.maxY, L.y)
+    sy := Max(664, L.maxY + 6), H := sy + 52
     L.pg := "", L.bg := TH.card
-    win.Add("Text", Format("x{} y664 w{} h36 Background{}", CX, CW, TH.card))
-    ui.actStripe := win.Add("Text", Format("x{} y664 w4 h36 Background{}", CX, TH.dim))
-    ui.status := win.Add("Text", Format("x{} y664 w{} h36 0x200 Background{}", CX + 16, CW - 24, TH.card), "Ready. Open Roblox, then press F1.")
+    win.Add("Text", Format("x{} y{} w{} h36 Background{}", CX, sy, CW, TH.card))
+    ui.actStripe := win.Add("Text", Format("x{} y{} w4 h36 Background{}", CX, sy, TH.dim))
+    ui.status := win.Add("Text", Format("x{} y{} w{} h36 0x200 Background{}", CX + 16, sy, CW - 24, TH.card), "Ready. Open Roblox, then press F1.")
     ui.status.SetFont("s9 c" TH.text)
+    side.Move(, , , H)
+    ui.startBtn.Move(, sy - 60)
+    q.Move(, sy - 6)
+    ui.winH := H
 
     ; the hand cursor and hover shades on everything clickable
     OnMessage(0x0200, GuiMouseMove)      ; WM_MOUSEMOVE
@@ -889,7 +910,7 @@ BuildGui() {
     ShowPositions()
     ShowOrder()
     UpdateButtons()
-    win.Show("w" CX + CW + 28 " h716 Hide")
+    win.Show("w" CX + CW + 28 " h" H " Hide")
 }
 
 ; The dashboard while running: counts, rates, what it's doing, and the controls.
