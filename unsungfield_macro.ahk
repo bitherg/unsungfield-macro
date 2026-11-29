@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.10.1"
+VERSION    := "1.10.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1068,6 +1068,14 @@ UnderOverlay(lx, ly, lw, lh) {
 ; [label, value] rows for the card.
 RatesRows() {
     r := Rates(), rows := []
+    ; the day off the game's panel: "70  ·  Night (Blitzkrieg)", flagged when it's low enough to restart
+    d := "-"
+    if phase != "" && phaseDay != "" {
+        d := phaseDay "  ·  " phase (phaseNote != "" ? " (" phaseNote ")" : "")
+        if cfg.lowDayRestart && cfg.autoRejoin && phaseDay < cfg.rejoinDay && !(lowDayFloor && phaseDay >= lowDayFloor)
+            d .= "  ·  low"
+    }
+    rows.Push(["Day", d])
     rows.Push(["Rebirths", r.rebMin = "" ? "-" : FmtRate(r.rebMin) "/min" (r.recentMin != "" ? "  (15m " FmtRate(r.recentMin) ")" : "")])
     if r.rebMin != ""
         rows.Push(["", FmtInt(Round(r.rebMin * 60)) "/hour"])
@@ -1111,7 +1119,7 @@ UpdateRatesPop() {
         ratesPop.title.SetFont("s8 bold c" TH.warn, "Segoe UI")
         ratesPop.time := g.Add("Text", "x0 y0 w10 h10 Right Background" TH.bg)
         ratesPop.time.SetFont("s8 c" TH.dim, "Segoe UI")
-        loop 7 {
+        loop 8 {
             lb := g.Add("Text", "x0 y0 w10 h10 Background" TH.bg)
             lb.SetFont("s8 c" TH.dim, "Segoe UI")
             v := g.Add("Text", "x0 y0 w10 h10 0x4000 Background" TH.bg)     ; (SS_ENDELLIPSIS: never wraps)
@@ -2050,7 +2058,9 @@ TickBody() {
     ; Day / night off the panel on the left, for the status update and the chart.
     if running && !paused && A_TickCount >= nextPhase {
         ReadPhase()
-        nextPhase := A_TickCount + 15000
+        ; (a first read of a low day is checked again in 3 s, not 15: the restart waits
+        ; for two reads agreeing, and on 11/29 16:55 the run was stopped before the second)
+        nextPhase := A_TickCount + (lowReads = 1 ? 3000 : 15000)
     }
     TickReports()
 }
@@ -3774,6 +3784,9 @@ ReadPhase() {
     }
     phaseSeen := A_TickCount
     lowReads := res.day < cfg.rejoinDay ? lowReads + 1 : 0
+    if lowReads = 1 && cfg.lowDayRestart && cfg.autoRejoin && !(lowDayFloor && res.day >= lowDayFloor)
+        Log(Format("low day: Day {} is below the start day {} - checking it again in 3 s, then restarting{}"
+            , res.day, cfg.rejoinDay, res.phase = "Night" ? " once it's day (MAIN MENU only works in the day)" : ""))
     ; The first look after a low-day restart's walk: the day the new room began on.
     ; Still low (the lobby only goes so far: past 65 is unknown) = don't restart
     ; again while the day stays at or above it, or it would go round in circles.
