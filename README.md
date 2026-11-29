@@ -22,7 +22,9 @@ files or memory: it only presses keys and clicks the way you would.
 - **Discord webhook:**
   - Status updates, as one live message that edits itself.
   - An ascension message, with an optional ping.
-  - Rebirth and ascension rates, with a chart.
+  - Rebirth and ascension rates, with a chart. The chart shades day (no spawns),
+    night and eclipse, and marks each new in-game day.
+  - The day number and whether it's day or night, read off the panel on the left.
   - The time left to 100 ascensions.
   - What it's doing right now, and the problems it hit.
   - A session summary when you stop.
