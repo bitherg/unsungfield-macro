@@ -1,4 +1,4 @@
-﻿# Unsungfield Macro
+# Unsungfield Macro
 
 An AutoHotkey v2 macro for the Roblox game **Unsungfield**. It ascends for you, buys
 ascension-tree upgrades in the order you choose, keeps your weapon attacking, and
