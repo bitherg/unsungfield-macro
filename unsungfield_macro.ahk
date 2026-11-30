@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.5"
+VERSION    := "1.12.6"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -136,6 +136,8 @@ MAX_LEVEL := Map("Fortune's Favor", 1, "Phoenix", 1, "Architect", 1, "Mobile Ban
 SETTINGS := [
     ["autoAscend",      "Ascend",   "AutoAscend",              1,     0, 1,     "auto"],
     ["clickMs",         "Ascend",   "ClickEveryMs",            1500,  200, 60000, "clickMs"],
+    ["webhookOn",       "Webhook",  "WebhookOn",               1,     0, 1,     "webhookOn"],
+    ["botOn",           "Webhook",  "BotOn",                   1,     0, 1,     "botOn"],
     ["webhook",         "Webhook",  "Url",                     "",    "", "",   "url"],
     ["userId",          "Webhook",  "UserId",                  "",    "", "",   "userId"],
     ["botToken",        "Webhook",  "BotToken",                "",    "", "",   "botToken"],
@@ -478,8 +480,13 @@ IsBotOwner(id) {
             return true
     return false
 }
-BotOn() => ValidBotToken(cfg.botToken) && ValidUserId(cfg.botChannel)
-CanPost() => BotOn() || ValidWebhook(cfg.webhook)
+; Each has an ON/OFF on the Discord page; off keeps its token / URL saved.
+BotOn() => cfg.botOn && ValidBotToken(cfg.botToken) && ValidUserId(cfg.botChannel)
+WebhookOn() => cfg.webhookOn && ValidWebhook(cfg.webhook)
+CanPost() => BotOn() || WebhookOn()
+
+NoPostWhy() => !cfg.botOn && !cfg.webhookOn ? "The bot and the webhook are both switched off (Discord page)"
+    : "Set up the bot or a webhook on the Discord page first"
 
 ; Where a message goes: the bot's channel, or the webhook (path "/<message id>").
 DiscordUrl(path := "", query := "") => BotOn() ? "https://discord.com/api/v10/channels/" cfg.botChannel "/messages" path
@@ -532,7 +539,9 @@ ShowBotStatus() {
     if !IsSet(ui) || !IsObject(ui) || !ui.HasOwnProp("botStatus")
         return
     s := "", c := TH.dim
-    if cfg.botToken = "" && cfg.botChannel = ""
+    if !cfg.botOn
+        s := "Bot off" (cfg.botToken != "" ? " (its token stays saved)" : "") ": " (WebhookOn() ? "messages go through the webhook below." : "no buttons on your phone.")
+    else if cfg.botToken = "" && cfg.botChannel = ""
         s := "No bot: messages go through the webhook below (no buttons)."
     else if !ValidBotToken(cfg.botToken)
         s := "That doesn't look like a bot token.", c := TH.bad
@@ -880,6 +889,7 @@ BuildGui() {
     ; ---- Discord
     Page("Discord", "Discord", "Messages to a channel, through a bot (with buttons for your phone) or a webhook.")
     Card("Bot (control it from your phone)")
+    ui.botOn      := Toggle("Use the bot", cfg.botOn)
     ui.botToken   := TextRow("Bot token (Developer Portal > your app > Bot > Reset Token)", cfg.botToken, "Password")
     ui.botChannel := TextRow("Channel ID to post in (right-click the channel, Copy Channel ID)", cfg.botChannel, "Number")
     ui.botUsers   := TextRow("Other accounts it obeys too (user IDs, separated by commas)", cfg.botUsers)
@@ -889,6 +899,7 @@ BuildGui() {
     CardEnd()
     Buttons(["Copy the bot's invite link", (*) => CopyBotInvite()])
     Card("Webhook (without a bot)")
+    ui.webhookOn := Toggle("Use the webhook", cfg.webhookOn)
     ui.url       := TextRow("Webhook URL (for a thread, add ?thread_id=<id> at the end)", cfg.webhook)
     ui.urlStatus := Txt(Format("x{} y{} w{} h18", CX + 16, L.y - 4, CW - 32), "", "s9")
     L.y += 18
@@ -1167,7 +1178,10 @@ class UiToggle {
 
 ShowWebhookStatus() {
     ShowBotStatus()
-    if cfg.webhook = "" {
+    if !cfg.webhookOn {
+        ui.urlStatus.SetFont("c" TH.dim)
+        ui.urlStatus.Value := "Webhook off" (cfg.webhook != "" ? " (the URL stays saved)" : "") (BotOn() ? ": the bot posts the messages." : ".")
+    } else if cfg.webhook = "" {
         ui.urlStatus.SetFont("c" TH.dim)
         ui.urlStatus.Value := BotOn() ? "Not needed: the bot posts the messages." : "Paste a webhook URL to get messages on your phone."
     } else if ValidWebhook(cfg.webhook) {
@@ -2101,7 +2115,7 @@ RequestStatus() {
         return
     }
     if !CanPost() {
-        SetStatus("Set up the bot or a webhook on the Discord page first")
+        SetStatus(NoPostWhy())
         return
     }
     acting := true, aborting := false
@@ -2116,7 +2130,7 @@ SendTest() {
         return
     }
     if !CanPost() {
-        SetStatus("Set up the bot or a webhook on the Discord page first")
+        SetStatus(NoPostWhy())
         return
     }
     acting := true
@@ -5504,7 +5518,7 @@ RunSelfTest() {
     DirCreate(dir)
     ; The same output whatever your settings: no bot here (the bot has its own
     ; part below), so the messages are the webhook kind.
-    cfg.botToken := "", cfg.botChannel := ""
+    cfg.botToken := "", cfg.botChannel := "", cfg.botOn := 1, cfg.webhookOn := 1
     LOG_FILE := dir "\macro.log", TRACE_FILE := dir "\trace.log", TRACE_OLD := dir "\trace.old.log"
     SESSION_FILE := dir "\session.txt", HISTORY_FILE := dir "\history.csv"
     try FileDelete(TRACE_FILE)
@@ -5593,6 +5607,14 @@ RunSelfTest() {
     FileAppend(BuildPayload("status", true, true, "", true, true) "`n", "*")      ; (with the buttons, no username)
     FileAppend(BuildPayload("shot", true) "`n", "*")
     FileAppend(Format("bot token in the log: {}`n", Redact("token " cfg.botToken)), "*")
+    ; the ON/OFF switches, with both set up
+    keepSw := [cfg.botOn, cfg.webhookOn, cfg.webhook], cfg.webhook := "https://discord.com/api/webhooks/111/AbC-1"
+    for sw in [[1, 1], [0, 1], [1, 0], [0, 0]] {
+        cfg.botOn := sw[1], cfg.webhookOn := sw[2]
+        FileAppend(Format("bot {} webhook {}: posts through {}`n", sw[1] ? "on" : "off", sw[2] ? "on" : "off"
+            , !CanPost() ? "nothing (" NoPostWhy() ")" : BotOn() ? "the bot" : "the webhook"), "*")
+    }
+    cfg.botOn := keepSw[1], cfg.webhookOn := keepSw[2], cfg.webhook := keepSw[3]
     ; who it obeys (made-up IDs): your ID, then the others, each once, junk left out
     keepUsers := [cfg.userId, cfg.botUsers]
     cfg.userId := "123456789012345678", cfg.botUsers := "234567890123456789, 345678901234567890;junk 123456789012345678"
