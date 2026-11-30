@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.3"
+VERSION    := "1.12.4"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1772,7 +1772,7 @@ Start() {
     global nextRead, nextStatus, pendingReport, nextUpgrade, upgrades, maxed, levels
     global treeMap, btnOff, layoutMap, popupOpen, upgradeState, fitCount, retries, nextAttack, waitingFor
     global rebGained, lastReb, lastRebAt, pendingReb, rateLog, ascLog, equipPending, phaseLog, nextPhase
-    global lowReads, lowDayNext, lowDayFloor, lowDayCheck
+    global lowReads, lowDayNext, lowDayFloor, lowDayCheck, phase, phaseNote, phaseDay, phaseSince, phaseSeen
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
     global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck
@@ -1788,8 +1788,10 @@ Start() {
     ; Roblox open but another window in front (the macro's own, say): switch to it,
     ; since the macro waits while another window is in front (user, 11/29).
     if !opening && !WinActive(ROBLOX) {
+        was := ActiveWindowName()
         try WinActivate(ROBLOX)
         try WinWaitActive(ROBLOX, , 2)
+        Log("switched to Roblox (" was " was in front)" (WinActive(ROBLOX) ? "" : " - but Windows kept it behind: click into Roblox"))
     }
     if ConvertOldPositions(cfg)          ; old screen-pixel positions, now that Roblox is open
         ShowPositions()
@@ -1806,8 +1808,9 @@ Start() {
     waitingFor := "", waitCost := "", noted.Clear()
     rebGained := 0, lastReb := "", lastRebAt := 0, pendingReb := "", rateLog := [], ascLog := []
     phaseLog := [], nextPhase := 0, lowReads := 0, lowDayNext := 0, lowDayFloor := 0, lowDayCheck := false
-    if phase != ""                       ; (the phase read before the start carries on)
-        phaseLog.Push([A_TickCount, SubStr(phase, 1, 1), phaseDay, phaseNote])
+    ; (the day and phase are read afresh: what was read before a stop can be out of
+    ; date by now, and showed as "Day 70 · Night (Blitzkrieg)" on day 71, 11/29 19:57)
+    phase := "", phaseNote := "", phaseDay := "", phaseSince := 0, phaseSeen := 0
     equipPending := cfg.equipOnStart
     lastGainAt := lastReadOk := lastBuyAt := activeSince := A_TickCount
     alertOn := Map(), nextDcCheck := 0, problems := Map(), sessionProblems := Map()
@@ -3460,6 +3463,8 @@ AscendStep() {
         return sc.Ret("clicked the popup button at " b.x "," b.y " (click #" clicks ")")
     }
     if !node {
+        if UnzoomTree("looking for the Ascension node")     ; (zoomed in too far: back out, and the next round finds it)
+            return sc.Ret("no node - zoomed out to see the tree")
         SetStatus("Can't see the Ascension node - keep it on screen in the tree")
         return sc.Ret("no node")
     }
@@ -5731,6 +5736,8 @@ UpgradeStep() {
         return sc.Ret("retry: no ASCENSION tab")
     }
     curNodes := ScanTree()
+    if !curNodes.Length && UnzoomTree("looking for skills to upgrade")
+        curNodes := ScanTree()
     if !curNodes.Length {
         SetStatus("Upgrade: can't see any skills in the tree")
         DebugShot("no_skills")
@@ -6056,6 +6063,8 @@ FitTree(nodes) {
     global treeMap, fitCount
     static inStopped := -1               ; skills on screen when zooming in last went too far
     out := false
+    if nodes.Length && SmallestBox(nodes) > 100 && UnzoomTree("level boxes " SmallestBox(nodes) " px wide, 60 is the usual")
+        nodes := ScanTree()
     loop 4 {
         if !nodes.Length || aborting || nodes.Length <= fitCount || !NearEdge(nodes) || SmallestBox(nodes) < 34
             break
@@ -6138,6 +6147,35 @@ ZoomIn(arg := "") {
     } else
         PressKey(way)
     return way
+}
+
+; The tree zoomed in so far that its level boxes are too big for the skill finder
+; (it takes up to 140 px wide; 11/29 19:57 they were ~180 and it saw no skills at
+; all, so nothing was bought or ascended): zoom out ("-") until skills show at a
+; size it reads well (90 px or less; 60 is the usual), up to 10 steps. Only with
+; the tree open on ASCENSION. True if it zoomed and skills are showing now.
+UnzoomTree(why) {
+    global treeMap
+    static lastAt := 0
+    if A_TickCount - lastAt < 20000 || !FindAscTab()     ; (not over and over; and only on the tree)
+        return false
+    lastAt := A_TickCount
+    nodes := ScanTreeOnce(), steps := 0
+    while steps < 10 && !aborting && running && !(nodes.Length && SmallestBox(nodes) <= 90) {
+        PressKey("-")
+        Sleep 400
+        steps++
+        nodes := ScanTreeOnce()
+    }
+    if !steps
+        return false
+    treeMap := Map(), btnOff.Clear()       ; zooming moves every skill
+    ok := nodes.Length > 0
+    Log(Format("zoomed out {} step{} ({}): the tree was zoomed in too far to see its skills{}", steps, steps = 1 ? "" : "s", why
+        , ok ? " - " nodes.Length " on screen now, level boxes " SmallestBox(nodes) " px" : " - still none on screen"))
+    if !ok
+        DebugShot("unzoom_no_skills")
+    return ok
 }
 
 SmallestBox(nodes) {
