@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.8"
+VERSION    := "1.12.9"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -262,6 +262,7 @@ activity   := ""          ; what it's doing (the status bar, minus its own Disco
 weaponState := ""         ; what the last weapon check found / did
 lastAttackAt := 0         ; when the auto attack trick was last done
 liveMsgId  := ""          ; the Discord status message being edited in place
+liveDest   := ""          ; where it was posted (DiscordDest), "" = not known (a resumed session)
 liveStale  := false       ; something was posted below it: move it to the bottom next time
 liveBroken := false       ; editing it failed this run: post new status messages instead
 revealTried := false      ; zoomed out this upgrade pass to look for a hidden skill
@@ -485,7 +486,12 @@ BotOn() => cfg.botOn && ValidBotToken(cfg.botToken) && ValidUserId(cfg.botChanne
 WebhookOn() => cfg.webhookOn && ValidWebhook(cfg.webhook)
 CanPost() => BotOn() || WebhookOn()
 
-NoPostWhy() => !cfg.botOn && !cfg.webhookOn ? "The bot and the webhook are both switched off (Discord page)"
+; Where messages go right now, to tell when that changed (the live status message
+; can only be edited where it was posted). Kept in memory only and never logged
+; (it holds the webhook URL, a secret).
+DiscordDest() => BotOn() ? "bot " cfg.botChannel : "webhook " cfg.webhook
+
+NoPostWhy() =>!cfg.botOn && !cfg.webhookOn ? "The bot and the webhook are both switched off (Discord page)"
     : "Set up the bot or a webhook on the Discord page first"
 
 ; Where a message goes: the bot's channel, or the webhook (path "/<message id>").
@@ -644,6 +650,8 @@ BotCommand(cmd, app, tok) {
     }
     if !running
         return BotReply(app, tok, "The macro is stopped: press F1 on the PC first.")
+    if paused && cmd = "reload"          ; (closed now, the relaunch would wait for the pause to end)
+        return BotReply(app, tok, "The macro is paused: Start / Resume first, then reload.")
     if rj.on
         return BotReply(app, tok, "It's in the game's menus right now (" rj.why "): try again once it's back in the game.")
     if cmd = "newroom" {
@@ -2031,12 +2039,18 @@ OrderHistory() {
 ; clocks don't count it.
 ; Moves every run timestamp forward by d ms (a pause that shouldn't count).
 ShiftClock(d) {
-    global startTick, lastGainAt, lastReadOk, lastBuyAt, activeSince, lastAttackAt, nextStatus
+    global startTick, lastGainAt, lastReadOk, lastBuyAt, activeSince, lastAttackAt, nextStatus, phaseSince, phaseSeen
     startTick += d
     for e in rateLog
         e[1] += d
     for e in ascLog
         e[1] += d
+    for e in phaseLog                    ; (the chart's day / night bands stay lined up with the rates)
+        e[1] += d
+    if phaseSince
+        phaseSince += d
+    if phaseSeen
+        phaseSeen += d
     lastGainAt += d, lastReadOk += d, lastBuyAt += d, activeSince += d, nextStatus += d
     if lastAttackAt
         lastAttackAt += d
@@ -3432,7 +3446,7 @@ MenuPlan(lines, st, readSpot := "") {
     }
 
     ; the deploy screen:  [<]  5 OF 9  [>]  DEPLOY,  < BACK  RANDOM
-    if F("i)^DEPLOY") || (F("i)^RANDOM$") && F("i)^OF\s*\d")) {
+    if F("i)^DEPLOY") || (F("i)^RANDOM$") && F("i)^OF\s*[\dSgB]\W*$")) {
         rd := F("i)^RANDOM$")
         ; (after a click the cursor sits on the word: "< B CK", "CK" left of RANDOM count too)
         bk := F("i)^\W*BACK$") || rd && F("i)^\W*B?\s*A?\s*C\s*K$", (l) => Abs(MidY(l) - MidY(rd)) < rd.h && l.x < rd.x)
@@ -3453,7 +3467,8 @@ MenuPlan(lines, st, readSpot := "") {
         if cfg.deploySpot && !st.spotDone && readSpot {
             want := cfg.deploySpot, u := ""
             ; At 1440p: "OF 9" 51 px wide, its middle 1278,1177; RANDOM 104 px, 161 px right / 178 down from that
-            if (of := F("i)^OF\s*\d"))
+            ; (OCR often reads it "OF S": 11/29 21:31)
+            if (of := F("i)^OF\s*[\dSgB]\W*$"))
                 u := of.w / 51, mx := MidX(of), my := MidY(of)
             else if rd
                 u := rd.w / 104, mx := MidX(rd) - 161 * u, my := MidY(rd) - 178 * u
@@ -3633,6 +3648,15 @@ AttackStep() {
     weapon := weaponState := EquipWeapon()
     if aborting
         return sc.Ret(false)
+    if InStr(weapon, "hotbar not found") {
+        ; Something covers the screen (the hotbar is always there in the game): on
+        ; 11/29 21:32 the Memory Repository box, right where the drag presses down.
+        ; No drag over whatever that is: try again soon, not at the next redo.
+        nextAttack := A_TickCount + 30000
+        Log("auto attack: the hotbar can't be seen (something over the screen?) - no drag, trying again in 30 s")
+        SetStatus("Auto attack: hotbar not found - trying again in 30 s")
+        return sc.Ret(false)
+    }
     ; Hold on the game, drag onto Remote Shop, let go there.
     hx := cx + cw // 2, hy := cy + Round(ch * 0.45)
     Trace(Format("drag: press at {},{} (pixel {}), release on Remote Shop {},{} (pixel {})"
@@ -3655,13 +3679,7 @@ AttackStep() {
     Trace(Format("drag: released at {},{} (wanted {},{})", mx, my, shop.x, shop.y))
     lastAttackAt := A_TickCount
     Log("auto attack: done (" weapon ")")
-    if InStr(weapon, "hotbar not found") {
-        ; No weapon in hand: try again soon, not at the next redo.
-        nextAttack := A_TickCount + 30000
-        SetStatus("Auto attack: hotbar not found - trying the weapon again in 30 s")
-        return sc.Ret(true)
-    }
-    nextAttack := A_TickCount + cfg.attackMin * 60000
+    nextAttack :=A_TickCount + cfg.attackMin * 60000
     nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
     SetStatus("Auto attack on - redoing it in " cfg.attackMin " min")
     return sc.Ret(true)
@@ -4896,12 +4914,19 @@ Area(a, &x, &y, &w, &h) {
 ; once something else was posted below it, the old copy is deleted and a new
 ; one posted, so it stays at the bottom.
 SendReport(kind, extra := "") {
-    global lastSent, liveMsgId, liveStale, problems
+    global lastSent, liveMsgId, liveStale, problems, liveBroken
     static seq := 0
     if !CanPost()
         return false
     DirCreate(WORK_DIR)
     n := ++seq
+    ; The live message went to another place (the bot switched on / off, another
+    ; channel or webhook): it can't be edited or deleted from here, start a new one.
+    if liveMsgId != "" && liveDest != "" && liveDest != DiscordDest() {
+        Trace("live status message " liveMsgId " was posted " (InStr(liveDest, "bot") = 1 ? "by the bot" : "through the webhook")
+            . ", messages go " (BotOn() ? "through the bot" : "through the webhook") " now (or another channel / URL): starting a new one")
+        liveMsgId := "", liveBroken := false
+    }
     live := kind = "status" && running && cfg.liveStatus && !liveBroken
     if live && liveMsgId != "" && liveStale {
         DeleteMessage(liveMsgId)
@@ -4974,7 +4999,7 @@ SendReport(kind, extra := "") {
         , edit ? "editing live message " liveMsgId : live ? "new live message" : "new message"
         , cfg.attachShot ? (shot != "" ? "ok" : "FAILED") : "off", cfg.attachChart ? (chart != "" ? "ok" : "none yet") : "off", pid))
     posts.Push({pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body, html], start: A_TickCount
-        , live: live, edit: edit, body: body})
+        , live: live, edit: edit, body: body, dest: DiscordDest()})
     SetTimer(CheckPosts, 300)
     lastSent := FormatTime(, "HH:mm:ss") " " kind " (sending)"
     ShowLastSent()
@@ -4991,7 +5016,7 @@ DeleteMessage(id) {
 
 ; Finishes off uploads that are done: logs them and deletes their files.
 CheckPosts() {
-    global lastSent, liveMsgId, liveBroken, pendingReport
+    global lastSent, liveMsgId, liveBroken, pendingReport, liveDest
     i := posts.Length
     while i >= 1 {
         p := posts[i]
@@ -5016,7 +5041,7 @@ CheckPosts() {
                 b := ""
                 try b := FileRead(p.body, "UTF-8")
                 if (id := MessageId(b)) != ""
-                    liveMsgId := id
+                    liveMsgId := id, liveDest := p.dest
             } else if p.live && p.edit && !ok && code != "" {
                 if code = "404" || code = "400" || code = "403" {
                     ; Deleted in Discord (404): post a new one. 400 / 403: editing
@@ -5671,6 +5696,10 @@ RunSelfTest() {
         }
         FileAppend(Format("deploy, want {}, reads '{}': {} at {},{}`n", c[1], n, pl.what, pl.x, pl.y), "*")
     }
+    ; ...with "OF 9" read as "OF S" and RANDOM not read (the number's place from "OF S" alone)
+    cfg.deploySpot := 5, st := NewRejoin()
+    pl := MenuPlan([{text: "OF S", x: 1254, y: 1171, w: 50, h: 11, chat: false}, deploy[2]], st, (*) => "2")
+    FileAppend(Format("deploy, 'OF S', want 5, reads '2': {} at {},{}`n", pl.what, pl.x, pl.y), "*")
     cfg.deploySpot := keepSpot
     ; weapon names as OCR reads them under the hotbar slots
     for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
@@ -6298,12 +6327,22 @@ UnzoomTree(why) {
     if !steps
         return false
     treeMap := Map(), btnOff.Clear()       ; zooming moves every skill
-    ok := nodes.Length > 0
-    Log(Format("zoomed out {} step{} ({}): the tree was zoomed in too far to see its skills{}", steps, steps = 1 ? "" : "s", why
-        , ok ? " - " nodes.Length " on screen now, level boxes " SmallestBox(nodes) " px" : " - still none on screen"))
-    if !ok
-        DebugShot("unzoom_no_skills")
-    return ok
+    if nodes.Length {
+        Log(Format("zoomed out {} step{} ({}): the tree was zoomed in too far to see its skills - {} on screen now, level boxes {} px"
+            , steps, steps = 1 ? "" : "s", why, nodes.Length, SmallestBox(nodes)))
+        return true
+    }
+    ; Zooming out never showed a skill: too far in wasn't the trouble (something over
+    ; the tree, or already zoomed far out). Put the zoom back as it was, or each
+    ; try (every 20 s) would shrink the tree further until nothing could ever show.
+    DebugShot("unzoom_no_skills")
+    loop steps {
+        ZoomIn()
+        Sleep 250
+    }
+    Log(Format("zoomed out {} steps ({}) but no skills showed - zoomed back in, not a zoom problem", steps, why))
+    lastAt := A_TickCount + 100000       ; (no trying again for 2 minutes: 20 key presses every 20 s otherwise)
+    return false
 }
 
 SmallestBox(nodes) {
