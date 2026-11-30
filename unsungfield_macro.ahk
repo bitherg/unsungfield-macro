@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.2"
+VERSION    := "1.12.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -609,7 +609,7 @@ BotCommand(cmd, app, tok) {
     if cmd = "start" {
         if running && !paused
             return BotReply(app, tok, "It's already running.")
-        if WinExist(ROBLOX) && !WinActive(ROBLOX) {
+        if running && paused && WinExist(ROBLOX) && !WinActive(ROBLOX) {    ; (Start does it for a start)
             try WinActivate(ROBLOX)
             try WinWaitActive(ROBLOX, , 2)
         }
@@ -1785,6 +1785,12 @@ Start() {
         return
     }
     opening := !WinExist(ROBLOX)         ; Roblox isn't open: Tick opens Unsungfield straight away
+    ; Roblox open but another window in front (the macro's own, say): switch to it,
+    ; since the macro waits while another window is in front (user, 11/29).
+    if !opening && !WinActive(ROBLOX) {
+        try WinActivate(ROBLOX)
+        try WinWaitActive(ROBLOX, , 2)
+    }
     if ConvertOldPositions(cfg)          ; old screen-pixel positions, now that Roblox is open
         ShowPositions()
     statusOn := cfg.statusMin > 0 && CanPost()
