@@ -1542,13 +1542,14 @@ public static class UfChart {
 # rebirths per minute in each kind of phase. Same data file as UfChart.
 function Write-ChartHtml([string]$data, [string]$html) {
     $r = New-Object System.Text.StringBuilder; $a = New-Object System.Text.StringBuilder; $d = New-Object System.Text.StringBuilder
-    $end = "0"; $start = ""
+    $end = "0"; $start = ""; $hist = ""
     foreach ($line in [IO.File]::ReadAllLines($data)) {
         $f = $line.Trim() -split ' '
         if ($f.Count -lt 2) { continue }
         switch ($f[0]) {
             'end'   { $end = $f[1] }
             'start' { $start = $f[1] }
+            'hist'  { $hist = $line.Trim().Substring(5) }
             'r'     { if ($f.Count -ge 3) { [void]$r.Append("[$($f[1]),$($f[2])],") } }
             'a'     { if ($f.Count -ge 3) { [void]$a.Append("[$($f[1]),$($f[2])],") } }
             'd'     {
@@ -1560,7 +1561,17 @@ function Write-ChartHtml([string]$data, [string]$html) {
             }
         }
     }
-    $json = "const D={end:$end,start:`"$($start -replace '[^0-9T:-]', '')`",r:[$($r.ToString().TrimEnd(','))],a:[$($a.ToString().TrimEnd(','))],d:[$($d.ToString().TrimEnd(','))]};"
+    # past runs, from the macro's history file (ended_utc,runtime_s,ascensions,rebirths,gap_s,gaps,"order")
+    $h = New-Object System.Text.StringBuilder
+    if ($hist -and (Test-Path -LiteralPath $hist)) {
+        foreach ($hl in [IO.File]::ReadAllLines($hist)) {
+            if ($hl -match '^(\d{14}),(\d+),(\d+),(\d+),(\d+),(\d+),"(.*)"$') {
+                $ord = ($Matches[7] -replace '[^A-Za-z0-9 :|''.+-]', '') -replace "'", "\u0027"
+                [void]$h.Append("[`"$($Matches[1])`",$($Matches[2]),$($Matches[3]),$($Matches[4]),$($Matches[5]),$($Matches[6]),`"$ord`"],")
+            }
+        }
+    }
+    $json = "const D={end:$end,start:`"$($start -replace '[^0-9T:-]', '')`",r:[$($r.ToString().TrimEnd(','))],a:[$($a.ToString().TrimEnd(','))],d:[$($d.ToString().TrimEnd(','))],h:[$($h.ToString().TrimEnd(','))]};"
     [IO.File]::WriteAllText($html, $script:chartHtml.Replace('/*DATA*/', $json), (New-Object System.Text.UTF8Encoding $false))
 }
 
@@ -1569,60 +1580,111 @@ $script:chartHtml = @'
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Unsungfield run</title>
 <style>
-:root{--bg:#2b2d31;--panel:#313338;--grid:#3f4147;--text:#dbdee1;--dim:#949ba4;--green:#57f287;--purple:#b57bff;
-  --day:#4a4630;--night:#1a1c2a;--blitz:#4a1e28;--eclipse:#4a2a5e}
+:root{--bg:#2b2d31;--panel:#313338;--panel2:#26282c;--grid:#3f4147;--text:#dbdee1;--dim:#949ba4;--purple:#b57bff;
+  --day:#4a4630;--night:#1a1c2a;--blitz:#4a1e28;--eclipse:#4a2a5e;--tipbg:#111214;--bar:#57f287}
+:root[data-theme=light]{--bg:#f2f3f5;--panel:#ffffff;--panel2:#e9eaee;--grid:#d4d7dc;--text:#1e1f22;--dim:#5c6068;--purple:#7a3fe0;
+  --day:#f3e8bd;--night:#d8dcef;--blitz:#f4cad2;--eclipse:#e4d0f3;--tipbg:#ffffff}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
-main{max-width:1200px;margin:0 auto;padding:16px}
+main{max-width:1280px;margin:0 auto;padding:16px}
 h1{font-size:20px;margin:0 0 2px}
 .sub{color:var(--dim);margin:0 0 14px}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:14px}
 .stat{background:var(--panel);border-radius:8px;padding:8px 12px}
 .stat b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
 .stat span{color:var(--dim);font-size:12px}
-.controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:6px 0 10px;color:var(--dim)}
-.controls label{display:flex;gap:6px;align-items:center;cursor:pointer}
-select,button{background:var(--panel);color:var(--text);border:1px solid var(--grid);border-radius:6px;padding:4px 8px;font:inherit;cursor:pointer}
+details.adjust{background:var(--panel);border-radius:8px;padding:8px 12px;margin-bottom:12px;position:sticky;top:0;z-index:5;box-shadow:0 2px 10px #0004}
+details.adjust summary{cursor:pointer;font-weight:600;color:var(--dim);font-size:12px;letter-spacing:.05em}
+.row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:8px 0 2px;color:var(--dim);font-size:13px}
+.row b{color:var(--text);font-weight:600;min-width:62px;font-size:12px}
+.row label{display:flex;gap:6px;align-items:center;cursor:pointer}
+select,button,input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--grid);border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
+input[type=number]{width:74px;cursor:text}
+input[type=color]{width:34px;height:24px;border:1px solid var(--grid);border-radius:4px;background:none;padding:0;cursor:pointer}
+input[type=range]{width:110px}
 button:hover,select:hover{border-color:var(--dim)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--dim);font-size:12px;margin-bottom:8px}
 .sw{display:inline-block;width:12px;height:12px;border:1px solid var(--dim);vertical-align:-2px;margin-right:5px}
 .card{background:var(--panel);border-radius:8px;padding:10px 8px 6px;margin-bottom:12px}
 .card h2{font-size:12px;letter-spacing:.05em;color:var(--dim);margin:0 6px 6px;font-weight:600}
+.card h2 small{font-weight:400;letter-spacing:0}
 svg{display:block;width:100%;touch-action:none;user-select:none;-webkit-user-select:none}
 svg text{font:12px "Segoe UI",system-ui,sans-serif}
-.tip{position:fixed;pointer-events:none;background:#111214;border:1px solid var(--grid);border-radius:6px;padding:7px 9px;
-  font-size:12px;display:none;z-index:9;white-space:nowrap;box-shadow:0 4px 14px #0008}
-.tip b{color:var(--green)}
+.tip{position:fixed;pointer-events:none;background:var(--tipbg);border:1px solid var(--grid);border-radius:6px;padding:7px 9px;
+  font-size:12px;display:none;z-index:9;white-space:nowrap;box-shadow:0 4px 14px #0006}
+.tip b{color:var(--bar)}
+.wrap{overflow-x:auto}
 table{border-collapse:collapse;width:100%}
-th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--grid)}
-th{color:var(--dim);font-weight:600;font-size:12px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid)}
+th{color:var(--dim);font-weight:600;font-size:12px;white-space:nowrap}
+th.sort{cursor:pointer}th.sort:hover{color:var(--text)}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--panel2)}
+tr.out td{opacity:.45}
+td.order{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
 .rate{display:flex;align-items:center;gap:8px;justify-content:flex-end}
-.rate i{display:inline-block;height:8px;background:var(--green);border-radius:4px;opacity:.75}
+.rate i{display:inline-block;height:8px;background:var(--bar);border-radius:4px;opacity:.75}
+.hint{color:var(--dim);font-size:12px}
 @media (max-width:640px){main{padding:10px}.hide-s{display:none}}
 </style></head><body><main>
 <h1>Unsungfield run</h1><p class="sub" id="sub"></p>
 <div class="stats" id="stats"></div>
-<div class="controls">
-  <label>Bar width <select id="bucket"></select></label>
-  <label><input type="checkbox" id="bands" checked> Day / night bands</label>
-  <label><input type="checkbox" id="ascs" checked> Ascensions</label>
-  <button id="reset" hidden>Show the whole run</button>
-  <span class="hide-s">Drag across a chart to zoom in.</span>
-</div>
+<details class="adjust" open><summary>ADJUST</summary>
+  <div class="row"><b>Range</b>
+    <label><select data-k="range"><option value="all">Whole run</option><option value="15">Last 15 min</option><option value="30">Last 30 min</option><option value="60">Last hour</option><option value="180">Last 3 hours</option></select></label>
+    <button id="left" title="Back (left arrow)">&#9664;</button><button id="right" title="Forward (right arrow)">&#9654;</button>
+    <button id="zin" title="Zoom in (+)">Zoom in</button><button id="zout" title="Zoom out (-)">Zoom out</button>
+    <button id="reset" title="The whole run (0)">Whole run</button>
+    <span class="hint hide-s">Drag across a chart to zoom to it, or use the mouse wheel over it.</span>
+  </div>
+  <div class="row"><b>Chart</b>
+    <label>Show <select data-k="metric"><option value="min">Rebirths / min</option><option value="hour">Rebirths / hour</option><option value="total">Rebirths earned (total)</option></select></label>
+    <label>As <select data-k="style"><option value="bars">Bars</option><option value="line">Line</option><option value="both">Bars + line</option></select></label>
+    <label>Bar width <select id="bucket" data-k="bucket"></select></label>
+    <label>Smoothing <select data-k="smooth"><option value="0">Off</option><option value="3">3 bars</option><option value="5">5 bars</option><option value="9">9 bars</option><option value="15">15 bars</option></select></label>
+    <label>Top of the scale <input type="number" min="0" step="any" data-k="ymax" placeholder="auto"></label>
+  </div>
+  <div class="row"><b>Layers</b>
+    <label><input type="checkbox" data-k="bands"> Day / night bands</label>
+    <label><input type="checkbox" data-k="labels"> Night names</label>
+    <label><input type="checkbox" data-k="days"> Day numbers</label>
+    <label><input type="checkbox" data-k="asc"> Ascensions</label>
+    <label><input type="checkbox" data-k="avg"> Average line</label>
+    <label><input type="checkbox" data-k="grid"> Grid</label>
+  </div>
+  <div class="row"><b>Look</b>
+    <label>Time as <select data-k="axis"><option value="clock">Clock time</option><option value="since">Time since the start</option></select></label>
+    <label>Chart height <input type="range" min="160" max="640" step="20" data-k="h1"></label>
+    <label>Ascension chart <input type="range" min="80" max="360" step="10" data-k="h2"></label>
+    <label>Bar colour <input type="color" data-k="color"></label>
+    <label>Theme <select data-k="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+    <button id="csv">Save the bars as CSV</button>
+    <button id="defaults">Reset these settings</button>
+  </div>
+</details>
 <div class="legend" id="legend"></div>
-<div class="card"><h2>REBIRTHS PER MINUTE</h2><svg id="c1"></svg></div>
+<div class="card"><h2 id="h1t">REBIRTHS PER MINUTE</h2><svg id="c1"></svg></div>
 <div class="card"><h2>ASCENSIONS THIS RUN</h2><svg id="c2"></svg></div>
-<div class="card"><h2>BY PHASE</h2><table id="tbl"></table></div>
+<div class="card"><h2>BY PHASE <small id="phaseNote"></small></h2><div class="wrap"><table id="tbl"></table></div></div>
+<div class="card"><h2>EACH ASCENSION <small>(click one to zoom to it)</small></h2><div class="wrap"><table id="asclist"></table></div></div>
+<div class="card"><h2>PAST RUNS <small>(from the macro's history; click a heading to sort)</small></h2><div class="wrap"><table id="hist"></table></div></div>
+<p class="hint" id="made"></p>
 </main><div class="tip" id="tip"></div>
 <script>
 /*DATA*/
 const NS = "http://www.w3.org/2000/svg", $ = id => document.getElementById(id);
-const R = D.r, A = D.a, P = D.d, END = Math.max(D.end, 1);
+const R = D.r, A = D.a, P = D.d, HIST = D.h || [], END = Math.max(D.end, 1);
 const START = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(D.start) ? new Date(D.start) : null;
 
-// rebirths earned by second t: straight lines between readings
-function at(t) {
+// ---- settings (remembered in this browser)
+const DEF = { range: "all", metric: "min", style: "bars", bucket: "0", smooth: "0", ymax: "", bands: true, labels: true, days: true,
+  asc: true, avg: true, grid: true, axis: "clock", h1: 300, h2: 130, color: "#57f287", theme: "dark" };
+let S = Object.assign({}, DEF);
+try { Object.assign(S, JSON.parse(localStorage.getItem("ufChart") || "{}")); } catch (_) {}
+const save = () => { try { localStorage.setItem("ufChart", JSON.stringify(S)); } catch (_) {} };
+
+// ---- numbers
+function at(t) {                       // rebirths earned by second t: straight lines between readings
   if (!R.length) return 0;
   const n = R.length;
   if (t <= R[0][0]) return R[0][1];
@@ -1638,14 +1700,12 @@ function dur(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
   return h ? h + "h " + pad(m) + "m" : m + "m " + pad(s) + "s";
 }
-function clock(sec) {
-  if (!START) return dur(sec);
-  const d = new Date(START.getTime() + sec * 1000);
-  return pad(d.getHours()) + ":" + pad(d.getMinutes());
-}
-const num = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : String(Math.round(v * 100) / 100);
+function clockOf(sec) { const d = new Date(START.getTime() + sec * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+const tick = sec => S.axis === "clock" && START ? clockOf(sec) : dur(sec).replace(/ 00s$/, "m").replace(/m 00m$/, "m");
+const when = sec => START ? clockOf(sec) + "  \u00b7  " + dur(sec) + " in" : dur(sec) + " in";
+const num = v => v >= 100 ? Math.round(v).toLocaleString() : v >= 10 ? v.toFixed(1) : String(Math.round(v * 100) / 100);
 
-// phase stretches (merged across day changes) and where each day starts
+// ---- phases: stretches (merged across day changes) and where each day starts
 const segs = [], dayMarks = [];
 for (let i = 0; i < P.length; i++) {
   const s = Math.max(0, P[i][0]), e = Math.min(END, i + 1 < P.length ? P[i + 1][0] : END);
@@ -1662,118 +1722,154 @@ const ascAt = t => { let n = 0; for (const p of A) if (p[0] <= t) n = p[1]; retu
 const bandColor = g => g.code === "D" ? "var(--day)" : g.code === "E" ? "var(--eclipse)" : g.kind === "Blitzkrieg" ? "var(--blitz)" : "var(--night)";
 const kindLabel = g => g.code === "D" ? "Day (no spawns)" : g.code === "E" ? "Eclipse" : g.kind === "Night" || /night$/i.test(g.kind) ? g.kind : g.kind + " night";
 
-// header, stats, legend
+// ---- header
 const mins = END / 60, rebs = at(END), ascs = A.length ? A[A.length - 1][1] : 0;
 $("sub").textContent = (START ? "Started " + START.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + "  \u00b7  " : "") + dur(END) + " of running";
+$("made").textContent = "Made " + new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + " from the macro's data. Open it again from the macro for newer numbers.";
 const blitz = segs.filter(g => g.kind === "Blitzkrieg").reduce((s, g) => s + g.e - g.s, 0);
-const stats = [["Rebirths / min", num(rebs / mins)], ["Rebirths / hour", num(rebs / mins * 60)], ["Rebirths earned", "+" + Math.round(rebs).toLocaleString()],
-  ["Ascensions", "+" + ascs], ["Time per ascension", ascs ? dur(END / ascs) : "-"], ["Time in Blitzkrieg", segs.length ? Math.round(100 * blitz / END) + "%" : "-"]];
+const last15 = END >= 1200 ? (at(END) - at(END - 900)) / 15 : null;
+const stats = [["Rebirths / min", num(rebs / mins)], ["Last 15 min", last15 === null ? "-" : num(last15) + "/min"], ["Rebirths / hour", num(rebs / mins * 60)],
+  ["Rebirths earned", "+" + Math.round(rebs).toLocaleString()], ["Ascensions", "+" + ascs], ["Time per ascension", ascs ? dur(END / ascs) : "-"],
+  ["Time in Blitzkrieg", segs.length ? Math.round(100 * blitz / END) + "%" : "-"]];
 $("stats").innerHTML = stats.map(s => "<div class=stat><b>" + s[1] + "</b><span>" + s[0] + "</span></div>").join("");
-$("legend").innerHTML = [["var(--day)", "Day (no spawns)"], ["var(--night)", "Night"], ["var(--blitz)", "Blitzkrieg night"], ["var(--eclipse)", "Eclipse"]]
-  .map(l => "<span><i class=sw style='background:" + l[0] + "'></i>" + l[1] + "</span>").join("")
-  + "<span><i class=sw style='background:var(--green);border-color:var(--green)'></i>Rebirths / min</span>"
-  + "<span><i class=sw style='background:var(--purple);border-color:var(--purple)'></i>Ascension</span>";
-if (!segs.length) $("bands").parentElement.hidden = true;
+function legend() {
+  $("legend").innerHTML = (segs.length && S.bands ? [["var(--day)", "Day (no spawns)"], ["var(--night)", "Night"], ["var(--blitz)", "Blitzkrieg night"], ["var(--eclipse)", "Eclipse"]]
+    .map(l => "<span><i class=sw style='background:" + l[0] + "'></i>" + l[1] + "</span>").join("") : "")
+    + "<span><i class=sw style='background:var(--bar);border-color:var(--bar)'></i>" + metricName() + "</span>"
+    + (S.asc ? "<span><i class=sw style='background:var(--purple);border-color:var(--purple)'></i>Ascension</span>" : "");
+}
+const metricName = () => S.metric === "hour" ? "Rebirths / hour" : S.metric === "total" ? "Rebirths earned" : "Rebirths / min";
 
-// rebirths/min by kind of phase
-(function table() {
-  const k = {};
-  for (const g of segs) { const o = k[g.kind] || (k[g.kind] = { kind: g.kind, label: kindLabel(g), sec: 0, reb: 0 }); o.sec += g.e - g.s; o.reb += Math.max(0, at(g.e) - at(g.s)); }
-  const rows = Object.values(k).filter(o => o.sec >= 30).sort((p, q) => q.reb / q.sec - p.reb / p.sec);
-  const best = Math.max(...rows.map(o => o.reb / o.sec * 60), rebs / mins, 1e-9);
-  const tr = (label, sec, reb) => "<tr><td>" + label + "</td><td class=n>" + dur(sec) + "</td><td class='n hide-s'>" + Math.round(100 * sec / END) + "%</td><td class='n hide-s'>"
-    + Math.round(reb).toLocaleString() + "</td><td class=n><div class=rate><i style='width:" + Math.round(80 * reb / sec * 60 / best) + "px'></i>" + num(reb / sec * 60) + "</div></td></tr>";
-  $("tbl").innerHTML = "<tr><th>Phase</th><th class=n>Time</th><th class='n hide-s'>Share</th><th class='n hide-s'>Rebirths</th><th class=n>Rebirths / min</th></tr>"
-    + rows.map(o => tr(o.label, o.sec, o.reb)).join("") + tr("<b>Whole run</b>", END, rebs);
-  if (!rows.length) $("tbl").parentElement.hidden = true;
-})();
-
-// bar width choices: about 20 to 300 bars over the run
-const choices = [1, 2, 5, 10, 15, 30, 60, 120].filter(b => mins / b <= 300 && (mins / b >= 4 || b === 1));
-const pick = choices.find(b => mins / b <= 80) || choices[choices.length - 1];
-$("bucket").innerHTML = choices.map(b => "<option value=" + b + (b === pick ? " selected" : "") + ">" + (b < 60 ? b + " min" : b / 60 + " h") + "</option>").join("");
-
+// ---- the view (what part of the run is shown)
 let view = [0, END];
+function rangeView() { const n = { "15": 900, "30": 1800, "60": 3600, "180": 10800 }[S.range]; view = n ? [Math.max(0, END - n), END] : [0, END]; }
+function setView(a, b) {
+  let span = Math.max(60, Math.min(END, b - a));
+  a = Math.max(0, Math.min(a, END - span)); view = [a, a + span]; render();
+}
+const pan = f => { const span = view[1] - view[0]; setView(view[0] + span * f, view[1] + span * f); };
+const zoom = (f, c) => { const span = view[1] - view[0], m = c === undefined ? (view[0] + view[1]) / 2 : c, n = span * f; setView(m - (m - view[0]) * n / span, m + (view[1] - m) * n / span); };
+
+function bucketChoices(span) {
+  const m = span / 60, c = [1, 2, 5, 10, 15, 30, 60, 120].filter(b => m / b <= 400 && (m / b >= 3 || b === 1));
+  return c.length ? c : [1];
+}
+function bucketMin() {
+  const span = view[1] - view[0], c = bucketChoices(span), want = +S.bucket;
+  const auto = c.find(b => span / 60 / b <= 80) || c[c.length - 1];
+  const sel = $("bucket");
+  sel.innerHTML = "<option value=0>Auto (" + lbl(auto) + ")</option>" + c.map(b => "<option value=" + b + ">" + lbl(b) + "</option>").join("");
+  sel.value = c.includes(want) ? String(want) : "0";
+  return c.includes(want) ? want : auto;
+}
+const lbl = b => b < 60 ? b + " min" : b / 60 + " h";
+
+// ---- drawing
 const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
 function niceTop(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (k * p >= v) return k * p; return 10 * p; }
 function tickStep(spanMin) { for (const s of [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720]) if (spanMin / s <= 8) return s; return 1440; }
 
 let geo = null, bars = [];
 function render() {
-  const W = Math.max(320, $("c1").clientWidth), L = 46, Rm = 10, x0 = L, x1 = W - Rm;
+  document.documentElement.dataset.theme = S.theme;
+  document.documentElement.style.setProperty("--bar", S.color);
+  legend();
+  $("h1t").textContent = metricName().toUpperCase();
+  const W = Math.max(320, $("c1").clientWidth), L = 54, Rm = 10, x0 = L, x1 = W - Rm;
   const [v0, v1] = view, X = t => x0 + (x1 - x0) * (t - v0) / (v1 - v0);
-  const bucket = +$("bucket").value * 60, showBands = $("bands").checked && segs.length, showAsc = $("ascs").checked;
+  const bs = bucketMin() * 60, showBands = S.bands && segs.length, total = S.metric === "total", k = S.metric === "hour" ? 60 : 1;
   bars = [];
-  for (let s = Math.floor(v0 / bucket) * bucket; s < v1; s += bucket) {
-    const e = Math.min(END, s + bucket);
+  for (let s = Math.floor(v0 / bs) * bs; s < v1; s += bs) {
+    const e = Math.min(END, s + bs);
     if (e <= s) break;
-    bars.push({ s, e, v: Math.max(0, (at(e) - at(s)) / ((e - s) / 60)) });
+    const rate = Math.max(0, (at(e) - at(s)) / ((e - s) / 60));
+    bars.push({ s, e, rate, v: total ? at(e) : rate * k });
   }
-  const avg = rebs / mins, top = niceTop(Math.max(avg, ...bars.map(b => b.v), 1) * 1.08);
+  // smoothing: a moving average over n bars (the line; the bars too when drawn as a line only)
+  const n = +S.smooth, sm = bars.map((b, i) => {
+    if (!n || total) return b.v;
+    let sum = 0, c = 0;
+    for (let j = Math.max(0, i - (n >> 1)); j <= Math.min(bars.length - 1, i + (n >> 1)); j++) { sum += bars[j].v; c++; }
+    return sum / c;
+  });
+  const avg = (at(v1) - at(v0)) / ((v1 - v0) / 60) * k;
+  const ymax = parseFloat(S.ymax);
+  const top = ymax > 0 ? ymax : niceTop(Math.max(total ? 0 : avg, ...bars.map(b => b.v), 1) * 1.08);
   geo = { X, x0, x1, v0, v1 };
 
-  // chart 1: rebirths per minute
-  const H1 = 300, t1 = 18, b1 = H1 - 22, c1 = $("c1");
+  // chart 1
+  const H1 = +S.h1, t1 = 30, b1 = H1 - 22, c1 = $("c1");
   c1.innerHTML = ""; c1.setAttribute("viewBox", "0 0 " + W + " " + H1); c1.setAttribute("height", H1);
-  const Y = v => b1 - (b1 - t1) * v / top;
-  drawBands(c1, X, t1, b1, true, showBands);
+  const Y = v => Math.max(t1, b1 - (b1 - t1) * v / top);
+  drawBands(c1, X, t1, b1, showBands);
   for (let i = 0; i <= 4; i++) {
     const y = b1 - (b1 - t1) * i / 4;
-    el("line", { x1: x0, x2: x1, y1: y, y2: y, stroke: "var(--grid)" }, c1);
+    if (S.grid || i === 0) el("line", { x1: x0, x2: x1, y1: y, y2: y, stroke: "var(--grid)" }, c1);
     el("text", { x: x0 - 6, y: y + 4, "text-anchor": "end", fill: "var(--dim)" }, c1).textContent = num(top * i / 4);
   }
-  for (const b of bars) {
-    const bx0 = Math.max(x0, X(b.s)), bx1 = Math.min(x1, X(b.e)), w = Math.max(1, bx1 - bx0 - (bx1 - bx0 > 6 ? 2 : 0));
-    el("rect", { x: bx0 + (bx1 - bx0 > 6 ? 1 : 0), y: Y(b.v), width: w, height: Math.max(0, b1 - Y(b.v)), fill: "var(--green)", opacity: showBands ? .78 : .95 }, c1);
+  const drawBars = !total && S.style !== "line", drawLine = total || S.style !== "bars";
+  if (drawBars) for (let i = 0; i < bars.length; i++) {
+    const b = bars[i], v = S.style === "bars" ? sm[i] : b.v;
+    const bx0 = Math.max(x0, X(b.s)), bx1 = Math.min(x1, X(b.e)), gap = bx1 - bx0 > 6 ? 1 : 0, w = Math.max(1, bx1 - bx0 - 2 * gap);
+    el("rect", { x: bx0 + gap, y: Y(v), width: w, height: Math.max(0, b1 - Y(v)), fill: "var(--bar)", opacity: S.style === "both" ? .45 : showBands ? .8 : .95 }, c1);
   }
-  const ya = Y(avg);
-  el("line", { x1: x0, x2: x1, y1: ya, y2: ya, stroke: "var(--text)", "stroke-dasharray": "5 4", opacity: .8 }, c1);
-  const al = "average " + num(avg) + "/min", aw = al.length * 6.6 + 10;
-  el("rect", { x: x1 - aw, y: ya - 9, width: aw, height: 18, rx: 4, fill: "#111214", opacity: .85 }, c1);
-  el("text", { x: x1 - 5, y: ya + 4, "text-anchor": "end", fill: "var(--text)" }, c1).textContent = al;
-  if (showAsc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("line", { x1: X(p[0]), x2: X(p[0]), y1: t1, y2: b1, stroke: "var(--purple)", "stroke-dasharray": "2 3" }, c1);
+  if (drawLine && bars.length) {
+    let d = "";
+    bars.forEach((b, i) => { d += (i ? " L" : "M") + X((b.s + b.e) / 2).toFixed(1) + " " + Y(sm[i]).toFixed(1); });
+    el("path", { d, fill: "none", stroke: "var(--bar)", "stroke-width": 2.5, "stroke-linejoin": "round" }, c1);
+  }
+  if (S.avg && !total) {
+    const ya = Y(avg);
+    el("line", { x1: x0, x2: x1, y1: ya, y2: ya, stroke: "var(--text)", "stroke-dasharray": "5 4", opacity: .8 }, c1);
+    const al = "average " + num(avg) + (k === 60 ? "/h" : "/min") + (v0 > 0 || v1 < END ? " (shown)" : ""), aw = al.length * 6.6 + 10;
+    el("rect", { x: x1 - aw, y: ya - 9, width: aw, height: 18, rx: 4, fill: "var(--tipbg)", opacity: .85 }, c1);
+    el("text", { x: x1 - 5, y: ya + 4, "text-anchor": "end", fill: "var(--text)" }, c1).textContent = al;
+  }
+  if (S.asc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("line", { x1: X(p[0]), x2: X(p[0]), y1: t1, y2: b1, stroke: "var(--purple)", "stroke-dasharray": "2 3" }, c1);
   axis(c1, X, b1, v0, v1);
 
   // chart 2: ascensions so far
-  const H2 = 130, t2 = 14, b2 = H2 - 22, c2 = $("c2");
+  const H2 = +S.h2, t2 = 14, b2 = H2 - 22, c2 = $("c2");
   c2.innerHTML = ""; c2.setAttribute("viewBox", "0 0 " + W + " " + H2); c2.setAttribute("height", H2);
-  drawBands(c2, X, t2, b2, false, showBands);
+  drawBands(c2, X, t2, b2, showBands, true);
   const top2 = Math.max(1, ascs), Y2 = v => b2 - (b2 - t2) * v / top2;
   for (const v of [0, top2]) {
     el("line", { x1: x0, x2: x1, y1: Y2(v), y2: Y2(v), stroke: "var(--grid)" }, c2);
     el("text", { x: x0 - 6, y: Y2(v) + 4, "text-anchor": "end", fill: "var(--dim)" }, c2).textContent = v;
   }
-  let d = "M" + x0 + " " + Y2(ascAt(v0)), prev = ascAt(v0);
-  for (const p of A) if (p[0] > v0 && p[0] < v1) { d += " H" + X(p[0]) + " V" + Y2(p[1]); prev = p[1]; }
+  let d = "M" + x0 + " " + Y2(ascAt(v0));
+  for (const p of A) if (p[0] > v0 && p[0] < v1) d += " H" + X(p[0]) + " V" + Y2(p[1]);
   d += " H" + x1;
   el("path", { d, fill: "none", stroke: "var(--purple)", "stroke-width": 2.5 }, c2);
-  if (showAsc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("circle", { cx: X(p[0]), cy: Y2(p[1]), r: 4, fill: "var(--purple)" }, c2);
+  if (S.asc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("circle", { cx: X(p[0]), cy: Y2(p[1]), r: 4, fill: "var(--purple)" }, c2);
   if (!A.length) el("text", { x: x0 + 8, y: b2 - 8, fill: "var(--dim)" }, c2).textContent = "no ascensions yet";
   axis(c2, X, b2, v0, v1);
-  for (const c of [c1, c2]) { c._cross = el("line", { y1: 0, y2: c === c1 ? H1 - 22 : H2 - 22, stroke: "var(--text)", opacity: 0 }, c); c._sel = el("rect", { y: 0, height: c === c1 ? b1 : b2, fill: "var(--text)", opacity: 0 }, c); }
-  $("reset").hidden = view[0] === 0 && view[1] === END;
+  for (const c of [c1, c2]) {
+    const bot = c === c1 ? b1 : b2;
+    c._cross = el("line", { y1: 0, y2: bot, stroke: "var(--text)", opacity: 0 }, c);
+    c._sel = el("rect", { y: 0, height: bot, fill: "var(--text)", opacity: 0 }, c);
+  }
+  phaseTable(); ascTable();
 }
 
-function drawBands(svg, X, top, bottom, labels, show) {
-  if (!show) return;
-  for (const g of segs) {
+function drawBands(svg, X, top, bottom, show, small) {
+  if (show) for (const g of segs) {
     if (g.e <= geo.v0 || g.s >= geo.v1) continue;
     const bx0 = Math.max(geo.x0, X(g.s)), bx1 = Math.min(geo.x1, X(g.e));
-    const r = el("rect", { x: bx0, y: top, width: Math.max(0, bx1 - bx0), height: bottom - top }, svg);
-    r.style.fill = bandColor(g);
-    if (!labels && g.code !== "D" && bx1 - bx0 > 30) {
-      const t = el("text", { x: bx0 + 4, y: top + 13, fill: g.kind === "Blitzkrieg" ? "var(--text)" : "var(--dim)" }, svg);
+    el("rect", { x: bx0, y: small ? top : 0, width: Math.max(0, bx1 - bx0), height: bottom - (small ? top : 0) }, svg).style.fill = bandColor(g);
+    if (!small && S.labels && g.code !== "D" && bx1 - bx0 > 26) {
+      const t = el("text", { x: bx0 + 4, y: 26, fill: g.kind === "Blitzkrieg" ? "var(--text)" : "var(--dim)" }, svg);
       t.textContent = bx1 - bx0 > g.kind.length * 7 + 8 ? g.kind : g.kind.slice(0, 3);
     }
   }
-  if (labels) {
+  if (!small && S.days) {
     let lastX = -1e9;
     for (const m of dayMarks) {
       if (m[0] < geo.v0 || m[0] > geo.v1) continue;
       const x = X(m[0]);
       if (x - lastX < 34 || x > geo.x1 - 24) continue;
-      el("text", { x: x + 3, y: top + 13, fill: "var(--dim)" }, svg).textContent = "D" + m[1];
-      lastX = x;
+      el("text", { x: x + 3, y: 12, fill: "var(--dim)" }, svg).textContent = "Day " + m[1];
+      lastX = x + 18;
     }
   }
 }
@@ -1782,12 +1878,65 @@ function axis(svg, X, bottom, v0, v1) {
   const step = tickStep((v1 - v0) / 60) * 60;
   for (let t = Math.ceil(v0 / step) * step; t <= v1 + 1e-6; t += step) {
     const x = X(t);
+    if (S.grid) el("line", { x1: x, x2: x, y1: 0, y2: bottom, stroke: "var(--grid)", opacity: .35 }, svg);
     el("line", { x1: x, x2: x, y1: bottom, y2: bottom + 5, stroke: "var(--grid)" }, svg);
-    el("text", { x, y: bottom + 17, "text-anchor": x > geo.x1 - 22 ? "end" : x < geo.x0 + 22 ? "start" : "middle", fill: "var(--dim)" }, svg).textContent = clock(t);
+    el("text", { x, y: bottom + 17, "text-anchor": x > geo.x1 - 22 ? "end" : x < geo.x0 + 22 ? "start" : "middle", fill: "var(--dim)" }, svg).textContent = tick(t);
   }
 }
 
-// hover and drag-to-zoom (pointer events: mouse and touch alike)
+// ---- tables
+function phaseTable() {
+  const [v0, v1] = view, k = {};
+  for (const g of segs) {
+    const s = Math.max(g.s, v0), e = Math.min(g.e, v1);
+    if (e <= s) continue;
+    const o = k[g.kind] || (k[g.kind] = { label: kindLabel(g), sec: 0, reb: 0 });
+    o.sec += e - s; o.reb += Math.max(0, at(e) - at(s));
+  }
+  const rows = Object.values(k).filter(o => o.sec >= 30).sort((p, q) => q.reb / q.sec - p.reb / p.sec);
+  const span = v1 - v0, rv = at(v1) - at(v0);
+  const best = Math.max(...rows.map(o => o.reb / o.sec * 60), rv / span * 60, 1e-9);
+  const tr = (label, sec, reb) => "<tr><td>" + label + "</td><td class=n>" + dur(sec) + "</td><td class='n hide-s'>" + Math.round(100 * sec / span) + "%</td><td class='n hide-s'>"
+    + Math.round(reb).toLocaleString() + "</td><td class=n><div class=rate><i style='width:" + Math.round(80 * reb / sec * 60 / best) + "px'></i>" + num(reb / sec * 60) + "</div></td><td class=n>" + num(reb / sec * 3600) + "</td></tr>";
+  $("tbl").innerHTML = "<tr><th>Phase</th><th class=n>Time</th><th class='n hide-s'>Share</th><th class='n hide-s'>Rebirths</th><th class=n>Rebirths / min</th><th class=n>/ hour</th></tr>"
+    + rows.map(o => tr(o.label, o.sec, o.reb)).join("") + tr("<b>" + (v0 > 0 || v1 < END ? "Time shown" : "Whole run") + "</b>", span, rv);
+  $("phaseNote").textContent = v0 > 0 || v1 < END ? "(the time shown: " + tick(v0) + " to " + tick(v1) + ")" : "(the whole run)";
+  $("tbl").closest(".card").hidden = !segs.length;
+}
+function ascTable() {
+  const card = $("asclist").closest(".card");
+  if (!A.length) { card.hidden = true; return; }
+  let h = "<tr><th>Ascension</th><th>At</th><th class=n>Took</th><th class=n>Rebirths / min meanwhile</th><th class='n hide-s'>Day</th></tr>", prev = 0;
+  A.forEach((p, i) => {
+    const t = p[0], s = prev, inView = t >= view[0] && s <= view[1];
+    h += "<tr class='click" + (inView ? "" : " out") + "' data-s=" + s + " data-e=" + t + "><td>+" + p[1] + "</td><td>" + when(t) + "</td><td class=n>" + dur(t - s) + (i ? "" : " (from the start)")
+      + "</td><td class=n>" + num((at(t) - at(s)) / Math.max(1, (t - s) / 60)) + "</td><td class='n hide-s'>" + (dayAt(t) ?? "-") + "</td></tr>";
+    prev = t;
+  });
+  $("asclist").innerHTML = h;
+  for (const r of $("asclist").querySelectorAll("tr.click")) r.onclick = () => { S.range = "custom"; setView(+r.dataset.s - 30, +r.dataset.e + 30); };
+}
+let hSort = { k: 0, dir: -1 };
+function histTable() {
+  const card = $("hist").closest(".card");
+  if (!HIST.length) { card.hidden = true; return; }
+  const rows = HIST.map(r => {
+    const u = r[0], dt = new Date(Date.UTC(+u.slice(0, 4), +u.slice(4, 6) - 1, +u.slice(6, 8), +u.slice(8, 10), +u.slice(10, 12), +u.slice(12, 14)));
+    return { ended: dt, rt: r[1], ascs: r[2], rebs: r[3], rpm: r[1] ? r[3] / (r[1] / 60) : 0, per: r[5] ? r[4] / r[5] : (r[2] ? r[1] / r[2] : 0), order: r[6] };
+  });
+  const cols = [["Ended", "ended", 0], ["Ran for", "rt", 1], ["Ascensions", "ascs", 1], ["Rebirths", "rebs", 1], ["Rebirths / min", "rpm", 1], ["Time per ascension", "per", 1], ["Buy order", "order", 0]];
+  const key = cols[hSort.k][1];
+  rows.sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * hSort.dir);
+  const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+  let h = "<tr>" + cols.map((c, i) => "<th class='sort" + (c[2] ? " n" : "") + "' data-i=" + i + ">" + c[0] + (hSort.k === i ? (hSort.dir > 0 ? " \u25b4" : " \u25be") : "") + "</th>").join("") + "</tr>";
+  for (const r of rows) h += "<tr><td>" + r.ended.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + "</td><td class=n>" + dur(r.rt) + "</td><td class=n>+" + r.ascs
+    + "</td><td class=n>" + Math.round(r.rebs).toLocaleString() + "</td><td class=n>" + num(r.rpm) + "</td><td class=n>" + (r.per ? dur(r.per) : "-")
+    + "</td><td class=order title='" + esc(r.order) + "'>" + esc(r.order.replace(/\|/g, "  \u203a  ")) + "</td></tr>";
+  $("hist").innerHTML = h;
+  for (const th of $("hist").querySelectorAll("th.sort")) th.onclick = () => { const i = +th.dataset.i; hSort = { k: i, dir: hSort.k === i ? -hSort.dir : -1 }; histTable(); };
+}
+
+// ---- hover, drag to zoom, wheel zoom
 const tip = $("tip");
 let drag = null;
 function tAt(svg, clientX) {
@@ -1800,8 +1949,8 @@ function hover(svg, e) {
   if (t < geo.v0 || t > geo.v1) { hideTip(); return; }
   for (const c of [$("c1"), $("c2")]) { c._cross.setAttribute("x1", x); c._cross.setAttribute("x2", x); c._cross.setAttribute("opacity", .35); }
   const b = bars.find(b => t >= b.s && t < b.e), g = segAt(t), day = dayAt(t);
-  let h = "<div><b>" + clock(t) + "</b>" + (START ? "  \u00b7  " + dur(t) + " in" : "") + "</div>";
-  if (b) h += "<div>" + num(b.v) + " rebirths/min  <span style='color:var(--dim)'>(" + clock(b.s) + "\u2013" + clock(b.e) + ")</span></div>";
+  let h = "<div><b>" + when(t) + "</b></div>";
+  if (b) h += "<div>" + num(b.rate) + " rebirths/min  \u00b7  " + num(b.rate * 60) + "/h  <span style='color:var(--dim)'>(" + tick(b.s) + "\u2013" + tick(b.e) + ")</span></div>";
   h += "<div>" + Math.round(at(t)).toLocaleString() + " rebirths earned so far</div>";
   h += "<div>" + ascAt(t) + " ascension" + (ascAt(t) === 1 ? "" : "s") + " so far</div>";
   if (day !== null || g) h += "<div style='color:var(--dim)'>" + (day !== null ? "Day " + day : "") + (day !== null && g ? "  \u00b7  " : "") + (g ? kindLabel(g) : "") + "</div>";
@@ -1826,15 +1975,58 @@ for (const id of ["c1", "c2"]) {
     const x = tAt(svg, e.clientX).x, lo = Math.max(geo.x0, Math.min(x, drag.x)), hi = Math.min(geo.x1, Math.max(x, drag.x));
     drag = null;
     const T = px => geo.v0 + (geo.v1 - geo.v0) * (px - geo.x0) / (geo.x1 - geo.x0);
-    if (hi - lo >= 8 && T(hi) - T(lo) >= 60) view = [Math.max(0, T(lo)), Math.min(END, T(hi))];   // (a click, or under a minute: no zoom)
-    render();
+    if (hi - lo >= 8 && T(hi) - T(lo) >= 60) { S.range = "custom"; setView(T(lo), T(hi)); } else render();
   });
   svg.addEventListener("pointerleave", () => { if (!drag) hideTip(); });
+  svg.addEventListener("wheel", e => { e.preventDefault(); S.range = "custom"; zoom(e.deltaY > 0 ? 1.25 : 0.8, tAt(svg, e.clientX).t); }, { passive: false });
 }
-$("reset").onclick = () => { view = [0, END]; render(); };
-for (const id of ["bucket", "bands", "ascs"]) $(id).onchange = render;
+
+// ---- controls
+const ctl = [...document.querySelectorAll("[data-k]")];
+function showSettings() {
+  for (const c of ctl) {
+    const k = c.dataset.k;
+    if (k === "bucket") continue;
+    if (c.type === "checkbox") c.checked = !!S[k]; else c.value = S[k];
+  }
+  if (S.range === "custom") ctl.find(c => c.dataset.k === "range").value = "";
+}
+for (const c of ctl) {
+  c.addEventListener(c.type === "range" || c.type === "number" || c.type === "color" ? "input" : "change", () => {
+    const k = c.dataset.k;
+    S[k] = c.type === "checkbox" ? c.checked : c.value;
+    save();
+    if (k === "range") rangeView();
+    render();
+  });
+}
+$("left").onclick = () => { S.range = "custom"; pan(-0.5); };
+$("right").onclick = () => { S.range = "custom"; pan(0.5); };
+$("zin").onclick = () => { S.range = "custom"; zoom(0.5); };
+$("zout").onclick = () => { S.range = "custom"; zoom(2); };
+$("reset").onclick = () => { S.range = "all"; save(); showSettings(); rangeView(); render(); };
+$("defaults").onclick = () => { S = Object.assign({}, DEF); save(); showSettings(); rangeView(); render(); };
+$("csv").onclick = () => {
+  const lines = ["from,to,minutes_from_start,rebirths_per_min,rebirths_per_hour,rebirths_earned_so_far,ascensions_so_far,day,phase"];
+  for (const b of bars) { const g = segAt(b.s); lines.push([tick(b.s), tick(b.e), (b.s / 60).toFixed(1), b.rate.toFixed(2), (b.rate * 60).toFixed(0), Math.round(at(b.e)), ascAt(b.e), dayAt(b.s) ?? "", g ? kindLabel(g) : ""].join(",")); }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\r\n")], { type: "text/csv" }));
+  a.download = "unsungfield_rates.csv"; a.click();
+};
+document.addEventListener("keydown", e => {
+  if (/INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  if (e.key === "ArrowLeft") { S.range = "custom"; pan(-0.25); }
+  else if (e.key === "ArrowRight") { S.range = "custom"; pan(0.25); }
+  else if (e.key === "+" || e.key === "=") { S.range = "custom"; zoom(0.5); }
+  else if (e.key === "-") { S.range = "custom"; zoom(2); }
+  else if (e.key === "0") $("reset").onclick();
+});
 window.addEventListener("resize", render);
+showSettings();
+if (S.range === "custom") S.range = "all";
+rangeView();
 render();
+histTable();
 </script></body></html>
 '@
 

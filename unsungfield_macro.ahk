@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.13.0"
+VERSION    := "1.13.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -278,6 +278,7 @@ pendingNewRoom := false   ; "New room" asked from Discord: done in the main loop
 pendingWeapon := false    ; "Weapon trick" asked from Discord: done in the main loop, then reported
 attackNote := ""          ; how the last auto attack went, in words (for the weapon report)
 lastSlots  := []          ; the hotbar as last read (for the weapon report)
+pendingChart := false     ; "Open the rate chart" while running: made between steps
 weaponFollowAt := 0       ; when to send the weapon report's follow-up (rebirths since), 0 = none
 weaponBefore := ""        ; rebirths in the 2 minutes before that weapon trick
 nextReconnect := 0        ; no clicking Reconnect again before this
@@ -927,6 +928,7 @@ BuildGui() {
     ui.shot      := Toggle("Attach a screenshot", cfg.attachShot)
     ui.chart     := Toggle("Attach a rebirth / ascension rate chart", cfg.attachChart)
     CardEnd()
+    Buttons(["Open the rate chart on this PC", OpenChart])
     Card("What they show")
     ui.eta     := Toggle("Time left to 100 ascensions / next one", cfg.showEta)
     ui.doing   := Toggle("What it's doing + buy order progress", cfg.showDoing)
@@ -1027,6 +1029,10 @@ BuildDash() {
     g.SetFont("s12 c" TH.dim, "Segoe MDL2 Assets")
     g.OnEvent("Click", ShowSettings)
     Hoverable([g], TH.bg, TH.lineHi)
+    c := d.Add("Text", "x308 y12 w34 h32 Center 0x200 Background" TH.bg, Chr(0xE9D2))   ; (the rate chart, in the browser)
+    c.SetFont("s12 c" TH.dim, "Segoe MDL2 Assets")
+    c.OnEvent("Click", OpenChart)
+    Hoverable([c], TH.bg, TH.lineHi)
     ui.dReb := Tile(20, 52, 175, 84, "REBIRTHS")
     ui.dRebSub := d.Add("Text", "x34 y111 w147 h18 Background" TH.card)
     ui.dRebSub.SetFont("s8 c" TH.dim)
@@ -2392,7 +2398,11 @@ TickBody() {
 
 ; Status updates, reports and alerts: at the end of every tick.
 TickReports() {
-    global nextStatus, pendingReport, weaponFollowAt
+    global nextStatus, pendingReport, weaponFollowAt, pendingChart
+    if pendingChart {
+        pendingChart := false
+        MakeChart()
+    }
     ; 2 minutes after a weapon trick asked from Discord: how many rebirths came in since.
     if running && !paused && weaponFollowAt && A_TickCount >= weaponFollowAt {
         weaponFollowAt := 0
@@ -4572,6 +4582,48 @@ FmtDuration(sec) {
          : Format("{}m {:02}s", sec // 60, Mod(sec, 60))
 }
 
+; The interactive rate chart, on this PC (Discord's phone app can't open it, user
+; 11/29): this run, or the last one once stopped, as data\chart.html in your
+; browser - hover for the numbers, drag to zoom, rebirths / min per phase. While
+; running it's made between steps (the helper is in use mid-step).
+OpenChart(*) {
+    global pendingChart, acting
+    if !startTick || rateLog.Length < 2
+        return SetStatus("No chart yet: a run needs a few minutes of count reads first")
+    if running {
+        pendingChart := true
+        return SetStatus("Making the rate chart...")
+    }
+    if acting
+        return SetTimer(OpenChart, -200)
+    acting := true
+    try MakeChart()
+    finally acting := false
+}
+
+MakeChart() {
+    DirCreate(WORK_DIR)
+    data := WORK_DIR "\chart_pc.txt", png := WORK_DIR "\chart_pc.png", page := DATA_DIR "\chart.html"
+    r := ""
+    try {
+        WriteChartData(data)
+        if FileExist(HISTORY_FILE)       ; (past runs, for the page's table)
+            FileAppend("hist " HISTORY_FILE "`n", data, "UTF-8-RAW")
+        try FileDelete(page)
+        r := Helper("chart", data, png, page)
+    } catch as e
+        r := "ERROR " e.Message
+    try FileDelete(data)
+    try FileDelete(png)
+    if !FileExist(page) {
+        Problem("rate chart: couldn't make it (" (Trim(r, " `r`n") = "" ? "no answer from the helper" : Trim(r, " `r`n")) ")")
+        return SetStatus("Couldn't make the rate chart")
+    }
+    try Run(page)                        ; (your default browser)
+    Log("rate chart opened in the browser (data\chart.html)")
+    SetStatus("Rate chart opened in your browser (data\chart.html)")
+}
+
 ; The chart's data for the helper: seconds since the start, rebirths earned / ascensions so far.
 WriteChartData(path) {
     endT := running ? (paused ? pauseStart : A_TickCount) : stopTick
@@ -4582,7 +4634,7 @@ WriteChartData(path) {
         s .= "a " Round((p[1] - startTick) / 1000) " " p[2] "`n"
     for p in phaseLog                    ; day / night bands (with the night type)
         s .= "d " Round((p[1] - startTick) / 1000) " " p[2] " " (p[3] = "" ? "-" : p[3]) " " PhaseTypeTok(p) "`n"
-    ; (when the run began, as a local clock time, for the HTML chart's times of day)
+    ; (when the run began, as a local clock time)
     s .= "start " FormatTime(DateAdd(A_Now, -Round((A_TickCount - startTick) / 1000), "Seconds"), "yyyy-MM-ddTHH:mm:ss") "`n"
     f := FileOpen(path, "w", "UTF-8-RAW")
     f.Write(s)
@@ -5039,24 +5091,17 @@ SendReport(kind, extra := "") {
         if InStr(Helper("shot", cx, cy, cw, ch, file, HdrBoosted() ? "1.6" : "1"), "OK") = 1
             shot := file
     }
-    ; The rate chart needs a few minutes of readings first.
-    ; With it, chart.html: the same chart to open in a browser, hover and zoom
-    ; (a webhook message itself can't be interactive).
-    chart := "", data := "", html := ""
+    ; The rate chart needs a few minutes of readings first. (Only the picture: the
+    ; interactive chart.html that went with it can't be opened in Discord's phone
+    ; app, so it's no longer attached - user, 11/29.)
+    chart := "", data := ""
     if cfg.attachChart && (kind = "status" || kind = "ascend" || kind = "stop") && startTick && rateLog.Length >= 2 {
         data := WORK_DIR "\chart" n ".txt"
         file := WORK_DIR "\chart" n ".png"
-        page := WORK_DIR "\chart" n ".html"
         try {
             WriteChartData(data)
-            try FileDelete(page)
-            if InStr(r := Helper("chart", data, file, page), "OK") = 1 {
+            if InStr(Helper("chart", data, file), "OK") = 1
                 chart := file
-                if FileExist(page)
-                    html := page
-                else
-                    Trace("chart: no html (" Trim(r, " `r`n") ")")
-            }
         }
     }
     payload := WORK_DIR "\payload" n ".json"
@@ -5064,7 +5109,7 @@ SendReport(kind, extra := "") {
     body := live ? WORK_DIR "\body" n ".json" : ""
     try FileDelete(res)
     f := FileOpen(payload, "w", "UTF-8-RAW")
-    f.Write(BuildPayload(kind, shot != "", chart != "", extra, edit, html != ""))
+    f.Write(BuildPayload(kind, shot != "", chart != "", extra, edit))
     f.Close()
     if kind = "status"
         problems := Map()                ; listed in this one: start counting afresh
@@ -5081,8 +5126,6 @@ SendReport(kind, extra := "") {
         cmd .= ' -F "files[0]=@' shot ';type=image/jpeg;filename=status.jpg"'
     if chart != ""
         cmd .= ' -F "files[1]=@' chart ';type=image/png;filename=chart.png"'
-    if html != ""
-        cmd .= ' -F "files[2]=@' html ';type=text/html;filename=chart.html"'
     cmd .= ' "' url '" > "' res '"'
     try Run(A_ComSpec ' /c "' cmd '"', WORK_DIR, "Hide", &pid)
     catch as e {
@@ -5092,7 +5135,7 @@ SendReport(kind, extra := "") {
     Trace(Format("webhook {} queued: {}, screenshot {}, chart {}, curl pid {}", kind
         , edit ? "editing live message " liveMsgId : live ? "new live message" : "new message"
         , cfg.attachShot ? (shot != "" ? "ok" : "FAILED") : "off", cfg.attachChart ? (chart != "" ? "ok" : "none yet") : "off", pid))
-    posts.Push({pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body, html], start: A_TickCount
+    posts.Push({pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body], start: A_TickCount
         , live: live, edit: edit, body: body, dest: DiscordDest()})
     SetTimer(CheckPosts, 300)
     lastSent := FormatTime(, "HH:mm:ss") " " kind " (sending)"
@@ -5188,7 +5231,7 @@ MessageId(body) {
     return RegExMatch(s, '(?:^|,)\s*"id"\s*:\s*"(\d+)"', &m) ? m[1] : ""
 }
 
-BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHtml := false) {
+BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
                        , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
@@ -5278,7 +5321,6 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
     s .= ',"timestamp":' Json(FormatTime(A_NowUTC, "yyyy-MM-dd'T'HH:mm:ss'Z'")) '}'
     if hasChart
         s .= ',{"title":"Rates this run","color":' color
-            . (hasHtml ? ',"description":' Json("Open **chart.html** (attached) in your browser for the interactive version: hover for the numbers, drag to zoom, rebirths/min by phase.") : '')
             . ',"image":{"url":"attachment://chart.png"}}'
     s .= ']'
     ; An edit keeps only the attachments listed: the new uploads (by their files[n] number).
@@ -5288,8 +5330,6 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
             att.Push('{"id":0,"filename":"status.jpg"}')
         if hasChart
             att.Push('{"id":1,"filename":"chart.png"}')
-        if hasHtml
-            att.Push('{"id":2,"filename":"chart.html"}')
         a := ""
         for x in att
             a .= (A_Index > 1 ? "," : "") x
@@ -5723,8 +5763,7 @@ RunSelfTest() {
     FileAppend(Format("roblox log: {:-34} -> {} {}`n", "(read from the end)", st.where, st.place), "*")
     FileDelete(lf)
     FileAppend(BuildPayload("status", true, true, "", true) "`n", "*")
-    FileAppend(BuildPayload("status", true, true, "", true, true) "`n", "*")      ; (with chart.html)
-    FileAppend(BuildPayload("alert", true, false, {title: "No new rebirths for 10 min", text: "stuck at 52"}) "`n", "*")
+   FileAppend(BuildPayload("alert", true, false, {title: "No new rebirths for 10 min", text: "stuck at 52"}) "`n", "*")
     FileAppend(BuildPayload("recovered", false, false, {title: "Back to normal", text: "Roblox closed - over"}) "`n", "*")
     FileAppend(BuildPayload("stop", false, true) "`n", "*")
     FileAppend(BuildPayload("exit", false, false, {title: "Macro exited", text: "The macro closed because it was quit."}) "`n", "*")
@@ -5744,7 +5783,7 @@ RunSelfTest() {
     cfg.botToken := "MTIzNDU2Nzg5MDEyMzQ1Njc4" "." "GabcDe" "." "abcdefghij" "abcdefghij" "abcdefghij" "0123456789", cfg.botChannel := "987654321098765432"
     FileAppend(Format("bot: on {}  app id {}  post {}  edit {}  auth file {}`n", BotOn() ? 1 : 0, BotAppId()
         , DiscordUrl(), DiscordUrl("/5"), InStr(AuthArg(), "bot_auth.txt") ? "yes" : "no"), "*")
-    FileAppend(BuildPayload("status", true, true, "", true, true) "`n", "*")      ; (with the buttons, no username)
+    FileAppend(BuildPayload("status", true, true, "", true) "`n", "*")      ; (with the buttons, no username)
     FileAppend(BuildPayload("shot", true) "`n", "*")
     FileAppend(BuildPayload("weapon", true, false, {title: "Weapon trick", text: "**Weapon:** Ascended Lilac already equipped (slot 4)", failed: false}) "`n", "*")
     FileAppend(Format("bot token in the log: {}`n", Redact("token " cfg.botToken)), "*")

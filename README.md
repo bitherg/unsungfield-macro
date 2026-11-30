@@ -25,8 +25,18 @@ files or memory: it only presses keys and clicks the way you would.
   - Rebirth and ascension rates, with a chart. The chart shades day (no spawns),
     night (Blitzkrieg nights in red) and eclipse, names each night's type, marks each
     new in-game day, and lists rebirths per minute in each kind of phase.
-  - `chart.html` attached to the same messages: the chart to open in a browser, with
-    the numbers on hover, drag-to-zoom, a bar width choice and the per-phase table.
+- **Rate chart on the PC.** "Open the rate chart on this PC" (Status updates page, or
+  the chart icon on the dashboard while running) opens this run, or the last one, in
+  your browser as `data\chart.html`. Discord's phone app can't open it, so it isn't sent:
+  - Rebirths per minute, per hour or in total; bars, a line or both; smoothing; bar
+    width; your own top of the scale.
+  - Whole run or the last 15 min / 30 min / hour / 3 hours; drag or mouse-wheel to
+    zoom, buttons or the arrow keys to move along.
+  - Day / night bands, night names, day numbers, ascensions, the average line and the
+    grid, each on or off; clock time or time since the start; chart heights, bar
+    colour, dark or light. The settings are remembered.
+  - Tables: rebirths per minute by phase (for the time shown), each ascension with how
+    long it took, and past runs from the history (sortable). The bars save as CSV.
   - The day number and whether it's day or night, read off the panel on the left.
 - **Low-day restart.** On a day below the rejoin start day, it waits for the day (or
   an eclipse), presses MAIN MENU and walks the menus into a new room at the start day.
