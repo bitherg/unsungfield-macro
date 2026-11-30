@@ -364,7 +364,7 @@ Clamp(v, def, lo, hi) => IsInteger(v) ? Max(lo, Min(hi, Integer(v))) : def
 SaveSettings(*) {
     for s in SETTINGS {
         k := s[1], ctl := ui.%s[7]%
-        v := ctl is Gui.DDL ? ctl.Value - 1 : ctl.Value     ; (a dropdown: its first item is 0)
+        v := ctl.Value
         if s[5] = "" {
             v := Trim(v)
             if k = "key" && v = ""
@@ -743,15 +743,25 @@ BuildGui() {
             Hint(note)
         return e
     }
-    ; A label on the left, a dropdown on the right. pick: the item shown (1 = first).
-    ChoiceRow(label, items, pick, w := 200) {
-        Txt(Format("x{} y{} w{} h32 0x200", CX + 16, L.y, CW - w - 44), label)
-        d := Reg(win.Add("DropDownList", Format("x{} y{} w{} Choose{} Background{} c{}", CX + CW - 16 - w, L.y + 4, w, pick, TH.field, TH.text), items))
-        d.SetFont("s10 c" TH.text)
-        try DllCall("uxtheme\SetWindowTheme", "ptr", d.Hwnd, "str", "DarkMode_CFD", "ptr", 0)   ; (Windows' dark dropdown)
-        d.OnEvent("Change", SaveSettings)
+    ; A label on the left, a stepper on the right:  [‹]  item  [›]  (wraps round, like
+    ; the game's own pickers). value: the item shown, 0 = the first. Returns an object
+    ; whose .Value SaveSettings reads.
+    StepRow(label, items, value, w := 132) {
+        x := CX + CW - 16 - (w + 2 * 34)
+        Txt(Format("x{} y{} w{} h32 0x200", CX + 16, L.y, x - CX - 24), label)
+        s := {Value: value}
+        Reg(win.Add("Text", Format("x{} y{} w{} h30 Background{}", x + 34, L.y + 1, w, TH.field)))
+        s.txt := Reg(win.Add("Text", Format("x{} y{} w{} h30 Center 0x200 Background{}", x + 34, L.y + 1, w, TH.field), items[value + 1]))
+        s.txt.SetFont("s10 c" TH.text)
+        Step(d, *) {
+            s.Value := Mod(s.Value + d + items.Length, items.Length)
+            s.txt.Text := items[s.Value + 1]
+            SaveSettings()
+        }
+        Btn(Format("x{} y{} w30 h30", x, L.y + 1), "‹", Step.Bind(-1)).SetFont("s14 bold")
+        Btn(Format("x{} y{} w30 h30", x + w + 38, L.y + 1), "›", Step.Bind(1)).SetFont("s14 bold")
         L.y += 36
-        return d
+        return s
     }
     ; A label, then a box the width of the card under it.
     TextRow(label, value, opts := "") {
@@ -926,10 +936,11 @@ BuildGui() {
     ui.rejoin    := Toggle("Reconnect, relaunch and rejoin", cfg.autoRejoin
         , "Clicks Reconnect; relaunches Roblox if it closes, crashes or freezes; then walks the menus into a new code-only Dawn room.", 2)
     ui.rejoinDay := NumRow("Start day of the new room", cfg.rejoinDay)
-    spots := ["As the game shows it"]
+    spots := ["Random"]
     loop 9
         spots.Push("Spot " A_Index " of 9")
-    ui.deploySpot := ChoiceRow("Deploy at", spots, cfg.deploySpot + 1)
+    ui.deploySpot := StepRow("Deploy at", spots, cfg.deploySpot)
+    Hint("Random = whichever spot the game shows first.")
     ui.lowDay    := Toggle("Restart when the day is below that", cfg.lowDayRestart
         , "In the day (or an eclipse) on a lower day: MAIN MENU, then the same walk into a new room.", 2)
     CardEnd()
