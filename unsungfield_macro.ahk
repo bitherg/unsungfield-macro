@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.9"
+VERSION    := "1.13.0"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -275,6 +275,11 @@ nextWeaponCheck := 0      ; when to look at the hotbar between auto attack redos
 nextChatCheck := 0        ; when to look whether Roblox's chat is open (and close it)
 botPid     := 0           ; the helper's Discord bot process (-Bot), while a bot is set
 pendingNewRoom := false   ; "New room" asked from Discord: done in the main loop (in the day)
+pendingWeapon := false    ; "Weapon trick" asked from Discord: done in the main loop, then reported
+attackNote := ""          ; how the last auto attack went, in words (for the weapon report)
+lastSlots  := []          ; the hotbar as last read (for the weapon report)
+weaponFollowAt := 0       ; when to send the weapon report's follow-up (rebirths since), 0 = none
+weaponBefore := ""        ; rebirths in the 2 minutes before that weapon trick
 nextReconnect := 0        ; no clicking Reconnect again before this
 rj         := NewRejoin()  ; the walk through the game's menus after a reconnect (rj.on while it runs)
 dcSeen     := ""          ; what the last look for Roblox's "Disconnected" box found ("" = not looked since)
@@ -606,21 +611,34 @@ BotTick() {
     }
     loop parse text, "`n", "`r" {
         p := StrSplit(A_LoopField, "`t")
-        ; (only your user ID, only the four commands, and ids / tokens that can't break out
+        ; (only your user IDs, only these commands, and ids / tokens that can't break out
         ; of the curl line: nothing from Discord is ever run, only matched against these)
-        if p.Length >= 4 && IsBotOwner(p[4]) && RegExMatch(p[1], "^(start|status|shot|newroom|reload)$")
+        if p.Length >= 4 && IsBotOwner(p[4]) && RegExMatch(p[1], "^(start|status|shot|attack|newroom|reload)$")
             && RegExMatch(p[2], "^\d{15,21}$") && RegExMatch(p[3], "^[\w.-]{20,}$")
             BotCommand(p[1], p[2], p[3])
         else if A_LoopField != ""
-            Trace("discord: ignored a command line that isn't from you or isn't one of the four")
+            Trace("discord: ignored a command line that isn't from you or isn't one of the commands")
     }
 }
 
 ; One command from your phone: start it (in the main loop, between clicks, where
 ; it can't trip over a step in progress) and say what's happening.
 BotCommand(cmd, app, tok) {
-    global pendingReport, pendingNewRoom
+    global pendingReport, pendingNewRoom, pendingWeapon
     Log("discord: '" cmd "' from your phone")
+    ; Weapon trick: redone now, then a screenshot and what it found (WeaponFromDiscord).
+    if cmd = "attack" {
+        if running && paused
+            return BotReply(app, tok, "The macro is paused: Start / Resume first.")
+        if running && rj.on
+            return BotReply(app, tok, "It's in the game's menus right now (" rj.why "): try again once it's back in the game.")
+        if running {
+            pendingWeapon := true
+            return BotReply(app, tok, "Redoing the weapon trick now: a screenshot and what it found follow, and 2 minutes later the rebirths since.")
+        }
+        SetTimer(WeaponFromDiscord, -50)
+        return BotReply(app, tok, "The macro is stopped, but doing the weapon trick once now: a screenshot and what it found follow.")
+    }
     ; Start / Resume: stopped = F1, paused = F3. Roblox comes to the front first (the
     ; macro waits while another window is in front; a closed Roblox it opens itself).
     if cmd = "start" {
@@ -883,7 +901,7 @@ BuildGui() {
     ui.botUsers   := TextRow("Other accounts it obeys too (user IDs, separated by commas)", cfg.botUsers)
     ui.botStatus  := Txt(Format("x{} y{} w{} h54", CX + 16, L.y - 4, CW - 32), "", "s9")
     L.y += 54
-    Hint("With a bot set, it posts everything, with buttons: Start / Resume, Status, Screenshot, New room, Reload Roblox (only your user ID below is obeyed).", 2)
+    Hint("With a bot set, it posts everything, with buttons: Start / Resume, Status, Screenshot, New room, Reload Roblox, Weapon trick (only your user IDs are obeyed).", 2)
     CardEnd()
     Buttons(["Copy the bot's invite link", (*) => CopyBotInvite()])
     Card("Webhook (without a bot)")
@@ -1800,7 +1818,7 @@ Start() {
     global lowReads, lowDayNext, lowDayFloor, lowDayCheck, phase, phaseNote, phaseDay, phaseSince, phaseSeen
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
-    global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck
+    global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck, pendingWeapon, weaponFollowAt
     global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold, rl
     if running
         return
@@ -1846,6 +1864,7 @@ Start() {
     nextStatus := A_TickCount + cfg.statusMin * 60000
     ignoreInputBefore := A_TickCount + 3000, userHold := false    ; (pressing F1, letting go and moving off isn't "using the PC")
     rl := NewRelaunch()
+    pendingWeapon := false, weaponFollowAt := 0
     if opening    ; (no minute's wait, no "Roblox closed" alert: you asked for it to be opened)
         rl.gone := A_TickCount - 60000, rl.active := true, rl.fromStart := true
     KeepAwake(true)
@@ -2266,7 +2285,7 @@ WatchUserInput() {
 }
 
 TickBody() {
-    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase, nextChatCheck, pendingNewRoom
+    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase, nextChatCheck, pendingNewRoom, pendingWeapon
     static lastHold := "", lastSkip := ""
     ; Started, rejoining or just back in the game: make sure the game's mouse lock is off.
     if lockCheckNow {
@@ -2297,6 +2316,13 @@ TickBody() {
         pendingNewRoom := false
         Log("new room: asked from Discord - MAIN MENU, then a new room")
         if GoToNewRoom("asked from Discord")
+            return
+    }
+    ; "Weapon trick" from Discord: redo it now (between upgrade buys), then report.
+    if pendingWeapon && upgradeState != "progress" {
+        pendingWeapon := false
+        WeaponFromDiscord()
+        if !running || paused
             return
     }
     if equipPending && !cfg.autoAttack {
@@ -2366,7 +2392,15 @@ TickBody() {
 
 ; Status updates, reports and alerts: at the end of every tick.
 TickReports() {
-    global nextStatus, pendingReport
+    global nextStatus, pendingReport, weaponFollowAt
+    ; 2 minutes after a weapon trick asked from Discord: how many rebirths came in since.
+    if running && !paused && weaponFollowAt && A_TickCount >= weaponFollowAt {
+        weaponFollowAt := 0
+        since := RebirthsSince(120000)
+        SendReport("weapon", {title: "Weapon trick: 2 minutes on"
+            , text: "**Rebirths in the 2 minutes since:** " (since = "" ? "couldn't tell (the counts weren't read)" : "+" since)
+                . (weaponBefore != "" ? "`n**The 2 minutes before:** +" weaponBefore : "")})
+    }
     if running && !paused && cfg.statusMin > 0 && A_TickCount >= nextStatus {
         nextStatus := A_TickCount + cfg.statusMin * 60000
         if pendingReport = ""
@@ -3628,17 +3662,22 @@ AscendStep() {
 ; the game world and letting go over a UI button (Remote Shop) means the game
 ; never sees the release, so it keeps swinging with no clicking needed.
 AttackStep() {
-    global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck
+    global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck, attackNote
     sc := TraceScope("AttackStep", "shop=" PosStr("shop"))
     nextAttack := A_TickCount + 60000            ; if something's missing, try again in a minute
+    attackNote := "not done: stopped part way (you used the mouse / keyboard, or it was paused)"
     if cfg.shopX = "" {
+        attackNote := "not done: the Remote Shop spot isn't set (Attack page)"
         SetStatus("Auto attack: set the Remote Shop spot on the Attack tab")
         return sc.Ret(false)
     }
-    if !Client(&cx, &cy, &cw, &ch) || !(shop := PosAt("shop"))
+    if !Client(&cx, &cy, &cw, &ch) || !(shop := PosAt("shop")) {
+        attackNote := "not done: no Roblox window"
         return sc.Ret(false)
+    }
     ; It's done over the game itself, so close the tech tree first.
     if !CloseTree() {
+        attackNote := "not done: the tech tree wouldn't close"
         SetStatus("Auto attack: couldn't close the tech tree - trying again in a minute")
         return sc.Ret(false)
     }
@@ -3653,6 +3692,7 @@ AttackStep() {
         ; 11/29 21:32 the Memory Repository box, right where the drag presses down.
         ; No drag over whatever that is: try again soon, not at the next redo.
         nextAttack := A_TickCount + 30000
+        attackNote := "not done: the hotbar can't be seen (something over the screen?) - no drag; trying again in 30 s"
         Log("auto attack: the hotbar can't be seen (something over the screen?) - no drag, trying again in 30 s")
         SetStatus("Auto attack: hotbar not found - trying again in 30 s")
         return sc.Ret(false)
@@ -3678,11 +3718,65 @@ AttackStep() {
     MouseGetPos(&mx, &my)
     Trace(Format("drag: released at {},{} (wanted {},{})", mx, my, shop.x, shop.y))
     lastAttackAt := A_TickCount
+    attackNote := Format("done at {}: held at {},{}, let go on Remote Shop at {},{} (wanted {},{})"
+        , FormatTime(, "HH:mm:ss"), hx, hy, mx, my, shop.x, shop.y)
     Log("auto attack: done (" weapon ")")
-    nextAttack :=A_TickCount + cfg.attackMin * 60000
+    nextAttack := A_TickCount + cfg.attackMin * 60000
     nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
     SetStatus("Auto attack on - redoing it in " cfg.attackMin " min")
     return sc.Ret(true)
+}
+
+; "Weapon trick" from Discord: the auto attack done now (the weapon check, then the
+; hold-and-drag), then a screenshot and what it found, so you can tell from your
+; phone whether it's swinging; 2 minutes later a second message with the rebirths
+; since. Running: called from TickBody. Stopped: on its own, like "Try it now".
+WeaponFromDiscord() {
+    global acting, aborting
+    if running
+        return WeaponTrickReport()
+    if acting
+        return SetTimer(WeaponFromDiscord, -200)
+    if !WinExist(ROBLOX)
+        return SendReport("weapon", {title: "Weapon trick", text: "Roblox isn't open: nothing done.", failed: true})
+    acting := true, aborting := false
+    try {
+        WinActivate(ROBLOX)
+        WinWaitActive(ROBLOX, , 2)
+        Sleep 300
+        WeaponTrickReport()
+    } finally acting := false
+}
+
+WeaponTrickReport() {
+    global weaponFollowAt, weaponBefore
+    before := RebirthsSince(120000)
+    Log("discord: redoing the weapon trick")
+    AttackStep()
+    Sleep 1500                           ; (the screenshot then shows it swinging, or not)
+    hb := ""
+    for s in lastSlots
+        hb .= (hb = "" ? "" : "`n") (s.state = 1 ? "**" : "") s.n ": " (s.text = "" ? "(no name read)" : s.text)
+            . (s.state = 1 ? " - in hand**" : s.state = -1 ? " (in hand? can't tell)" : "")
+    text := "**Weapon:** " (weaponState != "" ? weaponState : "not checked")
+        . "`n**Drag:** " attackNote
+        . "`n**Hotbar as read:**`n" (hb = "" ? "(not read)" : hb)
+        . (before != "" ? "`n**Rebirths in the 2 minutes before:** +" before : "")
+        . (running ? "`nA second message in 2 minutes says how many rebirths came in since." : "")
+    failed := InStr(attackNote, "done at") != 1 || InStr(weaponState, "not found") || InStr(weaponState, "unreadable")
+    SendReport("weapon", {title: "Weapon trick", text: text, failed: failed})
+    weaponFollowAt := running ? A_TickCount + 120000 : 0, weaponBefore := before
+}
+
+; Rebirths earned in the last `ms` milliseconds of this run ("" when the run is
+; younger than that or the counts weren't read in that time).
+RebirthsSince(ms) {
+    if !running || !rateLog.Length || rateLog[1][1] > A_TickCount - ms
+        return ""
+    for e in rateLog
+        if e[1] >= A_TickCount - ms
+            return rebGained - e[2]
+    return ""
 }
 
 ; "Try it now" on the Attack tab. While running, it just moves the next redo up.
@@ -3998,7 +4092,7 @@ HotbarShifted(slots) {
 }
 
 ReadHotbarOnce() {
-    global hotbarAt
+    global hotbarAt, lastSlots
     if !Client(&cx, &cy, &cw, &ch)
         return []
     loop 2 {
@@ -4023,7 +4117,7 @@ ReadHotbarOnce() {
         }
         Trace("hotbar: " slots.Length " slots: " Obj(slots))
         if slots.Length
-            return slots
+            return lastSlots := slots
         hotbarAt := ""                   ; the window may have changed: look for MENU again
     }
     return []
@@ -4938,9 +5032,9 @@ SendReport(kind, extra := "") {
     shot := ""
     ; (only with Roblox in front: the capture is that patch of the screen, so another
     ; window covering it, a browser or a chat, would go to Discord instead)
-    if (cfg.attachShot || kind = "shot") && !WinActive(ROBLOX)
+    if (cfg.attachShot || kind = "shot" || kind = "weapon") && !WinActive(ROBLOX)
         Trace("screenshot left out: Roblox isn't the window in front (" ActiveWindowName() ")")
-    else if (cfg.attachShot || kind = "shot") && Client(&cx, &cy, &cw, &ch) {
+    else if (cfg.attachShot || kind = "shot" || kind = "weapon") && Client(&cx, &cy, &cw, &ch) {
         file := WORK_DIR "\shot" n ".jpg"     ; JPEG: much smaller than a PNG, so a quicker upload
         if InStr(Helper("shot", cx, cy, cw, ch, file, HdrBoosted() ? "1.6" : "1"), "OK") = 1
             shot := file
@@ -5098,9 +5192,10 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
     static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
                        , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
-                       , "exit", "Macro exited", "rejoin", "Rejoin", "shot", "Screenshot")
+                       , "exit", "Macro exited", "rejoin", "Rejoin", "shot", "Screenshot", "weapon", "Weapon trick")
     static colors := Map("status", 5793266, "ascend", 15844367, "start", 5763719, "resume", 5763719, "stop", 15548997
-                       , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997, "rejoin", 5763719, "shot", 5793266)
+                       , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997, "rejoin", 5763719, "shot", 5793266
+                       , "weapon", 5793266)
     c := counts
     fields := []                         ; [name, value, inline]
     F(name, value, inline := true) => fields.Push([name, value, inline])
@@ -5153,10 +5248,11 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
         if kind = "stop" && startTick && cfg.stopSummary
             F("Session summary", SessionSummary(), false)
     }
-    if kind = "shot" {                   ; (a screenshot asked from Discord: just the essentials)
+    if kind = "shot" || kind = "weapon" {   ; (asked from Discord: just the essentials)
         fields := fields.Length >= 2 ? [fields[1], fields[2]] : fields
         F("Day / night", PhaseText(), false)
-        F("Doing now", activity != "" ? activity : running ? "-" : "Stopped", false)
+        if kind = "shot"
+            F("Doing now", activity != "" ? activity : running ? "-" : "Stopped", false)
     }
     fs := ""
     for x in fields
@@ -5164,7 +5260,7 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
     failed := IsObject(extra) && extra.HasProp("failed") && extra.failed
     ping := ValidUserId(cfg.userId) && (kind = "ascend" && cfg.pingAscend || (kind = "alert" || failed) && cfg.pingAlerts)
     title := kind = "alert" && IsObject(extra) ? "Alert: " extra.title
-           : kind = "rejoin" && IsObject(extra) ? extra.title
+           : (kind = "rejoin" || kind = "weapon") && IsObject(extra) ? extra.title
            : kind = "stop" && !cfg.stopSummary ? "Macro stopped" : titles[kind]
     s := '{'
     if !edit && !BotOn()                 ; (an edit can't change the name; a bot posts under its own)
@@ -5202,13 +5298,15 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false, hasHt
     ; With a bot: the buttons for your phone, under the status / start / test /
     ; screenshot messages (a plain webhook can't have them). The two that leave the
     ; game ask "are you sure?" first (the bot process does that).
-    if BotOn() && (kind = "status" || kind = "start" || kind = "resume" || kind = "test" || kind = "shot" || kind = "stop")
+    ; (at most 5 buttons to a row: Weapon trick starts a second one)
+    if BotOn() && (kind = "status" || kind = "start" || kind = "resume" || kind = "test" || kind = "shot" || kind = "stop" || kind = "weapon")
         s .= ',"components":[{"type":1,"components":['
             . '{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},'
             . '{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},'
             . '{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},'
             . '{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},'
-            . '{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]}]'
+            . '{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]}'
+            . ',{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"}]}]'
     s .= '}'
     return s
 }
@@ -5648,6 +5746,7 @@ RunSelfTest() {
         , DiscordUrl(), DiscordUrl("/5"), InStr(AuthArg(), "bot_auth.txt") ? "yes" : "no"), "*")
     FileAppend(BuildPayload("status", true, true, "", true, true) "`n", "*")      ; (with the buttons, no username)
     FileAppend(BuildPayload("shot", true) "`n", "*")
+    FileAppend(BuildPayload("weapon", true, false, {title: "Weapon trick", text: "**Weapon:** Ascended Lilac already equipped (slot 4)", failed: false}) "`n", "*")
     FileAppend(Format("bot token in the log: {}`n", Redact("token " cfg.botToken)), "*")
     ; the ON/OFF switches, with both set up
     keepSw := [cfg.botOn, cfg.webhookOn, cfg.webhook], cfg.webhook := "https://discord.com/api/webhooks/111/AbC-1"
