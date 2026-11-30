@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.1"
+VERSION    := "1.12.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -1508,7 +1508,7 @@ RedactChat(s) {
     loop parse s, "`n", "`r" {
         f := StrSplit(A_LoopField, "|")
         if f.Length >= 5 && IsInteger(f[2]) && IsInteger(f[3]) && IsInteger(f[4]) && IsInteger(f[5])
-            && InChat(f[2] + f[4] // 2, f[3] + f[5] // 2) && !RegExMatch(f[1], "i)PUBLIC|PRIVATE|BEGINNER|\bROOM\b|\bDAY\b")
+            && InChat(f[2] + f[4] // 2, f[3] + f[5] // 2) && !RegExMatch(f[1], "i)PUBLIC|PRIVATE|BEGINNER|\bROOM\b|\bDAY\b|^\W*Day\s*\S{1,4}\W*$")   ; (the day panel's "Dayi" = Day 1 too)
             out .= "<chat>|" f[2] "|" f[3] "|" f[4] "|" f[5] "`n"
         else
             out .= A_LoopField "`n"
@@ -2841,7 +2841,8 @@ RobloxLogScan(st, text) {
 
 NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phaseMiss: 0, loaded: false
     , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
-    , codeOk: false, newRoom: false})     ; newRoom: leave the room we're in (low-day restart), even a private one
+    , codeOk: false, newRoom: false       ; newRoom: leave the room we're in (low-day restart), even a private one
+    , unsteady: 0, unsteadyKey: ""})      ; (looks at a screen still moving, and at what: RejoinStep)
 
 ; A lobby tab's button is the picked one: blue (3C4DA2) on both sides of its
 ; text, where the others are white.
@@ -2962,8 +2963,11 @@ StartRejoin(why, wait) {
 
 EndRejoin(ok, msg) {
     global rj, nextAttack, nextWeaponCheck, activeSince, popupBtn, ascTab, nextRead, equipPending, lockCheckNow
+    global phase, phaseNote, phaseSince, nextPhase
     rj.on := false
     lockCheckNow := true                 ; the attack's drag needs a free mouse too
+    ; (another room: its day and phase are read afresh, nothing carried over from the last one)
+    phase := "", phaseNote := "", phaseSince := 0, nextPhase := 0
     if ok
         Log("rejoin: " msg)
     else
@@ -3067,7 +3071,7 @@ RejoinStep() {
     ; If it never holds still (something moving behind the button), click on the
     ; third look anyway.
     if !Steady(p.x, p.y) {
-        n := (rj.HasOwnProp("unsteady") && rj.unsteadyKey = key ? rj.unsteady : 0) + 1
+        n := (rj.unsteadyKey = key ? rj.unsteady : 0) + 1     ; (both in NewRejoin: 11/29 19:05 one was missing, an error x4)
         if n < 3 {
             for k, v in snap.OwnProps()      ; as if this read hadn't happened
                 rj.%k% := v
@@ -3649,11 +3653,23 @@ EquipWeaponBody() {
         return "hotbar not found, left it alone"
     }
     found := []                          ; [{name, slot}] in the order of the list
-    for name in want {
-        best := BestSlot(slots, name, &scores)
-        Trace(Format("weapon '{}': name score per slot{} -> {}", name, scores, best ? "slot " best.n " (state " best.state ")" : "no match"))
-        if best
-            found.Push({name: name, slot: best})
+    loop 3 {
+        found := []
+        for name in want {
+            best := BestSlot(slots, name, &scores)
+            Trace(Format("weapon '{}': name score per slot{} -> {}", name, scores, best ? "slot " best.n " (state " best.state ")" : "no match"))
+            if best
+                found.Push({name: name, slot: best})
+        }
+        ; The first choice not there but a later one is: look again before settling
+        ; for it (right after a rejoin the names can still be half drawn: "Lil" for
+        ; Lilac on 11/29 19:12, and Shattered Sun went in).
+        if A_Index = 3 || !found.Length || found[1].name = want[1] || aborting
+            break
+        Trace("weapon: " want[1] " (first on the list) not found, " found[1].name " was - looking at the hotbar again")
+        Sleep 1000
+        if (again := ReadHotbar()).Length >= 3
+            slots := again
     }
     ; The remembered weapon's slot shows as equipped but its name didn't read
     ; (on 11/29 "A scenclecl Lil ac..." lost to Shattered Sun, which got pressed
@@ -3912,8 +3928,17 @@ NameScore(text, name) {
                 continue 2
             }
         }
-        if StrLen(w) >= 5 && FlatHas(flat, w)
+        if StrLen(w) >= 5 && FlatHas(flat, w) {
             score++
+            continue
+        }
+        ; Only the start of the word showed ("Lil" for Lilac: 11/29 19:12, right after
+        ; a rejoin, and the Shattered Sun next on the list got equipped instead).
+        for t in toks
+            if StrLen(w) >= 5 && StrLen(t) >= 3 && StrLen(t) < StrLen(w) && SubStr(w, 1, StrLen(t)) = t {
+                score++
+                continue 2
+            }
     }
     return score
 }
@@ -4061,6 +4086,11 @@ ReadPhase() {
         else
             Log(Format("low-day restart: the new room is on day {}", res.day))
     }
+    ; A new phase, or a new day (a new room, or the run reset to day 1, can stay
+    ; night): the type read before doesn't carry over (a day-70 Blitzkrieg must
+    ; not label the next room's night).
+    if res.day != phaseDay && res.phase = phase
+        phaseNote := ""
     if res.phase != phase {
         Trace(Format("phase: {} -> {} (day {}{})", phase = "" ? "unknown" : phase, res.phase, res.day, res.note != "" ? ", " res.note : ""))
         phaseSince := phase = "" ? 0 : A_TickCount
@@ -4130,12 +4160,15 @@ NightType(rest) {
         return "Darkest Night"
     RegExMatch(s, "^[A-Z0-9]+", &w)
     word := w ? w[0] : ""
-    for t in ["Blitzkrieg", "Easy", "Normal", "Hard", "Brutal", "Nightmare", "Armageddon"] {
+    for t in ["Blitzkrieg", "Mild", "Easy", "Normal", "Hard", "Brutal", "Nightmare", "Armageddon"] {
         u := StrUpper(t)
         if word = u || StrLen(word) >= 4 && Abs(StrLen(word) - StrLen(u)) <= 3 && Lev(word, u) <= Max(1, StrLen(u) // 3)
+            || StrLen(word) >= 4 && SubStr(u, 1, StrLen(word)) = word     ; (the start of one: "NIGHTM")
             return t
     }
-    return word = "" ? "" : TitleCase(StrLower(word))
+    ; Some other type: only a clean word of 4+ letters, so a scrap of OCR ("Nc" on
+    ; 11/29 19:09, half of NIGHTMARE) doesn't become a night type on the charts.
+    return RegExMatch(word, "^[A-Z]{4,}$") ? TitleCase(StrLower(word)) : ""
 }
 
 ; Low-day restart: on a day below the start day (two panel reads in a row agreeing),
@@ -4168,6 +4201,7 @@ LowDayStep() {
     lowDayNext := A_TickCount + 120000   ; (a failed try waits 2 minutes)
     Log(Format("low day: day {} is below the start day {} and it's {} - MAIN MENU, then a new room"
         , phaseDay, cfg.rejoinDay, phase = "Day" ? "day" : "an eclipse"))
+    DebugShot("low_day_" phaseDay)       ; (what it saw: on 11/29 19:11 a reset to day 1 left no picture)
     return sc.Ret(GoToNewRoom(Format("low-day restart (day {}, start day {})", phaseDay, cfg.rejoinDay)))
 }
 
@@ -5502,7 +5536,9 @@ RunSelfTest() {
     ; weapon names as OCR reads them under the hotbar slots
     for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
             , ["Shatterod Sun", "Shattered Sun"], ["Curve Blade +10", "Shattered Sun"]
-            , ["A scenclecl Lil ac...", "Ascended Lilac"], ["Strararmacla +1", "Ascended Lilac"], ["UUSIIACKLEDI", "Shattered Sun"]]
+            , ["A scenclecl Lil ac...", "Ascended Lilac"], ["Strararmacla +1", "Ascended Lilac"], ["UUSIIACKLEDI", "Shattered Sun"]
+            , ["Lil", "Ascended Lilac"], ["Lil", "Shattered Sun"], ["Land Anchor +10", "Ascended Lilac"], ["Sav Blade", "Shattered Sun"]
+            , ["Rete)geuse t 10", "Ascended Lilac"], ["Shatt", "Shattered Sun"]]
         FileAppend(Format("name score '{}' vs '{}': {}`n", t[1], t[2], NameScore(t[1], t[2])), "*")
     ; the lobby's start day box (OCR box sizes as read at 1440p: "DAY 1" = 64x12)
     for t in [["DAY 1", 64, 12], ["DAY 15", 80, 12], ["DAY1", 64, 12], ["15", 28, 12], ["DAY 6S", 80, 12]
@@ -5553,6 +5589,9 @@ RunSelfTest() {
             , ["15:26 open", 0xF7F7F8, 0xF7F7F8, 0xF7F7F8, 0xF7F7F8, 0x121215]
             , ["no top bar (white screen)", 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF]]
         FileAppend(Format("chat icon {}: {}`n", t[1], ChatOpenFrom([t[2], t[3], t[4], t[5], t[6]]) ? "open" : "closed"), "*")
+    ; night types as read after "NIGHT -": known ones, slips, a clean new word, scraps
+    for s in ["- BLITZKRIEG", "- MILD • DAWN", "- NIGHTM", "- Nc", "- BRUTAL NOOf", "ARtvlAGEDDON", "- DARKEST NIGHT - FOURTH", "- WEIRDO", "- 7x"]
+        FileAppend(Format("night type '{}': '{}'`n", s, NightType(s)), "*")
     global phase, phaseNote, phaseDay, phaseSince, phaseSeen
     keep := [phase, phaseNote, phaseDay, phaseSince, phaseSeen]
     phase := "Night", phaseNote := "Blitzkrieg", phaseDay := 70, phaseSince := A_TickCount - 190200, phaseSeen := A_TickCount
