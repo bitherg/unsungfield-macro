@@ -16,6 +16,7 @@
 #           purple = 1 for the Ascension node, gray = 1 for a skill not bought yet)
 #   px <x> <y> [<x> <y> ...]          colours there, as they look -> "RRGGBB RRGGBB ..."
 #   lv <x> <y> <w> <h>                 the game's pixel-font text there ("LV 1/5")
+#   big <x> <y> <w> <h>                the deploy screen's big orange spot number there ("5"), or nothing
 #   popup <x> <y> <w> <h>              an open skill popup there -> x|y|green or x|y|gray
 #                                      (its button's centre, screen px), or nothing
 #   counts <x> <y> <w> <h> [scale]     the REBIRTHS / ASCENSIONS panel there
@@ -31,6 +32,7 @@
 #   -ImagePath file.png [-X -Y -W -H crop] -Mode dark|light [-Debug out.png]
 #   -ImagePath file.png -Nodes [-X -Y -W -H area]
 #   -ImagePath file.png -Pixel -X -Y -W -H          (pixel-font reader)
+#   -ImagePath file.png -Big -X -Y -W -H            (the deploy screen's spot number)
 #   -ImagePath file.png -Popup -X -Y -W -H          (skill popup finder)
 #   -ImagePath file.png -Row <y> [-X -Y -W -H]      (hotbar slots along that row)
 #   -ImagePath file.png -Counts -X -Y -W -H [-Scale] (rebirths / ascensions panel)
@@ -60,6 +62,7 @@ param(
     [switch]$Popup,
     [int]$Row = -1,
     [switch]$Counts,
+    [switch]$Big,               # -ImagePath shot.png -Big -X -Y -W -H: the deploy screen's big orange spot number
     [switch]$All                # -ImagePath shot.png -All: every detector on the macro's regions (dev\tests\screens.ps1)
 )
 $ErrorActionPreference = "Stop"
@@ -661,6 +664,38 @@ public static class UfDigits {
         int W = bmp.Width, H = bmp.Height;
         var on = new bool[W, H];
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { var c = bmp.GetPixel(x, y); on[x, y] = Math.Max(c.R, Math.Max(c.G, c.B)) >= thr; }
+        return ReadMask(on, W, H, allow);
+    }
+    // The deploy screen's big orange spot number ("5" over "OF 9"): orange (F0B030-ish,
+    // black outline) against the 3D world, read with the same font. allow: as in Read.
+    public static string ReadOrange(Bitmap bmp, string allow) {
+        if (T == null) return "";
+        int W = bmp.Width, H = bmp.Height;
+        var on = new bool[W, H];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            var c = bmp.GetPixel(x, y);
+            on[x, y] = c.R >= 200 && c.G >= 130 && c.G <= 215 && c.B <= 110 && c.R - c.B >= 130;
+        }
+        // drop orange specks of the scene: only pieces at least an eighth of the area's height count
+        // (the macro asks for an area about twice the digit's height)
+        var keep = new bool[W, H]; var seen = new bool[W, H]; var st = new Stack<int>(); var pts = new List<int>();
+        for (int y0 = 0; y0 < H; y0++) for (int x0 = 0; x0 < W; x0++) {
+            if (!on[x0, y0] || seen[x0, y0]) continue;
+            int my0 = y0, my1 = y0; pts.Clear(); seen[x0, y0] = true; st.Push(y0 * W + x0);
+            while (st.Count > 0) {
+                int c = st.Pop(), cx = c % W, cy = c / W; pts.Add(c);
+                if (cy < my0) my0 = cy; if (cy > my1) my1 = cy;
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                    int nx = cx + dx, ny = cy + dy;
+                    if (nx < 0 || ny < 0 || nx >= W || ny >= H || !on[nx, ny] || seen[nx, ny]) continue;
+                    seen[nx, ny] = true; st.Push(ny * W + nx);
+                }
+            }
+            if (my1 - my0 + 1 >= Math.Max(4, H / 8)) foreach (int c in pts) keep[c % W, c / W] = true;
+        }
+        return ReadMask(keep, W, H, allow);
+    }
+    static string ReadMask(bool[,] on, int W, int H, string allow) {
         // 8-connected pieces; specks (< 3 px) dropped; pieces overlapping in x merged into one glyph
         var lab = new int[W, H]; var boxes = new List<int[]>();   // minx, maxx, label
         var st = new Stack<int>();
@@ -1862,6 +1897,10 @@ function Handle([string]$text) {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
             try { [UfDigits]::Read($src, 110) } finally { $src.Dispose() }
         }
+        "big" {
+            $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
+            try { [UfDigits]::ReadOrange($src, "0123456789") } finally { $src.Dispose() }
+        }
         "popup" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
             try { Format-Popup ([UfPopup]::Find($src)) ([int]$p[1]) ([int]$p[2]) } finally { $src.Dispose() }
@@ -1963,6 +2002,7 @@ if ($ImagePath) {
     } else { $src = $full; $X = 0; $Y = 0 }
     if ($Nodes) { Find-Nodes $src $X $Y }
     elseif ($Pixel) { [UfDigits]::Read($src, 110) }
+    elseif ($Big) { [UfDigits]::ReadOrange($src, "0123456789") }
     elseif ($Popup) { Format-Popup ([UfPopup]::Find($src)) $X $Y }
     elseif ($Row -ge 0) { Read-Hotbar $src $X $Y ($Row - $Y) }
     elseif ($Counts) { Read-Counts $src $Scale }
