@@ -123,10 +123,13 @@ The first OCR read can take a few seconds while Windows loads its OCR engine.
 With a bot instead of a plain webhook, the messages come with buttons you can tap on
 your phone: **Start / Resume** (start it, or carry on if it's paused), **Status** (a
 status update now), **Screenshot** (only while Roblox is the window in front),
-**New room** (MAIN MENU, then a new room at the start day; in the day only) and
-**Reload Roblox** (close it and relaunch into a new room). The last two ask "are you
-sure?" first. The same five are slash commands: `/start`, `/status`, `/screenshot`,
-`/newroom`, `/reloadroblox`. Only your Discord user ID (Discord page) is obeyed, and
+**New room** (MAIN MENU, then a new room at the start day; in the day only),
+**Reload Roblox** (close it and relaunch into a new room) and **Weapon trick** (redo
+the auto attack now, then a screenshot with what it found: the weapon, the drag, the
+hotbar as read, the rebirths in the 2 minutes before; and 2 minutes later the rebirths
+since). New room and Reload Roblox ask "are you sure?" first. The same six are slash
+commands: `/start`, `/status`, `/screenshot`, `/weapon`, `/newroom`, `/reloadroblox`.
+Only your Discord user IDs (Discord page) are obeyed, and
 only while the macro is open on your PC (stopped is fine: Start works then).
 
 1. Go to https://discord.com/developers/applications, **New Application**, any name.

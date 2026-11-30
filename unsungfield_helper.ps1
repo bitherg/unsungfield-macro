@@ -40,7 +40,7 @@
 # Discord bot mode (started by the macro when a bot token is set):
 #   -Bot -Dir <work dir> -ParentPid <macro pid> -Channel <channel id> -Owner <user id>[,<user id>...]
 #   Stays connected to Discord's gateway and takes the button taps / slash commands
-#   (/start /status /screenshot /newroom /reloadroblox) from the owner only. Each one goes
+#   (/start /status /screenshot /weapon /newroom /reloadroblox) from the owner only. Each one goes
 #   to <Dir>\bot_cmds.txt as "command<TAB>application id<TAB>interaction token<TAB>user"
 #   for the macro, which does it and answers. The token is read from <Dir>\bot_auth.txt
 #   ("Authorization: Bot <token>", the file curl uses too), never from the command line.
@@ -82,16 +82,17 @@ if ($Bot) {
     $api = "https://discord.com/api/v10"
     # Discord refuses some requests from a browser-like User-Agent (PowerShell's: "internal network
     # error", code 40333 / 403, 11/29), so every one says it's a bot, the way Discord asks.
-    $ua = "DiscordBot (https://github.com/bitherg/unsungfield-macro, 1.11)"
+    $ua = "DiscordBot (https://github.com/bitherg/unsungfield-macro, 1.13)"
     $auth = @{ Authorization = "Bot $token" }
     # slash command -> the macro's name for it; the two that leave the game ask "are you sure?" first
-    $map = @{ "start" = "start"; "status" = "status"; "screenshot" = "shot"; "newroom" = "newroom"; "reloadroblox" = "reload" }
+    $map = @{ "start" = "start"; "status" = "status"; "screenshot" = "shot"; "weapon" = "attack"; "newroom" = "newroom"; "reloadroblox" = "reload" }
     $sure = @{ "newroom" = "Make a new room? This leaves the room you're in: MAIN MENU, then the walk into a new room at the start day (only works in the day)."
                "reload"  = "Reload Roblox? This closes Roblox and relaunches it into a new room." }
     $slash = @(
         @{ name = "start";        description = "Start the macro, or carry on if it's paused" },
         @{ name = "status";       description = "Send a status update now (screenshot and chart included)" },
         @{ name = "screenshot";   description = "Send a screenshot of the game now" },
+        @{ name = "weapon";       description = "Redo the weapon trick now, then send a screenshot and what it found" },
         @{ name = "newroom";      description = "Leave this room: MAIN MENU, then a new room at the start day" },
         @{ name = "reloadroblox"; description = "Close Roblox and relaunch it into a new room" })
 
