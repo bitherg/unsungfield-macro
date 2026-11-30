@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.7"
+VERSION    := "1.12.8"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -752,26 +752,6 @@ BuildGui() {
             Hint(note)
         return e
     }
-    ; A label on the left, a stepper on the right:  [‹]  item  [›]  (wraps round, like
-    ; the game's own pickers). value: the item shown, 0 = the first. Returns an object
-    ; whose .Value SaveSettings reads.
-    StepRow(label, items, value, w := 132) {
-        x := CX + CW - 16 - (w + 2 * 34)
-        Txt(Format("x{} y{} w{} h32 0x200", CX + 16, L.y, x - CX - 24), label)
-        s := {Value: value}
-        Reg(win.Add("Text", Format("x{} y{} w{} h30 Background{}", x + 34, L.y + 1, w, TH.field)))
-        s.txt := Reg(win.Add("Text", Format("x{} y{} w{} h30 Center 0x200 Background{}", x + 34, L.y + 1, w, TH.field), items[value + 1]))
-        s.txt.SetFont("s10 c" TH.text)
-        Step(d, *) {
-            s.Value := Mod(s.Value + d + items.Length, items.Length)
-            s.txt.Text := items[s.Value + 1]
-            SaveSettings()
-        }
-        Btn(Format("x{} y{} w30 h30", x, L.y + 1), "‹", Step.Bind(-1)).SetFont("s14 bold")
-        Btn(Format("x{} y{} w30 h30", x + w + 38, L.y + 1), "›", Step.Bind(1)).SetFont("s14 bold")
-        L.y += 36
-        return s
-    }
     ; A label, then a box the width of the card under it.
     TextRow(label, value, opts := "") {
         Txt(Format("x{} y{} w{} h20", CX + 16, L.y, CW - 32), label, "s9 c" TH.dim)
@@ -947,11 +927,7 @@ BuildGui() {
     ui.rejoin    := Toggle("Reconnect, relaunch and rejoin", cfg.autoRejoin
         , "Clicks Reconnect; relaunches Roblox if it closes, crashes or freezes; then walks the menus into a new code-only Dawn room.", 2)
     ui.rejoinDay := NumRow("Start day of the new room", cfg.rejoinDay)
-    spots := ["Random"]
-    loop 9
-        spots.Push("Spot " A_Index " of 9")
-    ui.deploySpot := StepRow("Deploy at", spots, cfg.deploySpot)
-    Hint("Random = whichever spot the game shows first.")
+    ui.deploySpot := NumRow("Deploy at spot (1-9, 0 = random)", cfg.deploySpot, "0 = whichever spot the game shows first.")
     ui.lowDay    := Toggle("Restart when the day is below that", cfg.lowDayRestart
         , "In the day (or an eclipse) on a lower day: MAIN MENU, then the same walk into a new room.", 2)
     CardEnd()
