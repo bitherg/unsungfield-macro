@@ -1,4 +1,4 @@
-# Unsungfield Macro
+﻿# Unsungfield Macro
 
 An AutoHotkey v2 macro for the Roblox game **Unsungfield**. It ascends for you, buys
 ascension-tree upgrades in the order you choose, keeps your weapon attacking, and
@@ -47,8 +47,7 @@ files or memory: it only presses keys and clicks the way you would.
   this route: STAY HERE, PLAY, slot 1 PLAY, BACK, SERVERS, NEW GAME, Dawn, CONTINUE,
   CODE ONLY, day 15, START GAME, PLAY, slot 1 PLAY, DEPLOY. It also does this whenever
   it finds itself on those menus while rebirths have stopped. Set the start day on the
-  Alerts page, and the spot to deploy at ("Deploy at": 1 to 9, or as the game shows
-  it, which is a random one). With a spot set, it reads the big number over "OF 9" and
+  Alerts page, and the spot to deploy at ("Deploy at": spot 1 to 9, or Random:\n  whichever one the game shows first). With a spot set, it reads the big number over "OF 9" and
   clicks `<` or `>` the short way round until that spot shows, then DEPLOY.
   - If Roblox closes or crashes, it opens the game again a minute later (from
     [its page's](https://www.roblox.com/games/94376490993311/Unsungfield) link) and
