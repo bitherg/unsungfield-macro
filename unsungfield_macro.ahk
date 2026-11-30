@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.6"
+VERSION    := "1.12.7"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -2522,15 +2522,19 @@ DisconnectShown() {
         return false
     sc := TraceScope("DisconnectShown")
     text := "", btn := "", leave := ""
-    for l in Ocr(cx + cw * 0.25, cy + ch * 0.2, cw * 0.5, ch * 0.6, "dark", 1) {
+    lines := Ocr(cx + cw * 0.25, cy + ch * 0.2, cw * 0.5, ch * 0.6, "dark", 1)
+    for l in lines {
         text .= l.text "`n"
         if RegExMatch(l.text, "i)^\W*Reconnect\W*$")
             btn := l
         else if RegExMatch(l.text, "i)^\W*(Leave|OK)\W*$")
             leave := l
     }
-    if !RegExMatch(text, "i)\bDisconnected\b|Error\s*Code|\bReconnect\b|lost connection|kicked|shut\s*down")
+    if !RegExMatch(text, "i)\bDisconnected\b|Error\s*Code|\bReconnect\b|lost connection|kicked|shut\s*down") {
+        if RegExMatch(text, "i)MEMORY\s*REPOSITORY")
+            MemoryRepository(lines)
         return sc.Ret(false)
+    }
     Trace("disconnect words seen; Reconnect button " (IsObject(btn) ? "at " btn.x "," btn.y : "not found") "; text: " text)
     sc.Ret(true)
     if cfg.autoRejoin && IsObject(btn) && A_TickCount >= nextReconnect {
@@ -2546,6 +2550,43 @@ DisconnectShown() {
         ClickLeave(leave)
     }
     return true
+}
+
+; The game's MEMORY REPOSITORY box (the items lost when you left, offered back:
+; 1 MEMORY TOKEN / 100 ASCEND CREDIT / RESTORE R$, or NOT NOW) comes up after
+; joining, and dims the whole screen under it: on 11/29 21:31 the hotbar couldn't
+; be read through it. The user's pick: 100 ASCEND CREDIT. If two clicks on that
+; don't close it (no daily uses left, say), NOT NOW. Robux: never.
+; lines: DisconnectShown's OCR of the middle of the window (screen px).
+MemoryRepository(lines) {
+    static tries := 0, lastAt := 0
+    if A_TickCount - lastAt > 120000     ; (a new box: count again)
+        tries := 0
+    lastAt := A_TickCount, tries++
+    credit := "", notNow := ""
+    for l in lines
+        if RegExMatch(l.text, "i)ASCEND\s*CRED")
+            credit := l
+        else if RegExMatch(l.text, "i)^\W*NOT\s*NOW\W*$")
+            notNow := l
+    if credit && tries <= 2
+        b := credit, what := "100 ASCEND CREDIT"
+    else if notNow
+        b := notNow, what := "NOT NOW (" (credit ? "100 ASCEND CREDIT didn't close it" : "can't see 100 ASCEND CREDIT") ")"
+    else {
+        NoteProblem("memory repository", "memory repository box: can't see 100 ASCEND CREDIT or NOT NOW to click")
+        DebugShot("memory_repository")
+        return
+    }
+    if tries > 1
+        DebugShot("memory_repository_" tries)      ; (still there after a click: what does it show?)
+    Log("memory repository box: clicking " what)
+    SetStatus("Memory Repository box: clicking " what)
+    ClickAt(MidX(b), MidY(b))
+    SetTimer(LookAgainSoon, -4000)       ; look again once it's had time to close (not sooner: a
+}                                        ; second click on a box still fading out would spend twice)
+LookAgainSoon() {
+    global menuCheckNow := true
 }
 
 ; The Disconnected box without a Reconnect button: Leave, then relaunch.
