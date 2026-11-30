@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.13.1"
+VERSION    := "1.13.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -49,6 +49,7 @@ REQ_FILE   := WORK_DIR "\req.txt"
 OUT_FILE   := WORK_DIR "\out.txt"
 SESSION_FILE := DATA_DIR "\unsungfield_session.txt"
 HISTORY_FILE := DATA_DIR "\unsungfield_history.csv"
+LAST_RUN_FILE := DATA_DIR "\last_run_chart.txt"   ; the last run's chart data (SaveRunData)
 LOG_DIR    := DATA_DIR "\logs"
 DEBUG_DIR  := DATA_DIR "\debug"
 ; The detailed debug log (Settings > "Detailed debug log"): every decision, click,
@@ -1907,6 +1908,7 @@ Stop() {
     Log(Format("stopped after {} (+{} ascensions)", Runtime(), ascGained))
     try FileDelete(SESSION_FILE)          ; F1 ends the session...
     RecordRun()                           ; ...and it goes into the history
+    SaveRunData()                         ; (the chart of it, for "Open the rate chart" later)
     SetStatus("Stopped")
     ShowStopped()
     if cfg.notifyStartStop && CanPost()
@@ -2271,7 +2273,7 @@ Tick() {
         SetStatus("Paused - press F3 to carry on")
     if running && !paused {
         if A_TickCount >= nextSave       ; so a restart can carry on with this session
-            nextSave := A_TickCount + 60000, SaveSession()
+            nextSave := A_TickCount + 60000, SaveSession(), SaveRunData()
         SetTimer(Tick, -(upgradeState = "progress" ? 100 : cfg.autoAscend ? cfg.clickMs : 1000))
     }
 }
@@ -4586,27 +4588,49 @@ FmtDuration(sec) {
 ; 11/29): this run, or the last one once stopped, as data\chart.html in your
 ; browser - hover for the numbers, drag to zoom, rebirths / min per phase. While
 ; running it's made between steps (the helper is in use mid-step).
+; With the macro started afresh (no run in memory: 11/29 23:13 the button seemed to
+; do nothing, it only said so in the status bar), the last run comes from
+; LAST_RUN_FILE, which SaveRunData keeps up to date.
 OpenChart(*) {
     global pendingChart, acting
-    if !startTick || rateLog.Length < 2
-        return SetStatus("No chart yet: a run needs a few minutes of count reads first")
-    if running {
+    have := startTick && rateLog.Length >= 2
+    if !have && !FileExist(LAST_RUN_FILE) {
+        SetStatus("No rate chart yet: a run needs a few minutes of count reads first")
+        MsgBox("There's no run to chart yet: start the macro and give it a few minutes of reading the counts.", "Rate chart", "Iconi T15")
+        return
+    }
+    if running && have {
         pendingChart := true
         return SetStatus("Making the rate chart...")
     }
     if acting
         return SetTimer(OpenChart, -200)
     acting := true
-    try MakeChart()
+    try MakeChart(have ? "" : LAST_RUN_FILE)
     finally acting := false
 }
 
-MakeChart() {
+; The current run's chart data, kept on disk (every minute while running, and at the
+; stop), so the chart can still be opened after the macro is closed and started again.
+SaveRunData() {
+    if !startTick || rateLog.Length < 2
+        return
+    try {
+        WriteChartData(LAST_RUN_FILE ".tmp")
+        FileMove(LAST_RUN_FILE ".tmp", LAST_RUN_FILE, 1)
+    }
+}
+
+; from: a saved run's chart data (LAST_RUN_FILE), "" = the run in memory.
+MakeChart(from := "") {
     DirCreate(WORK_DIR)
     data := WORK_DIR "\chart_pc.txt", png := WORK_DIR "\chart_pc.png", page := DATA_DIR "\chart.html"
     r := ""
     try {
-        WriteChartData(data)
+        if from != ""
+            FileCopy(from, data, 1)
+        else
+            WriteChartData(data)
         if FileExist(HISTORY_FILE)       ; (past runs, for the page's table)
             FileAppend("hist " HISTORY_FILE "`n", data, "UTF-8-RAW")
         try FileDelete(page)
@@ -4616,11 +4640,15 @@ MakeChart() {
     try FileDelete(data)
     try FileDelete(png)
     if !FileExist(page) {
-        Problem("rate chart: couldn't make it (" (Trim(r, " `r`n") = "" ? "no answer from the helper" : Trim(r, " `r`n")) ")")
-        return SetStatus("Couldn't make the rate chart")
+        why := Trim(r, " `r`n") = "" ? "no answer from the helper" : Trim(r, " `r`n")
+        Problem("rate chart: couldn't make it (" why ")")
+        SetStatus("Couldn't make the rate chart")
+        if !running
+            MsgBox("Couldn't make the rate chart (" why ").", "Rate chart", "Icon! T15")
+        return
     }
     try Run(page)                        ; (your default browser)
-    Log("rate chart opened in the browser (data\chart.html)")
+    Log("rate chart opened in the browser (data\chart.html" (from != "" ? ", the last run as saved" : "") ")")
     SetStatus("Rate chart opened in your browser (data\chart.html)")
 }
 
@@ -5421,6 +5449,8 @@ StartHelper() {
 
 OnQuit(reason, *) {
     SaveSession()                        ; still running: start again within 10 min to carry on
+    if running
+        SaveRunData()
     Log("exit (" reason ")" (running ? " - the session is saved, start within 10 min to carry on" : ""))
     if running && cfg.notifyStartStop && CanPost()
         SendExitReport(reason)
@@ -5693,14 +5723,14 @@ RunSelfTest() {
     global counts
     ; Everything the test writes goes to a temp folder: never your real log,
     ; session or history (the history part deletes its file).
-    global LOG_FILE, TRACE_FILE, TRACE_OLD, SESSION_FILE, HISTORY_FILE
+    global LOG_FILE, TRACE_FILE, TRACE_OLD, SESSION_FILE, HISTORY_FILE, LAST_RUN_FILE
     dir := A_Temp "\unsungfield_selftest"
     DirCreate(dir)
     ; The same output whatever your settings: no bot here (the bot has its own
     ; part below), so the messages are the webhook kind.
     cfg.botToken := "", cfg.botChannel := "", cfg.botOn := 1, cfg.webhookOn := 1
     LOG_FILE := dir "\macro.log", TRACE_FILE := dir "\trace.log", TRACE_OLD := dir "\trace.old.log"
-    SESSION_FILE := dir "\session.txt", HISTORY_FILE := dir "\history.csv"
+    SESSION_FILE := dir "\session.txt", HISTORY_FILE := dir "\history.csv", LAST_RUN_FILE := dir "\last_run_chart.txt"
     try FileDelete(TRACE_FILE)
     TraceSelfTest()
     samples := [
