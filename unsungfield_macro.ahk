@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.13.2"
+VERSION    := "1.13.3"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -163,7 +163,7 @@ SETTINGS := [
     ["alertClosed",     "Alerts",   "AlertRobloxClosed",       1,     0, 1,     "alClosed"],
     ["pingAlerts",      "Alerts",   "PingOnAlerts",            1,     0, 1,     "pingAlerts"],
     ["autoRejoin",      "Alerts",   "ClickReconnect",          1,     0, 1,     "rejoin"],
-    ["rejoinDay",       "Alerts",   "RejoinStartDay",          15,    1, 9999,  "rejoinDay"],
+    ["rejoinDay",       "Alerts",   "RejoinStartDay",          15,    1, 65,    "rejoinDay"],   ; (65: the lobby's last start day)
     ["lowDayRestart",   "Alerts",   "LowDayRestart",           1,     0, 1,     "lowDay"],
     ["deploySpot",      "Alerts",   "DeploySpot",              0,     0, 9,     "deploySpot"],   ; 0 = as the game shows it
     ["key",             "Settings", "TreeKey",                 "k",   "", "",   "key"],
@@ -204,7 +204,8 @@ pendingReb := ""      ; a big jump waiting for the next reading to agree
 rateLog    := []      ; [tick, rebGained] after each trusted reading this run
 ascLog     := []      ; [tick, ascGained] at each ascension this run
 phase      := ""      ; "Day" (no spawns) / "Night" / "Eclipse" as last read off the day panel ("" = unknown)
-phaseNote  := ""      ; what follows it on the panel ("Blitzkrieg", "Darkest Night - Fourth"), if it read
+phaseNote  := ""      ; what follows it on the panel ("Blitzkrieg", "Darkest Night"), if it read
+phaseDetail := ""     ; the word after a Darkest Night ("Fourth"), for the log and the status
 phaseDay   := ""      ; the day number above it
 phaseSince := 0       ; when that phase began (0 = it was already on when first read)
 phaseSeen  := 0       ; when the panel last read
@@ -217,6 +218,9 @@ lowDayCheck := false  ; look at the day the new room starts on, after a low-day 
 clicks     := 0
 popupBtn   := ""      ; where the popup's button was found last time
 popupOff   := ""      ; {dx, dy} from the node click to the popup's button
+popupNode  := ""      ; {x, y, h} of the node popupOff was learned on (it only holds there)
+ascTrusted := ""      ; the last ascension count read properly (not one taken after 3 odd reads)
+popupCheckedAt := 0   ; when the Ascension button was last found by its words (checked every 5 min)
 ascTab     := ""      ; where the ASCENSION tab was found last time
 openedTree := false   ; we pressed the tree key during this step
 nextRead   := 0
@@ -1370,7 +1374,7 @@ RatesRows() {
     ; the day off the game's panel: "70  ·  Night (Blitzkrieg)", flagged when it's low enough to restart
     d := "-"
     if phase != "" && phaseDay != "" {
-        d := phaseDay "  ·  " phase (phaseNote != "" ? " (" phaseNote ")" : "")
+        d := phaseDay "  ·  " phase (phaseNote != "" ? " (" phaseNote (phaseDetail != "" ? " - " phaseDetail : "") ")" : "")
         if cfg.lowDayRestart && cfg.autoRejoin && phaseDay < cfg.rejoinDay && !(lowDayFloor && phaseDay >= lowDayFloor)
             d .= "  ·  low"
     }
@@ -1644,13 +1648,20 @@ Pixels(pts*) {
             for c in r
                 if RegExMatch(c, "^[0-9A-F]{6}$")
                     out.Push(Integer("0x" c))
+                else if c = "-1"             ; (off the screen: nothing there)
+                    out.Push(0)
             if out.Length = r.Length
                 return out
         }
         out := []
     }
-    loop pts.Length // 2
-        out.Push(Integer(PixelGetColor(Round(pts[A_Index * 2 - 1]), Round(pts[A_Index * 2]))))
+    ; A point off the screen is black: PixelGetColor read FFFFFF there (11/30 14:47,
+    ; y 1594), which passes for a popup's white-in-daylight button.
+    vx := SysGet(76), vy := SysGet(77), vw := SysGet(78), vh := SysGet(79)
+    loop pts.Length // 2 {
+        px := Round(pts[A_Index * 2 - 1]), py := Round(pts[A_Index * 2])
+        out.Push(px < vx || py < vy || px >= vx + vw || py >= vy + vh ? 0 : Integer(PixelGetColor(px, py)))
+    }
     return out
 }
 
@@ -1818,11 +1829,11 @@ ToggleRun() {
 }
 
 Start() {
-    global running, paused, aborting, startTick, ascGained, clicks, popupBtn, popupOff, ascTab
+    global running, paused, aborting, startTick, ascGained, clicks, popupBtn, popupOff, popupNode, ascTrusted, ascTab
     global nextRead, nextStatus, pendingReport, nextUpgrade, upgrades, maxed, levels
     global treeMap, btnOff, layoutMap, popupOpen, upgradeState, fitCount, retries, nextAttack, waitingFor
     global rebGained, lastReb, lastRebAt, pendingReb, rateLog, ascLog, equipPending, phaseLog, nextPhase
-    global lowReads, lowDayNext, lowDayFloor, lowDayCheck, phase, phaseNote, phaseDay, phaseSince, phaseSeen
+    global lowReads, lowDayNext, lowDayFloor, lowDayCheck, phase, phaseNote, phaseDetail, phaseDay, phaseSince, phaseSeen
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
     global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck, pendingWeapon, weaponFollowAt
@@ -1852,7 +1863,7 @@ Start() {
     }
     running := true, paused := false, aborting := false
     startTick := A_TickCount, ascGained := 0, clicks := 0
-    popupBtn := "", popupOff := "", ascTab := ""
+    popupBtn := "", popupOff := "", popupNode := "", ascTrusted := "", ascTab := ""
     nextRead := 0, nextUpgrade := 0, upgrades := 0, retries := 0, nextAttack := 0, maxed := Map(), levels := Map()
     treeMap := Map(), btnOff := Map(), layoutMap := Map(), popupOpen := false, upgradeState := "", fitCount := 0
     waitingFor := "", waitCost := "", noted.Clear()
@@ -1860,7 +1871,7 @@ Start() {
     phaseLog := [], nextPhase := 0, lowReads := 0, lowDayNext := 0, lowDayFloor := 0, lowDayCheck := false
     ; (the day and phase are read afresh: what was read before a stop can be out of
     ; date by now, and showed as "Day 70 · Night (Blitzkrieg)" on day 71, 11/29 19:57)
-    phase := "", phaseNote := "", phaseDay := "", phaseSince := 0, phaseSeen := 0
+    phase := "", phaseNote := "", phaseDetail := "", phaseDay := "", phaseSince := 0, phaseSeen := 0
     equipPending := cfg.equipOnStart
     lastGainAt := lastReadOk := lastBuyAt := activeSince := A_TickCount
     alertOn := Map(), nextDcCheck := 0, problems := Map(), sessionProblems := Map()
@@ -1970,7 +1981,12 @@ ResumeSession() {
     } catch
         return false
     try FileDelete(SESSION_FILE)
-    if !m.Has("saved") || !m.Has("elapsed") || !IsInteger(m["elapsed"])
+    ; (all of these checked here: Start has already set the run going, and a throw
+    ; further down would leave it "running" with no main loop)
+    for k in ["elapsed", "ascGained", "rebGained", "upgrades"]
+        if !m.Has(k) || !IsInteger(m[k])
+            return false
+    if !m.Has("saved") || !IsInteger(m["saved"]) || StrLen(m["saved"]) != 14
         return false
     age := DateDiff(A_NowUTC, m["saved"], "Seconds")
     if age < 0 || age > 600 {
@@ -2178,6 +2194,7 @@ ActiveWindowName() {
 Tick() {
     global acting, activeSince, userHold, aborting
     static nextSave := 0, lastWin := "", lastState := "", lastStateAt := 0, busyWaits := 0
+    static inactiveAt := 0, nextFocusTry := 0      ; (since when Roblox isn't in front; the next try to switch back)
     if !running || paused
         return
     if acting {
@@ -2226,15 +2243,49 @@ Tick() {
     if rl.home && lg.where = "game"      ; in Unsungfield after opening it from Home
         BackFromHome()
     if !WinActive(ROBLOX) {
+        if !inactiveAt
+            inactiveAt := A_TickCount
         ; Just relaunched and you're away: bring the game to the front so it can carry on.
         if rl.active && A_TimeIdlePhysical > 60000 {
             try WinActivate(ROBLOX)
             Trace("relaunch: brought the new Roblox window to the front")
         }
-        activeSince := A_TickCount          ; you're using the PC: the alert clocks wait too
+        ; Something else came to the front while you're away (an update prompt, a
+        ; launcher, a message box): the macro would wait here for good, with the alert
+        ; clocks held too. After 3 minutes of that with no input from you (user, 11/30),
+        ; bring Roblox back; if Windows won't let it, say so on Discord.
+        if A_TickCount - inactiveAt >= 180000 && A_TimeIdlePhysical >= 180000 && A_TickCount >= nextFocusTry {
+            nextFocusTry := A_TickCount + 60000
+            was := ActiveWindowName()
+            try WinActivate(ROBLOX)
+            try WinWaitActive(ROBLOX, , 2)
+            if WinActive(ROBLOX) {
+                Log("Roblox wasn't the active window for " FmtDuration((A_TickCount - inactiveAt) / 1000) " (" was " was in front) - switched back to it")
+                inactiveAt := 0
+                SetTimer(Tick, -500)
+                return
+            }
+            NoteProblem("focus", "Roblox isn't the active window (" was " is in front) and switching back to it failed - trying again every minute")
+            if A_TickCount - inactiveAt >= 600000 {
+                acting := true
+                try SetAlert("focus", true, "Roblox isn't the active window"
+                    , was " has been in front for " FmtDuration((A_TickCount - inactiveAt) / 1000) " and Windows won't switch back to Roblox. The macro waits until Roblox is in front again.")
+                finally acting := false
+            }
+        }
+        if A_TimeIdlePhysical < 180000
+            activeSince := A_TickCount      ; you're using the PC: the alert clocks wait too
         SetStatus("Waiting for Roblox to be the active window")
         SetTimer(Tick, -1000)
         return
+    }
+    if inactiveAt {
+        inactiveAt := 0
+        if alertOn.Has("focus") {
+            acting := true
+            try SetAlert("focus", false)
+            finally acting := false
+        }
     }
     ; You're using the mouse / keyboard: nothing gets clicked until you've
     ; stopped for 5 s. (The alert clocks keep running, so input that never
@@ -2566,11 +2617,15 @@ DisconnectShown() {
         else if RegExMatch(l.text, "i)^\W*(Leave|OK)\W*$")
             leave := l
     }
-    if !RegExMatch(text, "i)\bDisconnected\b|Error\s*Code|\bReconnect\b|lost connection|kicked|shut\s*down") {
-        if RegExMatch(text, "i)MEMORY\s*REPOSITORY")
-            MemoryRepository(lines)
+    ; The game's Memory Repository box first: its banner can say "LOST IN A SERVER
+    ; SHUTDOWN", which on 11/30 07:01 passed for a disconnect, so the box was never
+    ; clicked. (Roblox's real box over it would bring its Reconnect button.)
+    if RegExMatch(text, "i)MEMORY\s*REPOSITORY") && !IsObject(btn) {
+        MemoryRepository(lines)
         return sc.Ret(false)
     }
+    if !RegExMatch(text, "i)\bDisconnected\b|Error\s*Code|\bReconnect\b|lost connection|kicked|shut\s*down")
+        return sc.Ret(false)
     Trace("disconnect words seen; Reconnect button " (IsObject(btn) ? "at " btn.x "," btn.y : "not found") "; text: " text)
     sc.Ret(true)
     if cfg.autoRejoin && IsObject(btn) && A_TickCount >= nextReconnect {
@@ -2967,7 +3022,7 @@ RobloxLogScan(st, text) {
 ; same step again. MenuPlan decides, RejoinStep clicks.
 
 NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phaseMiss: 0, loaded: false
-    , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
+    , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDone: false, last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
     , codeOk: false, newRoom: false       ; newRoom: leave the room we're in (low-day restart), even a private one
     , unsteady: 0, unsteadyKey: ""        ; (looks at a screen still moving, and at what: RejoinStep)
     , spotDone: false, spotNote: "", spotMiss: 0, spotClicks: 0})   ; picking the deploy spot (cfg.deploySpot)
@@ -3033,10 +3088,9 @@ EnsureMouseFree(why) {
     return false
 }
 
-; The start day to aim for: the setting, or the listed day just under it.
+; The start day to aim for: the setting, or the listed day just under it (65 at most:
+; the lobby has no later one, user 11/30).
 DayStep(want) {
-    if want > START_DAYS[START_DAYS.Length]
-        return want
     best := START_DAYS[1]
     for d in START_DAYS
         if d <= want
@@ -3049,33 +3103,28 @@ DayStep(want) {
 ; letters 7 font px tall), so the OCR box's width says how many characters there
 ; are: a dropped or doubled digit shows (idea from the Unsungrinder macro, which
 ; checks the menu's day the same way). OCR's 5/8/S mix-ups keep the length, so
-; the day must also be one of the lobby's steps (up to 65; past that unknown).
+; the day must also be one of the lobby's steps (65 is the last).
 StartDayDoubt(l, v) {
     ; ("DAY " is 4 characters on screen even when OCR drops the space)
-    want := StrLen(v) + (RegExMatch(l.text, "i)^\W*[a-z]{2,}") ? 4 : 0)
+    ; (letters OCR makes of the pixel-font digits aren't the word: "so" is 50, 2
+    ; characters - on 11/30 it was taken for "DAY" + 2 and the 50 never trusted)
+    want := StrLen(v) + (RegExMatch(l.text, "i)^\W*([a-z]{2,})", &w) && FixDigits(w[1]) = "" ? 4 : 0)
     if l.h >= 6 {
         u := l.h / 7
         chars := Round((l.w + u) / (8 * u))
         if chars != want
             return Format("{} px wide = {} characters, '{}' has {}", l.w, chars, l.text, want)
     }
-    v := Integer(v)
-    if v <= START_DAYS[START_DAYS.Length] {
-        for d in START_DAYS
-            if d = v
-                return ""
-        return "not one of the lobby's start days"
-    }
-    return ""
+    return IndexOf(START_DAYS, Integer(v)) ? "" : "not one of the lobby's start days"
 }
 
-; '>' clicks from day 1 to that day (as far as the list goes).
-DayClicks(day) {
-    n := 0
-    for d in START_DAYS
-        if d > 1 && d <= day
-            n++
-    return n
+; From one start day to another the short way round: the arrows wrap both ways
+; (65 '>' = 1, 1 '<' = 65: user, 11/30), so day 1 -> 65 is a single '<'.
+; {n: clicks, up: true = '>'}; both days must be on the list.
+DayPath(from, to) {
+    k := START_DAYS.Length, i := IndexOf(START_DAYS, Integer(from)), j := IndexOf(START_DAYS, Integer(to))
+    right := Mod(j - i + k, k), left := Mod(i - j + k, k)
+    return right <= left ? {n: right, up: true} : {n: left, up: false}
 }
 
 StartRejoin(why, wait) {
@@ -3091,11 +3140,12 @@ StartRejoin(why, wait) {
 
 EndRejoin(ok, msg) {
     global rj, nextAttack, nextWeaponCheck, activeSince, popupBtn, ascTab, nextRead, equipPending, lockCheckNow
-    global phase, phaseNote, phaseSince, nextPhase
+    global phase, phaseNote, phaseDetail, phaseSince, nextPhase, phaseDay, lowReads
     rj.on := false
     lockCheckNow := true                 ; the attack's drag needs a free mouse too
-    ; (another room: its day and phase are read afresh, nothing carried over from the last one)
-    phase := "", phaseNote := "", phaseSince := 0, nextPhase := 0
+    ; (another room: its day and phase are read afresh, nothing carried over from the last
+    ; one - the old room's "day 1" reads too, which would count towards another restart)
+    phase := "", phaseNote := "", phaseDetail := "", phaseSince := 0, nextPhase := 0, phaseDay := "", lowReads := 0
     if ok
         Log("rejoin: " msg)
     else
@@ -3132,7 +3182,7 @@ ReportRejoin(ok, msg) {
 
 ; One step of the walk: read the screen, click what MenuPlan says.
 RejoinStep() {
-    global nextReconnect
+    global nextReconnect, ascTab
     now := A_TickCount
     if now < rj.next
         return
@@ -3153,8 +3203,20 @@ RejoinStep() {
             rj.next := now + 800
             return sc.Ret("gameplay paused (loading): '" l.text "'")
         }
+    ; The tech tree open over the menus (its SKILLS / TECH tabs along the bottom): the
+    ; menus' buttons can't be clicked through it - close it first. (11/30 16:15: a status
+    ; update had opened it over the lobby, and the walk clicked '>' and START GAME into
+    ; the tree for a minute, round and round.)
+    if Client(&cx, &cy, &cw, &ch) && MLine(lines, "i)^\W*SKILLS\W*$", (l) => l.y > cy + ch * 0.85)
+        && MLine(lines, "i)^\W*TECH\W*$", (l) => l.y > cy + ch * 0.85) {
+        ascTab := ""
+        Log("rejoin: the tech tree is open over the menus - closing it")
+        PressKey(cfg.key)
+        rj.next := now + 800
+        return sc.Ret("closed the tech tree")
+    }
     snap := rj.Clone()                   ; (MenuPlan counts its clicks in rj: undone if this one waits)
-    p := MenuPlan(lines, rj, (x, y, w, h) => Trim(Helper("big", x, y, w, h), " `r`n"))
+    p := MenuPlan(lines, rj, (x, y, w, h) => Trim(Helper("big", x, y, w, h), " `r`n"), (x, y, w, h) => Ocr(x, y, w, h, "light", 2))
     if p.kind = "" {
         if rj.deployed
             return (EndRejoin(true, "deployed - back in the game"), sc.Ret("done"))
@@ -3360,9 +3422,10 @@ Act(kind, x, y, what, wait := 1000, green := false) {
 ; (phase, save loaded, start day clicks...). kind "" = not one of the menus.
 ; Positions worked out from other text use ratios measured on the game at
 ; 2560x1440, scaled by the distance between two labels on the same screen.
-; readSpot(x, y, w, h): reads the deploy screen's spot number there ("" = don't
-; pick a spot: the callers that only want to know which screen it is).
-MenuPlan(lines, st, readSpot := "") {
+; readSpot(x, y, w, h): the deploy screen's big spot number there ("" = don't pick a
+; spot: the callers that only want to know which screen it is). readText(x, y, w, h):
+; OCR lines there read at 2x (the start day box, whose "25" the full-screen read drops).
+MenuPlan(lines, st, readSpot := "", readText := "") {
     F(re, ok := "") => MLine(lines, re, ok)
 
     ; Roblox's own box (lost connection / kicked)
@@ -3438,28 +3501,43 @@ MenuPlan(lines, st, readSpot := "") {
                             Trace("lobby: start day '" l.text "' -> " v " not trusted (" why ")")
                     }
                 }
+            ; The full-screen read can keep the word and drop the number: on 11/30 every
+            ; rejoin's "DAY 25" came back as "DAY", read at 2x it's "DAY 25". So the box
+            ; alone again, at 2x (only the lobby's own start days count from it).
+            if day = "" && ay != "" && HasMethod(readText) {
+                for l in readText(Round(sd.x + 0.15 * u), Round(ay - 0.065 * u), Round(0.47 * u), Round(0.13 * u))
+                    if day = "" && (v := FixDigits(StrReplace(RegExReplace(l.text, "i)DAY"), " "))) != "" {
+                        if IndexOf(START_DAYS, Integer(v))
+                            day := v, ay := MidY(l)
+                        else
+                            Trace("lobby: start day read at 2x '" l.text "' -> " v " not trusted (not one of the lobby's start days)")
+                    }
+                if day != ""
+                    Trace("lobby: start day " day " read from the box at 2x")
+            }
             ay := ay != "" ? ay : sd.y + sd.h // 2 + 0.113 * u
             tgt := DayStep(st.target)
-            if day != "" && day != tgt && day != st.dayOk && st.dayClicks < 40 {
+            ; Read: the short way round to it (the arrows wrap: 1 '<' = 65).
+            if day != "" && day != tgt && st.dayClicks < 20 {
                 st.dayMiss := 0
-                up := Integer(day) < tgt
-                if up && st.dayDir = "down"
-                    st.dayOk := day          ; went past it and back: the closest day under it
-                else {
-                    st.dayClicks++, st.dayDir := up ? "up" : "down"
-                    return Act("lobby", sd.x + (up ? 0.701 : 0.062) * u, ay
-                        , (up ? "'>'" : "'<'") " (start day " day ", want " tgt ")", 600)
-                }
+                way := DayPath(day, tgt)
+                st.dayClicks++
+                return Act("lobby", sd.x + (way.up ? 0.701 : 0.062) * u, ay
+                    , (way.up ? "'>'" : "'<'") " (start day " day ", want " tgt ")", 600)
             }
-            if day = "" && st.blind < DayClicks(tgt) {
+            ; Unreadable: counted from day 1, where the lobby opens - but only before the
+            ; first START GAME. A START GAME that didn't take leaves the day wherever the
+            ; clicks put it, and counting again from 1 would land somewhere else.
+            if day = "" && !st.dayDone && st.blind < (way := DayPath(1, tgt)).n {
                 if ++st.dayMiss < 3
                     return Act("lobby", "", "", "reading the start day", 800)
-                ; Can't read it: '>' as many times as it takes from day 1.
                 st.blind++
-                return Act("lobby", sd.x + 0.701 * u, ay, "'>' (start day unreadable, click " st.blind ")", 600)
+                return Act("lobby", sd.x + (way.up ? 0.701 : 0.062) * u, ay
+                    , (way.up ? "'>'" : "'<'") " (start day unreadable, click " st.blind " of " way.n " from day 1)", 600)
             }
         }
-        st.phase := "", st.loaded := false, st.dayClicks := 0, st.blind := 0, st.dayMiss := 0, st.dayDir := "", st.dayOk := ""
+        st.dayDone := true                   ; (START GAME next: no more blind clicks this walk)
+        st.phase := "", st.loaded := false, st.dayClicks := 0, st.blind := 0, st.dayMiss := 0
         st.newRoom := false                  ; (the next title screen is the new room's)
         if (b := P("i)^START\s*GAME$"))
             return Act("lobby", MidX(b), MidY(b), "START GAME (day " (day != "" ? day : "?") ")", 10000)
@@ -3587,7 +3665,7 @@ MenuPlan(lines, st, readSpot := "") {
 
 ; One round of auto ascend: tree open on ASCENSION, node popup open, click its button.
 AscendStep() {
-    global popupBtn, popupOff, clicks
+    global popupBtn, popupOff, popupNode, popupCheckedAt, clicks
     sc := TraceScope("AscendStep", Format("popupBtn={} popupOff={} manual btn={} node={}"
         , IsObject(popupBtn) ? popupBtn.x "," popupBtn.y : "-", IsObject(popupOff) ? popupOff.dx "," popupOff.dy : "-"
         , PosStr("btn"), PosStr("node")))
@@ -3624,6 +3702,17 @@ AscendStep() {
         SetStatus("Can't see the Ascension node - keep it on screen in the tree")
         return sc.Ret("no node")
     }
+    ; The offset only holds for the node it was learned on: zoomed or moved, and
+    ; above all with the node at the top edge (the popup then opens over it), the
+    ; button sits elsewhere. On 11/30 an offset learned zoomed out (node 1108,297:
+    ; -1,191) was kept once the node was back at 1280,75, where the button is at
+    ; 0,219: PopupShown passed on the grey above the button (its title check hit
+    ; the purple node itself), and 40 min of double clicks missed RE-ASCEND.
+    if IsObject(popupOff) && (!IsObject(popupNode) || NodeMoved(node, popupNode)) {
+        Trace(Format("the node is at {},{} (h {}), not where the popup offset was learned ({}) - learning it again"
+            , node.x, node.y, node.h, IsObject(popupNode) ? popupNode.x "," popupNode.y " h " popupNode.h : "unknown"))
+        popupOff := "", popupBtn := ""
+    }
     ClickAt(node.x, node.y)
     Sleep cfg.delay
     if aborting
@@ -3632,6 +3721,20 @@ AscendStep() {
         ; The popup opens just under the click, so once the button has been
         ; found its offset from the node is enough - no need to read the screen.
         btn := ""
+        ; Every 5 minutes, the button found again by its words or title (not by the
+        ; offset, and not by the colour check alone, which a wrong spot can pass: 11/30
+        ; 14:15-14:55) - a wrong aim is put right within minutes, whatever caused it.
+        if IsObject(popupOff) && A_TickCount - popupCheckedAt >= 300000 {
+            popupCheckedAt := A_TickCount
+            Sleep 50
+            if (b := LocatePopup()) && (Abs(b.x - (node.x + popupOff.dx)) > 12 || Abs(b.y - (node.y + popupOff.dy)) > 12) {
+                Problem(Format("ascend: the button is at {},{}, not at {},{} where the remembered offset aims - aiming at it from now on"
+                    , b.x, b.y, node.x + popupOff.dx, node.y + popupOff.dy))
+                popupOff := {dx: b.x - node.x, dy: b.y - node.y}
+                popupNode := {x: node.x, y: node.y, h: node.h}
+            } else
+                Trace("ascend: 5-minute check - " (b ? "the button is where the offset aims (" b.x "," b.y ")" : "button not found by its words; keeping the offset"))
+        }
         if IsObject(popupOff) {
             b := {x: node.x + popupOff.dx, y: node.y + popupOff.dy}
             loop 6 {                     ; it may still be opening: look again every 50 ms
@@ -3657,6 +3760,8 @@ AscendStep() {
                 return sc.Ret("node clicked, no popup")
             }
             popupOff := {dx: btn.x - node.x, dy: btn.y - node.y}
+            popupNode := {x: node.x, y: node.y, h: node.h}
+            popupCheckedAt := A_TickCount
             Trace("learned the popup offset from the node: " popupOff.dx "," popupOff.dy)
         }
         popupBtn := btn
@@ -3668,13 +3773,17 @@ AscendStep() {
     return sc.Ret("node -> popup -> clicked " btn.x "," btn.y " (click #" clicks ")")
 }
 
+; The Ascension node somewhere else than before (panned, or zoomed: its size changed).
+NodeMoved(a, b) => Abs(a.x - b.x) > 12 || Abs(a.y - b.y) > 12
+    || (a.h > 0 && b.h > 0 && Abs(a.h - b.h) > Max(8, b.h * 0.15))
+
 ; ================================================================ auto attack
 
 ; The game keeps swinging the weapon while the mouse is held down. Pressing on
 ; the game world and letting go over a UI button (Remote Shop) means the game
 ; never sees the release, so it keeps swinging with no clicking needed.
 AttackStep() {
-    global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck, attackNote
+    global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck, attackNote, menuCheckNow
     sc := TraceScope("AttackStep", "shop=" PosStr("shop"))
     nextAttack := A_TickCount + 60000            ; if something's missing, try again in a minute
     attackNote := "not done: stopped part way (you used the mouse / keyboard, or it was paused)"
@@ -3704,6 +3813,7 @@ AttackStep() {
         ; 11/29 21:32 the Memory Repository box, right where the drag presses down.
         ; No drag over whatever that is: try again soon, not at the next redo.
         nextAttack := A_TickCount + 30000
+        menuCheckNow := true             ; (look for that box - Memory Repository, a disconnect - on the next tick)
         attackNote := "not done: the hotbar can't be seen (something over the screen?) - no drag; trying again in 30 s"
         Log("auto attack: the hotbar can't be seen (something over the screen?) - no drag, trying again in 30 s")
         SetStatus("Auto attack: hotbar not found - trying again in 30 s")
@@ -4199,8 +4309,7 @@ AscendMsg() {
 
 ; Reads the counts and spots an ascension (the count going up).
 CheckCounts() {
-    global counts, ascGained, popupBtn, maxed, levels, popupOff, treeMap, btnOff, layoutMap, fitCount, upgradeState, nextUpgrade, retries, waitingFor, waitCost
-    global lastReadOk, liveStale
+    global counts, lastReadOk, ascTrusted
     static oddAsc := "", oddN := 0       ; an unlikely ascension count, and how many reads in a row said it
     sc := TraceScope("CheckCounts", "had " (IsObject(counts) ? Obj(counts) : "none"))
     c := ReadCounts()
@@ -4220,6 +4329,14 @@ CheckCounts() {
             return sc.Ret(Format("ascensions read {} (had {}) - ignored as a misread ({} of 3 reads agreeing)", c.asc, counts.asc, oddN))
         Problem(Format("counts: ascensions read {} three times in a row (had {}) - taking it as the count", c.asc, counts.asc))
         oddAsc := "", oddN := 0
+        ; Above the last count that was read properly (and not by much): you ascended
+        ; while the count we had was a misread. Without this, an ascension during a bad
+        ; count (07:46 on 11/30: 100 taken for 30 s) set the number but left the buy
+        ; order "done" - the fresh tree would never be bought into.
+        if IsInteger(ascTrusted) && c.asc > ascTrusted && c.asc <= ascTrusted + 5
+            return sc.Ret(Ascended(c, ascTrusted))
+        if !IsInteger(ascTrusted)         ; (otherwise it stays: only a proper read moves it)
+            ascTrusted := c.asc
         counts := c
         TrackRebirths(c, true)            ; a new starting point for the rebirths too
         ShowCounts()
@@ -4232,27 +4349,36 @@ CheckCounts() {
         if !c2 || c2.asc != c.asc
             return sc.Ret(Format("ascensions read {} (had {}) but the second read said {} - ignored"
                 , c.asc, counts.asc, c2 ? c2.asc : "nothing"))
-        gained := c.asc - counts.asc
-        ascGained += gained
-        popupBtn := "", popupOff := ""    ; the tree resets and the node moves
-        maxed := Map(), levels := Map()   ; ...and every skill goes back to level 0
-        treeMap := Map(), btnOff := Map(), layoutMap := Map(), fitCount := 0, upgradeState := ""
-        nextUpgrade := 0, retries := 0    ; buy into the fresh tree before trying to ascend again
-        waitingFor := "", waitCost := "", noted.Clear()
-        counts := c
-        ShowCounts()
-        Log(Format("ascended -> {}/{} (rebirths {}/{})", c.asc, c.ascMax, c.reb, c.rebMax))
-        if running
-            ascLog.Push([A_TickCount, ascGained])
-        TrackRebirths(c, true)            ; rebirths go back to 0: a new starting point, not a loss
-        if cfg.notifyAscend && CanPost() && SendReport("ascend")
-            liveStale := true             ; the live status message moves below it next time
-        return sc.Ret("ASCENSION seen: " Obj(c) " - tree memory cleared")
+        return sc.Ret(Ascended(c, counts.asc))
     }
+    if !IsObject(counts) || !IsInteger(ascTrusted)
+        ascTrusted := c.asc               ; the first read
     TrackRebirths(c)
     counts := c
     ShowCounts()
     return sc.Ret(Obj(c))
+}
+
+; You ascended (the count went from `from` to c.asc): the tree resets, so forget it
+; and buy into the fresh one before ascending again.
+Ascended(c, from) {
+    global counts, ascGained, popupBtn, maxed, levels, popupOff, popupNode, treeMap, btnOff, layoutMap, fitCount, upgradeState
+    global nextUpgrade, retries, waitingFor, waitCost, liveStale, ascTrusted
+    ascGained += c.asc - from
+    popupBtn := "", popupOff := "", popupNode := ""   ; the tree resets and the node moves
+    maxed := Map(), levels := Map()   ; ...and every skill goes back to level 0
+    treeMap := Map(), btnOff := Map(), layoutMap := Map(), fitCount := 0, upgradeState := ""
+    nextUpgrade := 0, retries := 0    ; buy into the fresh tree before trying to ascend again
+    waitingFor := "", waitCost := "", noted.Clear()
+    counts := c, ascTrusted := c.asc
+    ShowCounts()
+    Log(Format("ascended -> {}/{} (rebirths {}/{})", c.asc, c.ascMax, c.reb, c.rebMax))
+    if running
+        ascLog.Push([A_TickCount, ascGained])
+    TrackRebirths(c, true)            ; rebirths go back to 0: a new starting point, not a loss
+    if cfg.notifyAscend && CanPost() && SendReport("ascend")
+        liveStale := true             ; the live status message moves below it next time
+    return "ASCENSION seen: " Obj(c) " - tree memory cleared"
 }
 
 ; The day panel on the left, under TEAM / SOLO: "Day 75", the TIME LEFT / ALIVE
@@ -4266,7 +4392,7 @@ CheckCounts() {
 ; the type that way, where dark mode got the "Day N" line the colour read missed on
 ; 3 red-tinted ones. Both reads together: day, phase and type on all of them.
 ReadPhase() {
-    global phase, phaseNote, phaseDay, phaseSince, phaseSeen, lowReads, lowDayFloor, lowDayCheck
+    global phase, phaseNote, phaseDetail, phaseDay, phaseSince, phaseSeen, lowReads, lowDayFloor, lowDayCheck
     static panel := [0.008, 0.326], lastWide := 0
     if !Client(&cx, &cy, &cw, &ch)
         return false
@@ -4288,15 +4414,19 @@ ReadPhase() {
         ; unreadable for 2 minutes (menus, a flash, the panel hidden): unknown from then on
         if phase != "" && A_TickCount - phaseSeen > 120000 {
             Log("day panel: can't read the day for 2 minutes - day / night unknown until it can")
-            phase := "", phaseNote := "", phaseSince := 0
+            phase := "", phaseNote := "", phaseDetail := "", phaseSince := 0
             PhaseMark("?", "")
         }
         return false
     }
-    ; What it sees, in the log: on the first read and whenever the day or phase changes.
-    if res.day != phaseDay || res.phase != phase || res.note != "" && res.note != phaseNote {
+    ; What it sees, in the log: on the first read and whenever the day or phase changes
+    ; (or the word after a Darkest Night: "Darkest Night - Fourth").
+    if res.day != phaseDay || res.phase != phase || res.note != "" && res.note != phaseNote
+        || res.detail != "" && res.detail != phaseDetail {
         type := res.note != "" ? res.note : res.phase = phase ? phaseNote : ""
-        Log(Format("day panel: Day {}  ·  {}{}  ·  {}", res.day, res.phase, type != "" ? " (" type ")" : ""
+        det := res.detail != "" ? res.detail : res.phase = phase && res.day = phaseDay ? phaseDetail : ""
+        Log(Format("day panel: Day {}  ·  {}{}  ·  {}", res.day, res.phase
+            , type != "" ? " (" type (det != "" ? " - " det : "") ")" : ""
             , res.phase = "Day" ? "no spawns" : "spawns"))
     }
     phaseSeen := A_TickCount
@@ -4305,7 +4435,7 @@ ReadPhase() {
         Log(Format("low day: Day {} is below the start day {} - checking it again in 3 s, then restarting{}"
             , res.day, cfg.rejoinDay, res.phase = "Night" ? " once it's day (MAIN MENU only works in the day)" : ""))
     ; The first look after a low-day restart's walk: the day the new room began on.
-    ; Still low (the lobby only goes so far: past 65 is unknown) = don't restart
+    ; Still low (the lobby only goes so far: 65 is its last start day) = don't restart
     ; again while the day stays at or above it, or it would go round in circles.
     if lowDayCheck && !rj.on && rj.deployed {
         lowDayCheck := false
@@ -4320,16 +4450,18 @@ ReadPhase() {
     ; night): the type read before doesn't carry over (a day-70 Blitzkrieg must
     ; not label the next room's night).
     if res.day != phaseDay && res.phase = phase
-        phaseNote := ""
+        phaseNote := "", phaseDetail := ""
     if res.phase != phase {
         Trace(Format("phase: {} -> {} (day {}{})", phase = "" ? "unknown" : phase, res.phase, res.day, res.note != "" ? ", " res.note : ""))
         phaseSince := phase = "" ? 0 : A_TickCount
-        phaseNote := ""
+        phaseNote := "", phaseDetail := ""
     } else if res.note != "" && res.note != phaseNote && phaseNote != ""
         Trace(Format("phase: {} type {} -> {}", phase, phaseNote, res.note))
     phase := res.phase, phaseDay := res.day
     if res.note != ""                    ; (a read without the type keeps the one we had)
         phaseNote := res.note
+    if res.detail != ""
+        phaseDetail := res.detail
     PhaseMark(SubStr(phase, 1, 1), phaseDay, phaseNote)
     return true
 }
@@ -4358,10 +4490,14 @@ PhaseFromLines(lines) {
         for l in lines {
             ; (case matters: "Day 75" is the header, "DAY" the phase)
             if l.y < dl.y + dl.h * 3 || l.y > dl.y + dl.h * 12 || Abs(l.x - dl.x) > 40
-                || !RegExMatch(l.text, "^\W*(DAY|NIGHT|NIGH|IGHT|ECLIPSE|ECLIP)\b\s*(.*)$", &m)
+                || !RegExMatch(l.text, "^\W*(DAY|NIGHT|NIGH|IGHT|ECLIPSE|ECLIP|INTERMISSION|INTERMISS\w*|\w?NTERMISSION)\b\s*(.*)$", &m)
                 continue
-            p := SubStr(m[1], 1, 1) = "E" ? "Eclipse" : m[1] = "DAY" ? "Day" : "Night"
-            r := {phase: p, day: day, note: p = "Day" ? "" : NightType(m[2]), at: dl}
+            ; INTERMISSION (between phases; seen 11/30 from 11:44, also as a room starts on
+            ; day 1) counts as day (user, 11/30): no spawns, and MAIN MENU works then.
+            inter := InStr(m[1], "TERMIS")
+            p := inter ? "Day" : SubStr(m[1], 1, 1) = "E" ? "Eclipse" : m[1] = "DAY" ? "Day" : "Night"
+            r := {phase: p, day: day, note: inter ? "Intermission" : p = "Day" ? "" : NightType(m[2])
+                , detail: p = "Day" ? "" : NightDetail(m[2]), at: dl}
             if !best || best.note = "" && r.note != ""
                 best := r
         }
@@ -4399,6 +4535,15 @@ NightType(rest) {
     ; Some other type: only a clean word of 4+ letters, so a scrap of OCR ("Nc" on
     ; 11/29 19:09, half of NIGHTMARE) doesn't become a night type on the charts.
     return RegExMatch(word, "^[A-Z]{4,}$") ? TitleCase(StrLower(word)) : ""
+}
+
+; The word after a Darkest Night ("DARKEST NIGHT - FOURTH" -> "Fourth"), for the log
+; and the status (user, 11/30); "" for any other night. Kept out of the night type,
+; so the charts still put every Darkest Night together.
+NightDetail(rest) {
+    if !RegExMatch(StrUpper(rest), "DARKEST\W*NIGHT[\s\-–·•.:]+([A-Z]{3,})\b", &d)
+        return ""
+    return TitleCase(StrLower(d[1]))
 }
 
 ; Low-day restart: on a day below the start day (two panel reads in a row agreeing),
@@ -4499,7 +4644,7 @@ PhaseTypeTok(p) => p.Length >= 4 && p[4] != "" ? StrReplace(p[4], " ", "_") : "-
 PhaseText() {
     if phase = ""
         return phaseSeen ? "can't read the day panel right now" : "not read yet"
-    s := (phaseDay != "" ? "Day " phaseDay "  ·  " : "") phase (phaseNote != "" ? " (" phaseNote ")" : "")
+    s := (phaseDay != "" ? "Day " phaseDay "  ·  " : "") phase (phaseNote != "" ? " (" phaseNote (phaseDetail != "" ? " - " phaseDetail : "") ")" : "")
     s .= phase = "Day" ? "  ·  no spawns" : "  ·  spawns"
     if phaseSince
         s .= "  ·  " FmtDuration((A_TickCount - phaseSince) / 1000) " in"
@@ -4680,7 +4825,12 @@ StatusReport(kind) {
             WinWaitActive(ROBLOX, , 2)
             Sleep 300
         }
-        if EnsureAscTab() {
+        ; Not while walking the menus: the tree would open over them (11/30 16:15, the
+        ; lobby's buttons were then clicked through it and the walk went round in circles).
+        ; The counts read last are sent instead.
+        if rj.on
+            Trace("status update: rejoining - not opening the tech tree to read the counts")
+        else if EnsureAscTab() {
             Sleep 200
             CheckCounts()
         }
@@ -4712,6 +4862,21 @@ EnsureAscTab() {
             PressKey(cfg.key)
             openedTree := true
             Sleep cfg.delay
+            ; The key toggles the tree: give it time to show before pressing it again
+            ; (on 11/30 10:36 three presses left it open only after the last look).
+            t0 := A_TickCount
+            while !aborting && A_TickCount - t0 < 1500 && !(t := FindAscTab())
+                Sleep 150
+            if !t
+                continue
+            ascTab := t
+            if TabGreen(t)
+                return sc.Ret(true)
+            Trace("try " A_Index ": the tree opened, ASCENSION not selected - clicking it")
+            ClickAt(t.x + t.w // 2, t.y + t.h // 2)
+            Sleep cfg.delay
+            if TabGreen(t)
+                return sc.Ret(true)
             continue
         }
         ascTab := t
@@ -4977,7 +5142,10 @@ ParseCounts(text) {
 }
 
 ParsePair(text, word) {
-    num := "([0-9OoIl|SsBZz]{1,6})"
+    ; (a number can't run on into a word: on 11/30 OCR dropped "73/" and gave
+    ; "ASCENSIONS 100 zoom", where "zoo" passed for a 200 - read 100 three times
+    ; in a row, it was taken as the count)
+    num := "([0-9OoIl|SsBZz]{1,6})(?![A-Za-z])"
     if !RegExMatch(text, "i)\b" word "\b[ \t]*" num "[ \t]*[/\\,'.:; \t]+[ \t]*" num, &m)
         return ""
     a := FixDigits(m[1]), b := FixDigits(m[2])
@@ -5425,7 +5593,11 @@ Json(s) {
     s := StrReplace(s, "`r", "")
     s := StrReplace(s, "`n", "\n")
     s := StrReplace(s, "`t", "\t")
-    return '"' s '"'
+    ; (any other control character would make the message invalid JSON: Discord refuses it)
+    if RegExMatch(s, "[\x01-\x1F]")
+        loop 31
+            s := StrReplace(s, Chr(A_Index), Format("\u{:04x}", A_Index))
+    return '"' StrReplace(s, Chr(0x7F), "\u007f") '"'
 }
 
 ; ================================================================ helper process
@@ -5608,8 +5780,12 @@ RunMenuTest() {
             st.target := Integer(m[1])
             continue
         }
+        if f = "codeok" {                ; take CODE ONLY as picked (a lobby shot with another type picked)
+            st.codeOk := true
+            continue
+        }
         if f = "live" {                  ; the Roblox window as it is now, read the way the macro does (no clicks)
-            p := MenuPlan(lines := MenuLines(), st, (x, y, w, h) => Trim(Helper("big", x, y, w, h), " `r`n"))
+            p := MenuPlan(lines := MenuLines(), st, (x, y, w, h) => Trim(Helper("big", x, y, w, h), " `r`n"), (x, y, w, h) => Ocr(x, y, w, h, "light", 2))
             out .= Format("live ({} lines read): {} -> {}{}   [phase '{}' loaded {}]`n", lines.Length
                 , p.kind = "" ? "(not a menu)" : p.kind
                 , p.x = "" ? "wait (" p.what ")" : "click " p.what " at " p.x "," p.y, p.green ? " if green" : p.HasOwnProp("ifPicked") ? " unless picked (blue)" : ""
@@ -5628,7 +5804,7 @@ RunMenuTest() {
         }
         SplitPath(f, &name)
         loop 2 {
-            p := MenuPlan(lines, st, SpotFromFile.Bind(String(f)))
+            p := MenuPlan(lines, st, SpotFromFile.Bind(String(f)), TextFromFile.Bind(String(f)))
             ; A tab that may already be picked: its colour, read off the picture
             ; (as RejoinStep reads it off the screen), and if so the next step.
             if A_Index = 1 && p.HasOwnProp("ifPicked") && TabPicked(p.ifPicked, FilePixel.Bind(String(f))) {
@@ -5655,6 +5831,17 @@ SpotFromFile(file, x, y, w, h) {
     n := FileExist(tmp) ? Trim(FileRead(tmp), " `r`n") : ""
     try FileDelete(tmp)
     return n
+}
+
+; /menutest: OCR lines of a part of a screenshot, read at 2x (as Ocr(..., "light", 2) live).
+TextFromFile(file, x, y, w, h) {
+    tmp := A_Temp "\unsungfield_menutest_text.txt"
+    try FileDelete(tmp)
+    RunWait(A_ComSpec ' /c ""powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "' HELPER_PS1
+        . '" -ImagePath "' file '" -X ' x ' -Y ' y ' -W ' w ' -H ' h ' -Mode light -Scale 2 > "' tmp '""', , "Hide")
+    lines := ParseOcr(FileExist(tmp) ? FileRead(tmp) : "")
+    try FileDelete(tmp)
+    return lines
 }
 
 ; The detailed log's own machinery: nesting, results, callers, blanking out
@@ -5738,7 +5925,9 @@ RunSelfTest() {
         "REBIRTHS 3O4/25OO`nASCENSIONS 32,' 100",
         "ASCENSIONS 100`nREBIRTHS 1/2500",
         "REBIRTHS SS8/2500`nASCENSIONS 32/100",
-        "People`nKills`n324,598"
+        "People`nKills`n324,598",
+        "REBIRTHS 1002/2500 | SERVER 126, 730, II PHASE 1/3 Ascension LV 759 REBIRTHS 1002/2500 PTS 46 RP 1002 ASCENSIONS 100 zoom Righi-Clicic",
+        "REBIRTHS 2165/2500 | ASCENS IONS 74;' 100 HSD: move QtE: pages ASCENSIONS 74;' 100 HSD: move"
     ]
     for s in samples {
         c := ParseCounts(s)
@@ -5878,11 +6067,18 @@ RunSelfTest() {
         FileAppend(Format("name score '{}' vs '{}': {}`n", t[1], t[2], NameScore(t[1], t[2])), "*")
     ; the lobby's start day box (OCR box sizes as read at 1440p: "DAY 1" = 64x12)
     for t in [["DAY 1", 64, 12], ["DAY 15", 80, 12], ["DAY1", 64, 12], ["15", 28, 12], ["DAY 6S", 80, 12]
-            , ["DAY 5", 80, 12], ["DAY 155", 80, 12], ["DAY 55", 80, 12], ["DAY 30", 80, 12], ["DAY 75", 80, 12]] {
+            , ["DAY 5", 80, 12], ["DAY 155", 80, 12], ["DAY 55", 80, 12], ["DAY 30", 80, 12], ["DAY 75", 80, 12]
+            , ["so", 25, 12], ["DAYso", 80, 12]] {
         v := FixDigits(StrReplace(RegExReplace(t[1], "i)DAY"), " "))
         why := StartDayDoubt({text: t[1], w: t[2], h: t[3]}, v)
         FileAppend(Format("start day '{}' {}x{} -> {}: {}`n", t[1], t[2], t[3], v, why = "" ? "ok" : why), "*")
     }
+    ; the lobby's start day arrows wrap both ways (1 '<' = 65): the short way round
+    for t in [[1, 65], [25, 65], [5, 65], [65, 1], [50, 15], [1, 15], [65, 65]] {
+        w := DayPath(t[1], t[2])
+        FileAppend(Format("start day {} -> {}: {} x {}`n", t[1], t[2], w.n, w.up ? "'>'" : "'<'"), "*")
+    }
+    FileAppend(Format("start day setting 70 -> aims for {}`n", DayStep(70)), "*")
     ; hotbar reads (slot x positions as seen 11/29, MENU button 670+66 wide): the real
     ; row, one slot, and the shifted ones read while the tree's tab bar fades out
     global hotbarAt
@@ -5902,6 +6098,7 @@ RunSelfTest() {
               , [PanelLn("Day 71", 36, 494, 56, 18), PanelLn("ECLIPSE -", 42, 626)]
               , [PanelLn("Day 78", 36, 494, 58, 18), PanelLn("DAY", 42, 626)]
               , [PanelLn("Day 75", 36, 494, 57, 18), PanelLn("NIGHT - DARKEST NIGHT - FOURTH", 42, 626)]
+              , [PanelLn("Day 68", 36, 494, 57, 18), PanelLn("NIGHT - DARKEST NIGHT - FIRST", 42, 626)]       ; (user's shot, 11/30)
               , [PanelLn("Day 5 night soon", 36, 420), PanelLn("NIGHT is coming", 40, 440)]
               , [PanelLn("Day 70", 36, 494, 57, 18), PanelLn("night - easy", 42, 626)]
               , [PanelLn("Day 77", 36, 494, 58, 18), PanelLn("NIGHT -", 42, 658), PanelLn("NIGHT ARtvlAGEDDON", 42, 658)]
@@ -5912,9 +6109,11 @@ RunSelfTest() {
               , [PanelLn("Dayi", 36, 494, 46, 18), PanelLn("TIME TEFi", 43, 576), PanelLn("DAY", 42, 626)]          ; (day 1, 11/29 16:37)
               , [PanelLn("Day 70", 37, 494, 57, 17), PanelLn("NIGHT - BLITZKRIEG", 42, 626), PanelLn("Day 1", 279, 832, 38, 15)]   ; (+ the Rewards panel's "Day 1")
               , [PanelLn("Day 1", 279, 832, 38, 15), PanelLn("DAYS STREAK", 348, 886)]                            ; (the Rewards panel alone)
-              , [PanelLn("Day 12", 36, 800, 58, 18), PanelLn("NIGHT - BRUTAL", 42, 964)]] {                     ; (the panel moved down)
+              , [PanelLn("Day 12", 36, 800, 58, 18), PanelLn("NIGHT - BRUTAL", 42, 964)]                      ; (the panel moved down)
+              , [PanelLn("Dayi", 36, 494, 46, 18), PanelLn("INTERMISSION", 42, 626, 128, 14)]                     ; (11/30 11:44:40, the room back on day 1)
+              , [PanelLn("Day 69", 36, 494, 58, 18), PanelLn("NTERMISSION", 42, 626, 120, 14)]] {
         r := PhaseFromLines(set)
-        FileAppend(Format("day panel {}: {}`n", A_Index, r ? Format("day {} {} '{}'", r.day, r.phase, r.note) : "not read"), "*")
+        FileAppend(Format("day panel {}: {}`n", A_Index, r ? Format("day {} {} '{}'{}", r.day, r.phase, r.note, r.detail != "" ? " - " r.detail : "") : "not read"), "*")
     }
     ; Roblox's chat icon, as captured on the 11/29 debug shots (four points in the bubble, the top bar)
     for t in [["11:39 closed", 0x161517, 0x84A8FF, 0x383739, 0x19181A, 0x171517]
@@ -6354,7 +6553,8 @@ PeekLevel(name, n) {
         Trace("PeekLevel " name ": MAX (box read '" Trim(raw, "`r`n ") "')")
         return true
     }
-    if RegExMatch(t, "(\d+)\s*/\s*(\d+)", &m) && Integer(m[1]) <= Integer(m[2]) {
+    ; (the slash can come back doubled: "1//5" 34 times on 11/30, each one unread)
+    if RegExMatch(t, "(\d+)\s*/{1,2}\s*(\d+)", &m) && Integer(m[1]) <= Integer(m[2]) {
         levels[name] := Integer(m[1])
         if Integer(m[1]) >= Integer(m[2])
             maxed[name] := true
@@ -6908,20 +7108,27 @@ SkillButtonShown(b) => SkillPopupKind(PopupPixels(b)) != ""
 
 ; "green" / "gray" when PopupPixels show an open skill popup, else "". A white
 ; button (the grey one in the daytime look) is also what empty sky looks like, and
-; a bought skill's cyan passes for the title's teal: then both title spots must be teal.
+; a bought skill's cyan passes for the title's teal: then two title spots must be teal.
 SkillPopupKind(c) {
     if (k := ButtonKind(c[1])) != ""
         return TealTitle(c) ? k : ""
-    return PopupButtonKind(c[1]) = "gray" && IsTeal(c[2]) && IsTeal(c[3]) ? "gray" : ""
+    return PopupButtonKind(c[1]) = "gray" && TealCount(c) >= 2 ? "gray" : ""
 }
 
 ; The teal title bar 197 px above the button, checked on its right side (the
 ; skill's name is on the left and could be in the way).
 PopupTitleAt(b) => TealTitle(PopupPixels(b))
 
-; [left of the button, title bar at +110, at +140]
-PopupPixels(b) => Pixels(b.x - 120, b.y, b.x + 110, b.y - 197, b.x + 140, b.y - 197)
-TealTitle(c) => IsTeal(c[2]) || IsTeal(c[3])
+; [left of the button, title bar at +110, +140, +30, +150]. The game's FPS counter
+; (a dark box 113 px wide, always at ~803-915,100-126 at 1440p) can sit on the
+; title bar: on 11/30 07:03 it covered +110 and +140 on Soul Harvest's popup and the
+; popup wasn't recognised for 2 minutes. The four spots span 120 px: one stays clear.
+; (+30 is right of the longest name, Memory Expansion, which ends near +10; the
+; bar's right end is at about +162.)
+PopupPixels(b) => Pixels(b.x - 120, b.y, b.x + 110, b.y - 197, b.x + 140, b.y - 197
+    , b.x + 30, b.y - 197, b.x + 150, b.y - 197)
+TealCount(c) => IsTeal(c[2]) + IsTeal(c[3]) + IsTeal(c[4]) + IsTeal(c[5])
+TealTitle(c) => TealCount(c) >= 1
 
 ; A popup title's teal: 61AFBF, or as Windows Auto HDR shows it (more saturated,
 ; 4ADEF3 read through the HDR capture; 96FFFF in a washed-out plain capture).
@@ -7017,8 +7224,9 @@ ReadSkillPopup(btn, quick := false) {
     kind := SkillPopupKind(pc)
     if kind = "" {
         if cfg.trace
-            Trace(Format("ReadSkillPopup {},{}: no popup (button pixel {} = {}, title pixels {} / {}, want teal {})", btn.x, btn.y
-                , Hex(pc[1]), kind = "" ? "neither green nor grey" : kind, Hex(pc[2]), Hex(pc[3]), Hex(POPUP_TEAL)))
+            Trace(Format("ReadSkillPopup {},{}: no popup (button pixel {} = {}, title pixels {} / {} / {} / {}, want teal {})", btn.x, btn.y
+                , Hex(pc[1]), PopupButtonKind(pc[1]) = "" ? "neither green nor grey" : PopupButtonKind(pc[1])
+                , Hex(pc[2]), Hex(pc[3]), Hex(pc[4]), Hex(pc[5]), Hex(POPUP_TEAL)))
         return ""                        ; no popup there
     }
     if !quick
@@ -7028,7 +7236,7 @@ ReadSkillPopup(btn, quick := false) {
                     info.name := MatchSkill(l.text)
     ; "LV 1/5" (the pixel font's 5 can come back as S)
     lvText := StrReplace(RegExReplace(Helper("lv", btn.x + 45, btn.y - 174, 110, 22), "i)^\s*LV\s*"), "S", "5")
-    if RegExMatch(lvText, "(\d+)\s*/\s*(\d+)", &m)
+    if RegExMatch(lvText, "(\d+)\s*/{1,2}\s*(\d+)", &m)
         info.lv := Integer(m[1]), info.max := Integer(m[2])
     else
         for l in Ocr(btn.x - 175, btn.y - 170, 350, 140, "light", 2)

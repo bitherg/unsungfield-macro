@@ -282,7 +282,9 @@ public static class UfHdrGrab {
                         if (o5 == IntPtr.Zero) { LastError = "no IDXGIOutput5"; return false; }
                         int hr = Fn<DupOut1Fn>(o5, 26)(o5, dev, 0, 1, new int[] { 10 }, out dup);   // DXGI_FORMAT_R16G16B16A16_FLOAT
                         Rel(ref o5);
-                        if (hr != 0) { LastError = "DuplicateOutput1 " + hr.ToString("X8"); dup = IntPtr.Zero; return false; }
+                        // (the device itself may be gone - a driver reset: made afresh next time,
+                        // or every later capture would fail and fall back to the plain one for good)
+                        if (hr != 0) { LastError = "DuplicateOutput1 " + hr.ToString("X8"); dup = IntPtr.Zero; Rel(ref ctx); Rel(ref dev); return false; }
                         outL = l; outT = t; outW = r - l; outH = b - t;
                         return true;
                     }
@@ -340,6 +342,7 @@ public static class UfHdrGrab {
 
     // The rectangle (screen px) as it looks, or null (LastError says why).
     public static Bitmap Grab(int x, int y, int w, int h, double sdrWhite) {
+        Bitmap bmp = null;
         try {
             if (!Init(x, y) || !Frame()) return null;
             if (lut == null || lutWhite != sdrWhite) BuildLut(sdrWhite);
@@ -348,23 +351,25 @@ public static class UfHdrGrab {
             if (w <= 0 || h <= 0) { LastError = "outside the screen"; return null; }
             Mapped m;
             if (Fn<MapFn>(ctx, 14)(ctx, staging, 0, 1, 0, out m) != 0) { LastError = "Map"; return null; }
-            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-            try {
-                var src = new short[w * 4]; var dst = new byte[w * 4];
-                for (int yy = 0; yy < h; yy++) {
-                    Marshal.Copy(new IntPtr(m.pData.ToInt64() + (long)(sy + yy) * m.RowPitch + (long)sx * 8), src, 0, w * 4);
-                    for (int xx = 0; xx < w; xx++) {
-                        dst[xx * 4 + 2] = lut[(ushort)src[xx * 4]];       // R
-                        dst[xx * 4 + 1] = lut[(ushort)src[xx * 4 + 1]];   // G
-                        dst[xx * 4] = lut[(ushort)src[xx * 4 + 2]];       // B
-                        dst[xx * 4 + 3] = 255;
+            try {                                // (the texture is unmapped whatever happens)
+                bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try {
+                    var src = new short[w * 4]; var dst = new byte[w * 4];
+                    for (int yy = 0; yy < h; yy++) {
+                        Marshal.Copy(new IntPtr(m.pData.ToInt64() + (long)(sy + yy) * m.RowPitch + (long)sx * 8), src, 0, w * 4);
+                        for (int xx = 0; xx < w; xx++) {
+                            dst[xx * 4 + 2] = lut[(ushort)src[xx * 4]];       // R
+                            dst[xx * 4 + 1] = lut[(ushort)src[xx * 4 + 1]];   // G
+                            dst[xx * 4] = lut[(ushort)src[xx * 4 + 2]];       // B
+                            dst[xx * 4 + 3] = 255;
+                        }
+                        Marshal.Copy(dst, 0, new IntPtr(bd.Scan0.ToInt64() + (long)yy * bd.Stride), w * 4);
                     }
-                    Marshal.Copy(dst, 0, new IntPtr(bd.Scan0.ToInt64() + (long)yy * bd.Stride), w * 4);
-                }
-            } finally { bmp.UnlockBits(bd); Fn<UnmapFn>(ctx, 15)(ctx, staging, 0); }
+                } finally { bmp.UnlockBits(bd); }
+            } finally { Fn<UnmapFn>(ctx, 15)(ctx, staging, 0); }
             return bmp;
-        } catch (Exception e) { LastError = e.Message; Reset(); return null; }
+        } catch (Exception e) { LastError = e.Message; if (bmp != null) bmp.Dispose(); Reset(); return null; }
     }
 
     // Colours (0xRRGGBB) at screen points x0,y0,x1,y1,...; -1 where it couldn't read one.
@@ -986,6 +991,10 @@ function Read-Counts($src, [int]$scale) {
             }
             if ($null -eq $x1) { continue }
             $x2 = $x1 + 1; $j = $i + 1
+            # (what OCR did keep of the number isn't "the next word": on 11/30 it read
+            # "ASCENSIONS 100" with "75/" dropped, the read below stopped at that "100",
+            # and the panel's ASCENSIONS went unread - then misread as 100 from the text)
+            while ($j -lt $words.Count -and $words[$j].t -match '^[0-9OoIl|SsBZz/\\,.:;'']+$' -and [Math]::Abs($words[$j].y - $lbl.y) -le $lbl.h) { $j++ }
         }
         # never past the next word on the row ("ASCENSIONS")
         $stopX = $src.Width - 1
@@ -1067,10 +1076,13 @@ function Grab([int]$gx, [int]$gy, [int]$gw, [int]$gh) {
         $hb = [UfHdrGrab]::Grab($gx, $gy, $gw, $gh, [Math]::Max($white, 1.0))
         if ($hb) { $script:lastGrabHdr = $true; return $hb }
     }
+    # (on a failure - the PC locked, a secure desktop - both are let go: left behind on
+    # every request, the GDI handles would run out and no capture would work again)
     $bmp = New-Object System.Drawing.Bitmap $gw, $gh
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($gx, $gy, 0, 0, $bmp.Size)
-    $g.Dispose()
+    try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try { $g.CopyFromScreen($gx, $gy, 0, 0, $bmp.Size) } finally { $g.Dispose() }
+    } catch { $bmp.Dispose(); throw }
     $bmp
 }
 
@@ -2147,9 +2159,16 @@ if ($Server) {
                 $lines = @()
                 try { $lines = @(Handle $text) } catch { $lines = @("ERROR " + $_.Exception.Message) }
                 $lines = @("#" + $id) + $lines
-                [System.IO.File]::WriteAllLines($outTmp, [string[]]$lines)
-                if ([System.IO.File]::Exists($outFile)) { [System.IO.File]::Delete($outFile) }
-                [System.IO.File]::Move($outTmp, $outFile)
+                # (retried: out.txt can be locked for a moment - the macro reading an
+                # old one, a virus scan - and an error here would end the helper)
+                for ($try = 0; $try -lt 50; $try++) {
+                    try {
+                        [System.IO.File]::WriteAllLines($outTmp, [string[]]$lines)
+                        if ([System.IO.File]::Exists($outFile)) { [System.IO.File]::Delete($outFile) }
+                        [System.IO.File]::Move($outTmp, $outFile)
+                        break
+                    } catch { [System.Threading.Thread]::Sleep(10) }
+                }
             }
             continue
         }
