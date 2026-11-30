@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.12.4"
+VERSION    := "1.12.5"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -162,6 +162,7 @@ SETTINGS := [
     ["autoRejoin",      "Alerts",   "ClickReconnect",          1,     0, 1,     "rejoin"],
     ["rejoinDay",       "Alerts",   "RejoinStartDay",          15,    1, 9999,  "rejoinDay"],
     ["lowDayRestart",   "Alerts",   "LowDayRestart",           1,     0, 1,     "lowDay"],
+    ["deploySpot",      "Alerts",   "DeploySpot",              0,     0, 9,     "deploySpot"],   ; 0 = as the game shows it
     ["key",             "Settings", "TreeKey",                 "k",   "", "",   "key"],
     ["delay",           "Settings", "UiDelayMs",               500,   100, 5000, "delay"],
     ["readSec",         "Settings", "ReadCountsEverySeconds",  10,    2, 600,   "readSec"],
@@ -362,7 +363,8 @@ Clamp(v, def, lo, hi) => IsInteger(v) ? Max(lo, Min(hi, Integer(v))) : def
 ; Runs on every change in the window. Only what changed is written to the ini.
 SaveSettings(*) {
     for s in SETTINGS {
-        k := s[1], v := ui.%s[7]%.Value
+        k := s[1], ctl := ui.%s[7]%
+        v := ctl is Gui.DDL ? ctl.Value - 1 : ctl.Value     ; (a dropdown: its first item is 0)
         if s[5] = "" {
             v := Trim(v)
             if k = "key" && v = ""
@@ -741,6 +743,16 @@ BuildGui() {
             Hint(note)
         return e
     }
+    ; A label on the left, a dropdown on the right. pick: the item shown (1 = first).
+    ChoiceRow(label, items, pick, w := 200) {
+        Txt(Format("x{} y{} w{} h32 0x200", CX + 16, L.y, CW - w - 44), label)
+        d := Reg(win.Add("DropDownList", Format("x{} y{} w{} Choose{} Background{} c{}", CX + CW - 16 - w, L.y + 4, w, pick, TH.field, TH.text), items))
+        d.SetFont("s10 c" TH.text)
+        try DllCall("uxtheme\SetWindowTheme", "ptr", d.Hwnd, "str", "DarkMode_CFD", "ptr", 0)   ; (Windows' dark dropdown)
+        d.OnEvent("Change", SaveSettings)
+        L.y += 36
+        return d
+    }
     ; A label, then a box the width of the card under it.
     TextRow(label, value, opts := "") {
         Txt(Format("x{} y{} w{} h20", CX + 16, L.y, CW - 32), label, "s9 c" TH.dim)
@@ -914,6 +926,10 @@ BuildGui() {
     ui.rejoin    := Toggle("Reconnect, relaunch and rejoin", cfg.autoRejoin
         , "Clicks Reconnect; relaunches Roblox if it closes, crashes or freezes; then walks the menus into a new code-only Dawn room.", 2)
     ui.rejoinDay := NumRow("Start day of the new room", cfg.rejoinDay)
+    spots := ["As the game shows it"]
+    loop 9
+        spots.Push("Spot " A_Index " of 9")
+    ui.deploySpot := ChoiceRow("Deploy at", spots, cfg.deploySpot + 1)
     ui.lowDay    := Toggle("Restart when the day is below that", cfg.lowDayRestart
         , "In the day (or an eclipse) on a lower day: MAIN MENU, then the same walk into a new room.", 2)
     CardEnd()
@@ -2851,7 +2867,8 @@ RobloxLogScan(st, text) {
 NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phaseMiss: 0, loaded: false
     , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDir: "", dayOk: "", last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
     , codeOk: false, newRoom: false       ; newRoom: leave the room we're in (low-day restart), even a private one
-    , unsteady: 0, unsteadyKey: ""})      ; (looks at a screen still moving, and at what: RejoinStep)
+    , unsteady: 0, unsteadyKey: ""        ; (looks at a screen still moving, and at what: RejoinStep)
+    , spotDone: false, spotNote: "", spotMiss: 0, spotClicks: 0})   ; picking the deploy spot (cfg.deploySpot)
 
 ; A lobby tab's button is the picked one: blue (3C4DA2) on both sides of its
 ; text, where the others are white.
@@ -3035,7 +3052,7 @@ RejoinStep() {
             return sc.Ret("gameplay paused (loading): '" l.text "'")
         }
     snap := rj.Clone()                   ; (MenuPlan counts its clicks in rj: undone if this one waits)
-    p := MenuPlan(lines, rj)
+    p := MenuPlan(lines, rj, (x, y, w, h) => Trim(Helper("big", x, y, w, h), " `r`n"))
     if p.kind = "" {
         if rj.deployed
             return (EndRejoin(true, "deployed - back in the game"), sc.Ret("done"))
@@ -3241,7 +3258,9 @@ Act(kind, x, y, what, wait := 1000, green := false) {
 ; (phase, save loaded, start day clicks...). kind "" = not one of the menus.
 ; Positions worked out from other text use ratios measured on the game at
 ; 2560x1440, scaled by the distance between two labels on the same screen.
-MenuPlan(lines, st) {
+; readSpot(x, y, w, h): reads the deploy screen's spot number there ("" = don't
+; pick a spot: the callers that only want to know which screen it is).
+MenuPlan(lines, st, readSpot := "") {
     F(re, ok := "") => MLine(lines, re, ok)
 
     ; Roblox's own box (lost connection / kicked)
@@ -3385,15 +3404,49 @@ MenuPlan(lines, st) {
                 return Act("deploy", MidX(rd) - 3.08 * rd.w, MidY(rd), "< BACK (not our server, left of RANDOM)", 1500)
             return Act("deploy", "", "", "can't see BACK")
         }
+        ; The spot to deploy at (setting; 0 = as the game shows it, which is a random
+        ; one): the big orange number over "OF 9" (OCR can't read it: the helper
+        ; matches it against the game's pixel font), then one arrow click at a time
+        ; the short way round (they wrap, 9 spots), reading it again each step.
+        if cfg.deploySpot && !st.spotDone && readSpot {
+            want := cfg.deploySpot, u := ""
+            ; At 1440p: "OF 9" 51 px wide, its middle 1278,1177; RANDOM 104 px, 161 px right / 178 down from that
+            if (of := F("i)^OF\s*\d"))
+                u := of.w / 51, mx := MidX(of), my := MidY(of)
+            else if rd
+                u := rd.w / 104, mx := MidX(rd) - 161 * u, my := MidY(rd) - 178 * u
+            if !u
+                st.spotDone := true, st.spotNote := ", can't find the spot number"
+            else {
+                ; the number: 43 px, 64 px above "OF 9"; the arrows 469 px either side, 67 px up
+                n := readSpot(Round(mx - 107 * u), Round(my - 99 * u), Round(214 * u), Round(90 * u))
+                if RegExMatch(n, "^[1-9]$") {
+                    n := Integer(n), st.spotMiss := 0
+                    if n = want
+                        st.spotDone := true, st.spotNote := ", spot " n
+                    else if st.spotClicks >= 20
+                        st.spotDone := true, st.spotNote := Format(", spot {} (wanted {}: 20 arrow clicks didn't get there)", n, want)
+                    else {
+                        right := Mod(want - n + 9, 9) <= 4
+                        st.spotClicks++
+                        return Act("deploy", mx + (right ? 469 : -469) * u, my - 67 * u
+                            , Format("'{}' (spot {}, want {})", right ? ">" : "<", n, want), 1200)
+                    }
+                } else if ++st.spotMiss < 4
+                    return Act("deploy", "", "", "reading the spot number" (n != "" ? " ('" n "')" : ""), 600)
+                else
+                    st.spotDone := true, st.spotNote := ", spot number unreadable"
+            }
+        }
         st.deployed := true
         if (b := F("i)^DEPLOY"))
-            return Act("deploy", MidX(b), MidY(b), "DEPLOY", 4000)
+            return Act("deploy", MidX(b), MidY(b), "DEPLOY" st.spotNote, 4000)
         if bk && rd
             return Act("deploy", (MidX(bk) + MidX(rd)) / 2, Min(MidY(bk), MidY(rd)) - 0.3 * (MidX(rd) - MidX(bk))
-                , "DEPLOY (above BACK / RANDOM)", 4000, true)
+                , "DEPLOY (above BACK / RANDOM" st.spotNote ")", 4000, true)
         ; (DEPLOY's middle: 159 px left of RANDOM's word and 109 px up, the word 103 px wide)
         if rd
-            return Act("deploy", MidX(rd) - 1.54 * rd.w, MidY(rd) - 1.06 * rd.w, "DEPLOY (above-left of RANDOM)", 4000, true)
+            return Act("deploy", MidX(rd) - 1.54 * rd.w, MidY(rd) - 1.06 * rd.w, "DEPLOY (above-left of RANDOM" st.spotNote ")", 4000, true)
         st.deployed := false
         return Act("deploy", "", "", "can't see DEPLOY")
     }
@@ -5321,7 +5374,7 @@ RunMenuTest() {
             continue
         }
         if f = "live" {                  ; the Roblox window as it is now, read the way the macro does (no clicks)
-            p := MenuPlan(lines := MenuLines(), st)
+            p := MenuPlan(lines := MenuLines(), st, (x, y, w, h) => Trim(Helper("big", x, y, w, h), " `r`n"))
             out .= Format("live ({} lines read): {} -> {}{}   [phase '{}' loaded {}]`n", lines.Length
                 , p.kind = "" ? "(not a menu)" : p.kind
                 , p.x = "" ? "wait (" p.what ")" : "click " p.what " at " p.x "," p.y, p.green ? " if green" : p.HasOwnProp("ifPicked") ? " unless picked (blue)" : ""
@@ -5340,7 +5393,7 @@ RunMenuTest() {
         }
         SplitPath(f, &name)
         loop 2 {
-            p := MenuPlan(lines, st)
+            p := MenuPlan(lines, st, SpotFromFile.Bind(String(f)))
             ; A tab that may already be picked: its colour, read off the picture
             ; (as RejoinStep reads it off the screen), and if so the next step.
             if A_Index = 1 && p.HasOwnProp("ifPicked") && TabPicked(p.ifPicked, FilePixel.Bind(String(f))) {
@@ -5356,6 +5409,17 @@ RunMenuTest() {
     }
     try FileDelete(tmp)
     FileAppend(out, "*")
+}
+
+; The deploy screen's spot number in a picture file (MenuPlan's readSpot, for /menutest).
+SpotFromFile(file, x, y, w, h) {
+    tmp := A_Temp "\unsungfield_menutest_spot.txt"
+    try FileDelete(tmp)
+    RunWait(A_ComSpec ' /c ""powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "' HELPER_PS1
+        . '" -ImagePath "' file '" -Big -X ' x ' -Y ' y ' -W ' w ' -H ' h ' > "' tmp '""', , "Hide")
+    n := FileExist(tmp) ? Trim(FileRead(tmp), " `r`n") : ""
+    try FileDelete(tmp)
+    return n
 }
 
 ; The detailed log's own machinery: nesting, results, callers, blanking out
@@ -5544,6 +5608,20 @@ RunSelfTest() {
         pl := MenuPlan(title, st)
         FileAppend(Format("private title, new room {}: {} -> {}`n", nr, pl.kind, pl.what), "*")
     }
+    ; the deploy screen (lines as OCR read the 1440p one): picking spot 5 from what the number reads
+    deploy := [{text: "OF 9", x: 1253, y: 1170, w: 51, h: 14, chat: false}, {text: "DEPLOY", x: 1195, y: 1237, w: 170, h: 26, chat: false}
+             , {text: "< BACK", x: 1076, y: 1348, w: 92, h: 18, chat: false}, {text: "RANDOM", x: 1388, y: 1346, w: 104, h: 18, chat: false}]
+    keepSpot := cfg.deploySpot
+    for c in [[5, "2"], [5, "7"], [5, "9"], [5, "1"], [5, "5"], [5, "?"], [0, "2"]] {
+        cfg.deploySpot := c[1], st := NewRejoin(), n := c[2]
+        loop 4 {                         ; (an unreadable number: a few looks, then DEPLOY where it is)
+            pl := MenuPlan(deploy, st, (*) => n)
+            if pl.x != ""
+                break
+        }
+        FileAppend(Format("deploy, want {}, reads '{}': {} at {},{}`n", c[1], n, pl.what, pl.x, pl.y), "*")
+    }
+    cfg.deploySpot := keepSpot
     ; weapon names as OCR reads them under the hotbar slots
     for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
             , ["Shatterod Sun", "Shattered Sun"], ["Curve Blade +10", "Shattered Sun"]

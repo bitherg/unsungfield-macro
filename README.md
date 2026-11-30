@@ -47,7 +47,9 @@ files or memory: it only presses keys and clicks the way you would.
   this route: STAY HERE, PLAY, slot 1 PLAY, BACK, SERVERS, NEW GAME, Dawn, CONTINUE,
   CODE ONLY, day 15, START GAME, PLAY, slot 1 PLAY, DEPLOY. It also does this whenever
   it finds itself on those menus while rebirths have stopped. Set the start day on the
-  Alerts page.
+  Alerts page, and the spot to deploy at ("Deploy at": 1 to 9, or as the game shows
+  it, which is a random one). With a spot set, it reads the big number over "OF 9" and
+  clicks `<` or `>` the short way round until that spot shows, then DEPLOY.
   - If Roblox closes or crashes, it opens the game again a minute later (from
     [its page's](https://www.roblox.com/games/94376490993311/Unsungfield) link) and
     walks the menus the same way. Up to 5 tries, 5 minutes apart.
@@ -165,7 +167,7 @@ The pages in the sidebar:
 - **Status updates.** How often, one live message or new ones, the screenshot and
   chart, what they show, and the rates card on screen.
 - **Alerts.** Each alert, and recovery: reconnect, relaunch and rejoin, with the
-  start day of the new room. With the "Disconnected" alert on, you also get a
+  start day of the new room and the spot to deploy at. With the "Disconnected" alert on, you also get a
   message after each rejoin.
 - **Advanced.** The tech tree key (default `k`), the delay after each click, how
   often to read the counts, manual positions if auto-detection ever misses, and
