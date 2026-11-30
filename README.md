@@ -163,8 +163,8 @@ The pages in the sidebar:
 - **Attack.** Auto attack, the weapon names (first = preferred, separated by commas),
   how often to redo the attack and check the weapon, and the Remote Shop position.
   For the position, press Set, hover over Remote Shop in Roblox, then press F6.
-- **Discord.** Your webhook URL, your Discord user ID (for pings), and which
-  messages to send.
+- **Discord.** The bot and the webhook, each with its own ON/OFF (off keeps the
+  token or URL saved), your Discord user ID (for pings), and which messages to send.
 - **Status updates.** How often, one live message or new ones, the screenshot and
   chart, what they show, and the rates card on screen.
 - **Alerts.** Each alert, and recovery: reconnect, relaunch and rejoin, with the
