@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.13.4"
+VERSION    := "1.13.5"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -238,6 +238,7 @@ lastShot   := Map()   ; reason -> when a debug screenshot was last saved
 helperPid  := 0
 lastSent   := "-"
 order      := LoadOrder() ; buy steps, in order: [{name, lvl}], lvl 0 = MAX
+preset     := LoadPreset() ; the saved order (in [Presets]) that edits go into, "" = none
 treeMap    := Map()       ; skill name -> {x, y} where it was found on screen
 btnOff     := Map()       ; skill name -> {dx, dy} from the skill to its Upgrade button
 maxed      := Map()       ; skills seen MAXED (cleared when you ascend)
@@ -876,6 +877,7 @@ BuildGui() {
     ui.upgSec    := NumRow("Look for upgrades every (seconds)", cfg.upgradeSec)
     CardEnd()
     Card("Buy order")
+    ui.presetText := PosRow(["Switch", PresetMenu], ["Save as", PresetSaveAs], ["Delete", PresetDelete])
     ui.orderText := Txt(Format("x{} y{} w{} h150", CX + 16, L.y, CW - 32))
     L.y += 150
     CardEnd()
@@ -3227,6 +3229,7 @@ RejoinStep() {
         return sc.Ret("not a menu screen")
     }
     rj.seen := now
+    MenuSample(p.kind)
     key := p.kind "|" p.what
     rj.same := key = rj.last ? rj.same + 1 : 0, rj.last := key
     if rj.same = 6 {
@@ -3355,6 +3358,32 @@ ChatOpenFrom(c) {
     }
     return true
 }
+
+; Sure the chat is closed: the top bar dark, and the bubble dark where an open
+; chat's is white (points 1, 3 and 4: point 2 can be the blue unread badge).
+; ChatOpen() false only means "not seen open" (no top bar: no telling).
+ChatClosedFrom(c) {
+    if c.Length < 5
+        return false
+    for i in [5, 1, 3, 4]
+        if Max(c[i] >> 16 & 0xFF, c[i] >> 8 & 0xFF, c[i] & 0xFF) > (i = 5 ? 0x60 : 0x80)
+            return false
+    return true
+}
+
+; (kept for 2 s: a tree scan asks about every skill it finds)
+ChatClosed() {
+    static at := 0, last := false
+    if A_TickCount - at < 2000
+        return last
+    at := A_TickCount
+    last := Client(&cx, &cy, &cw, &ch)
+        && ChatClosedFrom(Pixels(cx + 163, cy + 35, cx + 183, cy + 35, cx + 165, cy + 48, cx + 173, cy + 52, cx + 140, cy + 42))
+    return last
+}
+
+; In the chat corner while the chat may be open there (so nothing seen there is the game's).
+ChatCovers(x, y) => InChat(x, y) && !ChatClosed()
 
 ; Closes Roblox's chat if it's open. True when it's closed (or was already).
 ; One click per 20 s at most, so a misread can't keep toggling it.
@@ -4316,18 +4345,19 @@ CheckCounts() {
     if !c
         return sc.Ret("unreadable")
     lastReadOk := A_TickCount
-    odd := IsObject(counts) && (c.asc < counts.asc || c.asc > counts.asc + 5)
+    odd := IsObject(counts) && (c.asc < counts.asc || c.asc > counts.asc + 5 || c.ascMax != counts.ascMax)
     if !odd
         oddAsc := "", oddN := 0
     if odd {
         ; Ascensions never go down, so a lower number is usually a misread, and so
-        ; is a big jump. But the number we had may have been the misread: once
-        ; three reads in a row agree, the new number is taken as the count
-        ; (without counting it as ascensions), so one bad read can't lock it in.
-        oddN := c.asc = oddAsc ? oddN + 1 : 1, oddAsc := c.asc
+        ; is a big jump or another max. But the number we had may have been the
+        ; misread: once three reads in a row agree, the new number is taken as the
+        ; count (without counting it as ascensions), so one bad read can't lock it in.
+        key := c.asc "/" c.ascMax
+        oddN := key = oddAsc ? oddN + 1 : 1, oddAsc := key
         if oddN < 3
-            return sc.Ret(Format("ascensions read {} (had {}) - ignored as a misread ({} of 3 reads agreeing)", c.asc, counts.asc, oddN))
-        Problem(Format("counts: ascensions read {} three times in a row (had {}) - taking it as the count", c.asc, counts.asc))
+            return sc.Ret(Format("ascensions read {} (had {}/{}) - ignored as a misread ({} of 3 reads agreeing)", key, counts.asc, counts.ascMax, oddN))
+        Problem(Format("counts: ascensions read {} three times in a row (had {}/{}) - taking it as the count", key, counts.asc, counts.ascMax))
         oddAsc := "", oddN := 0
         ; Above the last count that was read properly (and not by much): you ascended
         ; while the count we had was a misread. Without this, an ascension during a bad
@@ -5136,7 +5166,9 @@ OcrText(x, y, w, h, mode, scale) {
 ParseCounts(text) {
     r := ParsePair(text, "REB\w*")
     a := ParsePair(text, "ASC\w*")
-    if !r || !a
+    ; (never more ascensions than the max: 11/30 16:11 "ASCENSIONS 100 093)", the
+    ; "75/" lost and a rebirth count's tail after it, passed for 100 of 93)
+    if !r || !a || a[1] > a[2]
         return ""
     return {reb: r[1], rebMax: r[2], asc: a[1], ascMax: a[2]}
 }
@@ -5822,6 +5854,23 @@ RunMenuTest() {
     FileAppend(out, "*")
 }
 
+; A screenshot of each menu screen the walk meets, for dev\tests\menus.ps1: saved
+; in data\testshots\menus\<screen>.png when that screen has none yet (so a
+; handful of files, ever). Kept out of git there: they show room codes and chat.
+MenuSample(kind) {
+    static tried := Map()
+    if tried.Has(kind) || !Client(&cx, &cy, &cw, &ch)
+        return
+    tried[kind] := true
+    dir := DATA_DIR "\testshots\menus"
+    name := StrReplace(kind, " ", "_") ".png"
+    if FileExist(dir "\" name)
+        return
+    DirCreate(dir)
+    if InStr(Helper("shot", cx, cy, cw, ch, dir "\" name), "OK") = 1
+        Log("  saved data\testshots\menus\" name " (a sample of the " kind " screen, for the menu tests)")
+}
+
 ; The deploy screen's spot number in a picture file (MenuPlan's readSpot, for /menutest).
 SpotFromFile(file, x, y, w, h) {
     tmp := A_Temp "\unsungfield_menutest_spot.txt"
@@ -5916,6 +5965,11 @@ RunSelfTest() {
     ; The same output whatever your settings: no bot here (the bot has its own
     ; part below), so the messages are the webhook kind.
     cfg.botToken := "", cfg.botChannel := "", cfg.botOn := 1, cfg.webhookOn := 1
+    ; ...and the same buy order, whatever yours is (nothing written to the ini: no preset)
+    global preset := ""
+    order.Length := 0
+    for st in ParseOrder("Transcendence:1|Midas:1|Enlightenment:1|Mobile Bank:0|Godly Precision:1|Annihilation:0|Transcendence:0|Midas:0|Enlightenment:0|Eternal Body:1|Soul Harvest:1|Phoenix:0")
+        order.Push(st)
     LOG_FILE := dir "\macro.log", TRACE_FILE := dir "\trace.log", TRACE_OLD := dir "\trace.old.log"
     SESSION_FILE := dir "\session.txt", HISTORY_FILE := dir "\history.csv", LAST_RUN_FILE := dir "\last_run_chart.txt"
     try FileDelete(TRACE_FILE)
@@ -5927,7 +5981,8 @@ RunSelfTest() {
         "REBIRTHS SS8/2500`nASCENSIONS 32/100",
         "People`nKills`n324,598",
         "REBIRTHS 1002/2500 | SERVER 126, 730, II PHASE 1/3 Ascension LV 759 REBIRTHS 1002/2500 PTS 46 RP 1002 ASCENSIONS 100 zoom Righi-Clicic",
-        "REBIRTHS 2165/2500 | ASCENS IONS 74;' 100 HSD: move QtE: pages ASCENSIONS 74;' 100 HSD: move"
+        "REBIRTHS 2165/2500 | ASCENS IONS 74;' 100 HSD: move QtE: pages ASCENSIONS 74;' 100 HSD: move",
+        "REBIRTHS 1093/2500 | SERVER 136,504189 136, 504, 1S9 Ascension LV 922 REBIRTHS 1093/2500 PTS 209 RP 1093 ASCENSIONS 100 093) HSD: move"
     ]
     for s in samples {
         c := ParseCounts(s)
@@ -6123,7 +6178,8 @@ RunSelfTest() {
             , ["13:33 open", 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0x19191E]
             , ["15:26 open", 0xF7F7F8, 0xF7F7F8, 0xF7F7F8, 0xF7F7F8, 0x121215]
             , ["no top bar (white screen)", 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF]]
-        FileAppend(Format("chat icon {}: {}`n", t[1], ChatOpenFrom([t[2], t[3], t[4], t[5], t[6]]) ? "open" : "closed"), "*")
+        FileAppend(Format("chat icon {}: {}`n", t[1], ChatOpenFrom(px := [t[2], t[3], t[4], t[5], t[6]]) ? "open"
+            : ChatClosedFrom(px) ? "closed" : "can't tell"), "*")
     ; night types as read after "NIGHT -": known ones, slips, a clean new word, scraps
     for s in ["- BLITZKRIEG", "- MILD • DAWN", "- NIGHTM", "- Nc", "- BRUTAL NOOf", "ARtvlAGEDDON", "- DARKEST NIGHT - FOURTH", "- WEIRDO", "- 7x"]
         FileAppend(Format("night type '{}': '{}'`n", s, NightType(s)), "*")
@@ -6167,9 +6223,11 @@ RunSelfTest() {
 ; or "MAXED"); each double click on Upgrade buys one level.
 
 ; Stored as "Midas:1|Godly Precision:3|Midas:0" (0 = MAX).
-LoadOrder() {
+LoadOrder() => ParseOrder(IniRead(INI, "Upgrades", "Order", ""))
+
+ParseOrder(s) {
     list := []
-    for item in StrSplit(IniRead(INI, "Upgrades", "Order", ""), "|") {
+    for item in StrSplit(s, "|") {
         parts := StrSplit(item, ":")
         name := Trim(parts[1])
         if !IndexOf(SKILLS, name)
@@ -6215,12 +6273,106 @@ IndexOf(list, value) {
 
 OrderChanged() {
     IniWrite(OrderKey(), INI, "Upgrades", "Order")
+    if preset != ""
+        IniWrite(OrderKey(), INI, "Presets", preset)
     ShowOrder()
     if IsObject(ed)
         RedrawTree()
 }
 
+; ---- presets: named buy orders, in the ini's [Presets] section as
+; "name=Midas:1|Godly Precision:3". Edits go into the loaded one (preset).
+
+PresetNames() {
+    names := []
+    for line in StrSplit(IniRead(INI, "Presets", , ""), "`n")
+        if (p := InStr(line, "=")) > 1
+            names.Push(SubStr(line, 1, p - 1))
+    return names
+}
+
+LoadPreset() {
+    name := IniRead(INI, "Upgrades", "Preset", "")
+    return name != "" && IndexOf(PresetNames(), name) ? name : ""
+}
+
+; Loads a preset as the buy order ("" = keep the order, stop saving edits to a preset).
+UsePreset(name, *) {
+    global preset
+    preset := name
+    IniWrite(name, INI, "Upgrades", "Preset")
+    if name != "" {
+        list := ParseOrder(IniRead(INI, "Presets", name, ""))
+        order.Length := 0
+        for st in list
+            order.Push(st)
+        if IsObject(ed)
+            ed.sel := 0, ed.scroll := 0
+        SetStatus("Buy order: switched to the preset '" name "'")
+    }
+    OrderChanged()
+}
+
+; The Switch button: a menu of the presets.
+PresetMenu(*) {
+    m := Menu(), names := PresetNames()
+    for n in names {
+        m.Add(n, UsePreset.Bind(n))
+        if n = preset
+            m.Check(n)
+    }
+    if !names.Length {
+        m.Add("No presets yet - press Save as new", (*) => 0)
+        m.Disable("No presets yet - press Save as new")
+    }
+    if preset != "" {
+        m.Add()
+        m.Add("Stop saving edits to '" preset "'", UsePreset.Bind(""))
+    }
+    m.Show()
+}
+
+PresetSaveAs(ctrl, *) {
+    global preset
+    ctrl.Gui.Opt("+OwnDialogs")
+    r := InputBox("A name for the buy order as it is now. Your edits after this go into it.", "Save as a new preset", "w340 h140", preset)
+    if r.Result != "OK"
+        return
+    name := Trim(RegExReplace(r.Value, "[=\[\]\r\n]"))
+    if name = ""
+        return
+    if name != preset && IndexOf(PresetNames(), name)
+        && MsgBox("There's already a preset called '" name "'. Replace it with this order?", "Presets", "YesNo") != "Yes"
+        return
+    preset := name
+    IniWrite(name, INI, "Upgrades", "Preset")
+    OrderChanged()
+}
+
+PresetDelete(ctrl, *) {
+    global preset
+    ctrl.Gui.Opt("+OwnDialogs")
+    if preset = "" {
+        MsgBox("No preset is loaded. Pick one with Switch first.", "Presets")
+        return
+    }
+    if MsgBox("Delete the preset '" preset "'? The buy order stays as it is now.", "Presets", "YesNo") != "Yes"
+        return
+    IniDelete(INI, "Presets", preset)
+    preset := ""
+    IniWrite("", INI, "Upgrades", "Preset")
+    ShowOrder()
+}
+
+ShowPreset() {
+    ui.presetText.Value := preset = "" ? "Preset: none" : "Preset: " preset
+    if IsObject(ed)
+        ed.presetText.Value := preset = "" ? "No preset loaded. Save as new keeps this order under a name."
+            : "Preset: " preset "   (your edits save into it)"
+}
+
 ShowOrder() {
+    ShowPreset()
     if !order.Length {
         ui.orderText.Value := "Nothing picked yet. Press 'Edit order on the tree' and click the skills in the order you want them."
         return
@@ -6454,23 +6606,29 @@ BuyWithPath(name, lvl) {
 ; per pass (never so far that the level boxes get unreadable) and look again.
 RevealSkill(name) {
     global treeMap, revealTried
-    if revealTried || aborting || !running || SmallestBox(curNodes) < 34 {
-        Trace(Format("RevealSkill {}: not zooming ({})", name, revealTried ? "already zoomed out once this pass"
+    ; Once per pass when nothing says where it is. But when the layout puts it just
+    ; off the screen it's worth zooming again: on 11/30 every rejoin zoomed out for
+    ; Enlightenment, then gave up on Mobile Bank (one zoom further out) for a pass.
+    why := HiddenSpot(name)
+    if (revealTried && why = "") || aborting || !running || SmallestBox(curNodes) < 34 {
+        Trace(Format("RevealSkill {}: not zooming ({})", name, revealTried && why = "" ? "already zoomed out once this pass"
             : SmallestBox(curNodes) < 34 ? "level boxes already small (" SmallestBox(curNodes) " px)" : "stopping"))
         return ""
     }
+    if revealTried
+        Trace("RevealSkill " name ": the layout has it " why " - zooming out again")
     revealTried := true
     if popupOpen
         ClosePopup(curNodes)
-    ; Once, or a second time when the layout still puts it under the chat or off
-    ; the screen (zooming draws the tree in towards the middle).
-    loop 2 {
+    ; Once, or again while the layout still puts it under the chat or off the
+    ; screen (zooming draws the tree in towards the middle).
+    loop 4 {
         PressKey("-")
         Sleep 400
         treeMap := Map(), btnOff.Clear()     ; zooming moves every skill
         Rescan()
         Log(Format("zoomed out to look for {}: {} skills on screen", name, curNodes.Length))
-        if (n := LocateSkill(name, curNodes)) || A_Index = 2 || aborting || !running
+        if (n := LocateSkill(name, curNodes)) || A_Index = 4 || aborting || !running
             return n
         if (why := HiddenSpot(name)) = "" || SmallestBox(curNodes) < 34
             return ""
@@ -6480,13 +6638,21 @@ RevealSkill(name) {
 
 ; Why the last layout fit has `name` where no scan can see it ("" if it doesn't):
 ; under the chat, or outside the part of the screen the tree is scanned in.
+; The scan finds skills by their level box, which hangs below the hexagon
+; (2-3 box heights under the spot ScanTreeOnce gives), so it's the box that has
+; to fit: on 11/30 Mobile Bank was "expected 1425,1318", inside the area (to
+; 1324) by its centre but not by its box, and every skill got opened one by one.
 HiddenSpot(name) {
     if !layoutMissed.Has(name)
         return ""
     p := layoutMissed[name]
-    if InChat(p.x, p.y)
+    if ChatCovers(p.x, p.y)
         return Format("at {},{}, under the chat", p.x, p.y)
-    if Area(NODE_AREA, &x, &y, &w, &h) && (p.x < x || p.x > x + w || p.y < y || p.y > y + h)
+    bw := 0, bh := 0
+    for n in IsObject(curNodes) ? curNodes : []
+        bw := Max(bw, n.bw), bh := Max(bh, n.bh)
+    if Area(NODE_AREA, &x, &y, &w, &h)
+    && (p.x - bw / 2 < x || p.x + bw / 2 > x + w || p.y < y || p.y + 3 * bh > y + h)
         return Format("at {},{}, off the screen", p.x, p.y)
     return ""
 }
@@ -6534,8 +6700,9 @@ ScanTreeOnce() {
         return nodes
     loop parse Helper("nodes", x, y, w, h), "`n", "`r" {
         f := StrSplit(A_LoopField, "|")
-        ; (nothing under the chat counts: never click there)
-        if f.Length >= 6 && IsInteger(f[1]) && !InChat(Integer(f[1]) + Integer(f[3]) // 2, Integer(f[2]))
+        ; (nothing in the chat corner counts while the chat may be open: never click
+        ; there then. Seen closed, the tree there is fair game - no zooming out for it.)
+        if f.Length >= 6 && IsInteger(f[1]) && !ChatCovers(Integer(f[1]) + Integer(f[3]) // 2, Integer(f[2]))
             nodes.Push({x: Integer(f[1]) + Integer(f[3]) // 2, y: Integer(f[2]) - 2 * Integer(f[4])
                       , bx: Integer(f[1]), by: Integer(f[2]), bw: Integer(f[3]), bh: Integer(f[4])
                       , purple: f[5] = "1", gray: f[6] = "1"})
@@ -7311,6 +7478,7 @@ Lev(a, b) {
 OpenTreeEditor() {
     global ed
     if IsObject(ed) {
+        ShowPreset()
         RedrawTree()
         ed.win.Show()
         return
@@ -7337,7 +7505,7 @@ OpenTreeEditor() {
     OnMessage(0x0100, StepKey)            ; WM_KEYDOWN
     win.Add("Text", "xm y+10 w880 h58 Background" TH.bg
         , "Tree: click a skill to add a step (each click = its next level), scroll on it to change its last step, right-click to remove that. "
-        . "Skills on the way to one you picked (dim blue) get 1 level first.`n"
+        . "Skills on the way to it that no earlier step levels get a Lv 1 step added before it.`n"
         . "Steps: drag one to move it. Click one to select it: - / + change its level, x (or Del) removes it, and skills you click "
         . "go in after it. Esc or a click below the list = add at the end again. Ctrl+Up/Down moves the selected step.").SetFont("s9 c" TH.dim)
     EdBtn(opts, text, fn, accent := false) {
@@ -7345,9 +7513,15 @@ OpenTreeEditor() {
         b.SetFont(accent ? "s10 bold c" TH.onAccent : "s10 c" TH.text)
         b.OnEvent("Click", fn)
     }
+    ed.presetText := win.Add("Text", "xm y+10 w420 h36 0x200 Background" TH.bg)
+    ed.presetText.SetFont("s10 bold c" TH.text)
+    EdBtn("x+10 yp w140 h36", "Switch preset", PresetMenu)
+    EdBtn("x+10 yp w150 h36", "Save as new", PresetSaveAs)
+    EdBtn("x+10 yp w140 h36", "Delete preset", PresetDelete)
     EdBtn("xm y+10 w140 h36", "Undo last", (*) => (order.Length && order.Pop(), OrderChanged()))
     EdBtn("x+10 yp w140 h36", "Clear all", ClearOrder)
     EdBtn("x+440 yp w150 h36", "Done", (*) => win.Hide(), true)
+    ShowPreset()
     RedrawTree()
     win.Show()
 }
@@ -7372,11 +7546,23 @@ TreeClick(ctrl, *) {
         SetTimer(() => ToolTip(), -2200)
         return
     }
+    ; skills on the way to it that no step before here gives a level: Lv 1 first
+    ; (a skill can be bought once the one it hangs off has a level)
+    added := ""
+    for a in Ancestors(name)
+        if LevelBefore(a, pos) < 1 {
+            order.InsertAt(pos++, {name: a, lvl: MaxLevel(a) <= 1 ? 0 : 1})
+            added .= (added = "" ? "" : ", ") a
+        }
     order.InsertAt(pos, {name: name, lvl: hi + 1 >= top ? 0 : hi + 1})
     if ed.sel
         ed.sel := pos
     ShowStep(pos)
     OrderChanged()
+    if added != "" {
+        ToolTip("Added " added " Lv 1 first - " name " needs " (InStr(added, ",") ? "them" : "it"))
+        SetTimer(() => ToolTip(), -2500)
+    }
 }
 
 ; Right-click: on the tree, remove that skill's last step; on the list, that step.

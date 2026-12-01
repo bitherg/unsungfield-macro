@@ -174,8 +174,12 @@ The pages in the sidebar:
 - **Upgrades.** Auto upgrade on/off, and **Edit order on the tree** to pick skills
   and levels in order. In the step list beside the tree, drag a step to move it, or
   click one to change its level (− / +) or remove it (✕ or Del). While a step is
-  selected, skills you click on the tree go in right after it. Steps an earlier step
-  already covers show "no effect".
+  selected, skills you click on the tree go in right after it. Clicking a skill further
+  down a branch also adds Lv 1 of each skill on the way to it that has no step yet. Steps
+  an earlier step already covers show "no effect".
+  **Presets** keep several orders: **Save as** stores the current order under a name,
+  **Switch** loads another one, **Delete** removes the loaded one. While a preset is
+  loaded, your edits save into it. The buttons are on the Upgrades page and in the editor.
 - **Attack.** Auto attack, the weapon names (first = preferred, separated by commas),
   how often to redo the attack and check the weapon, and the Remote Shop position.
   For the position, press Set, hover over Remote Shop in Roblox, then press F6.
@@ -248,6 +252,16 @@ the screenshots in `data\testshots\` and compares the reads with the last accept
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\screens.ps1
+```
+
+`dev\tests\menus.ps1` checks the rejoin menu walk the same way: what it would click on
+each screenshot in `data\testshots\menus\` (`-Update` accepts). During a rejoin the
+macro saves one screenshot of each menu screen it hasn't got there yet, so the set
+fills itself. It runs a copy of the macro from `%TEMP%`, so it's safe while the macro
+runs. Options for a screenshot go in `<name>.args.txt` beside it (default `day=65`).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File dev\tests\menus.ps1
 ```
 
 ## Disclaimer
