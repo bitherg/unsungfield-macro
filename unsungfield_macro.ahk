@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.13.3"
+VERSION    := "1.13.4"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -7315,24 +7315,31 @@ OpenTreeEditor() {
         ed.win.Show()
         return
     }
-    ed := {}
+    ; sel = the selected step (new steps go in after it; 0 = at the end), scroll =
+    ; steps hidden above the list, drag = a step being dragged
+    ed := {sel: 0, scroll: 0, drag: ""}
     win := Gui("+Owner" ui.win.Hwnd, "Upgrade order")
     win.BackColor := "14171C"
     win.MarginX := 14, win.MarginY := 12
     win.SetFont("s10 cD8DEE6", "Segoe UI")
     ed.win := win
     ; the tree on the left, the list of steps on the right
-    ed.tw := Round(560 * A_ScreenDPI / 96), ed.w := Round(800 * A_ScreenDPI / 96), ed.h := Round(600 * A_ScreenDPI / 96)
+    ed.tw := Round(560 * A_ScreenDPI / 96), ed.w := Round(880 * A_ScreenDPI / 96), ed.h := Round(600 * A_ScreenDPI / 96)
     ed.layout := TreeLayout(ed.tw, ed.h)
-    ed.pic := win.Add("Picture", "xm ym w800 h600")
+    ed.pic := win.Add("Picture", "xm ym w880 h600")
     ed.pic.OnEvent("Click", TreeClick)
     ed.pic.OnEvent("DoubleClick", TreeClick)
     win.OnEvent("ContextMenu", TreeRightClick)
     win.OnEvent("Close", (*) => win.Hide())
     OnMessage(0x020A, TreeWheel)          ; WM_MOUSEWHEEL
-    win.Add("Text", "xm y+10 w800 h40 Background" TH.bg
-        , "Click a skill to add a step (each click = its next level). Scroll on a skill to change its last step's level, "
-        . "right-click to remove it. Skills on the way to one you picked (dim blue) get 1 level first.").SetFont("s9 c" TH.dim)
+    OnMessage(0x0201, StepMouseDown)      ; WM_LBUTTONDOWN
+    OnMessage(0x0203, StepMouseDown)      ; WM_LBUTTONDBLCLK (quick clicks on - / +)
+    OnMessage(0x0100, StepKey)            ; WM_KEYDOWN
+    win.Add("Text", "xm y+10 w880 h58 Background" TH.bg
+        , "Tree: click a skill to add a step (each click = its next level), scroll on it to change its last step, right-click to remove that. "
+        . "Skills on the way to one you picked (dim blue) get 1 level first.`n"
+        . "Steps: drag one to move it. Click one to select it: - / + change its level, x (or Del) removes it, and skills you click "
+        . "go in after it. Esc or a click below the list = add at the end again. Ctrl+Up/Down moves the selected step.").SetFont("s9 c" TH.dim)
     EdBtn(opts, text, fn, accent := false) {
         b := win.Add("Text", opts " Center 0x200 Background" (accent ? TH.accent : TH.line), text)
         b.SetFont(accent ? "s10 bold c" TH.onAccent : "s10 c" TH.text)
@@ -7340,7 +7347,7 @@ OpenTreeEditor() {
     }
     EdBtn("xm y+10 w140 h36", "Undo last", (*) => (order.Length && order.Pop(), OrderChanged()))
     EdBtn("x+10 yp w140 h36", "Clear all", ClearOrder)
-    EdBtn("x+360 yp w150 h36", "Done", (*) => win.Hide(), true)
+    EdBtn("x+440 yp w150 h36", "Done", (*) => win.Hide(), true)
     RedrawTree()
     win.Show()
 }
@@ -7352,62 +7359,252 @@ ClearOrder(*) {
     }
 }
 
-; Click: a new step for that skill, one level past its last step.
+; Click: a new step for that skill, one level past its steps before it. It goes
+; in after the selected step (and becomes the selected one), or at the end.
 TreeClick(ctrl, *) {
     name := TreeHit(ctrl)
     if name = "" || name = "Ascension"
         return
-    last := LastStep(name)
-    if last && last.lvl = 0 {
-        ToolTip(name " already goes to MAX - scroll on it to lower that step")
-        SetTimer(() => ToolTip(), -1800)
+    pos := ed.sel ? ed.sel + 1 : order.Length + 1
+    hi := LevelBefore(name, pos, &at), top := MaxLevel(name)
+    if hi >= top {
+        ToolTip(name " already goes to MAX in step " at " - scroll on it or select that step to lower it")
+        SetTimer(() => ToolTip(), -2200)
         return
     }
-    lvl := last ? last.lvl + 1 : 1
-    order.Push({name: name, lvl: lvl >= MaxLevel(name) ? 0 : lvl})
+    order.InsertAt(pos, {name: name, lvl: hi + 1 >= top ? 0 : hi + 1})
+    if ed.sel
+        ed.sel := pos
+    ShowStep(pos)
     OrderChanged()
 }
 
-; Right-click: remove that skill's last step.
+; Right-click: on the tree, remove that skill's last step; on the list, that step.
 TreeRightClick(gui, ctrl, *) {
     if !IsObject(ed) || ctrl != ed.pic
         return
-    if LastStep(TreeHit(ctrl), &i) {
-        order.RemoveAt(i)
-        OrderChanged()
-    }
+    p := PicCursor(), g := StepGeom(), i := 0
+    if p.x >= g.x0
+        i := StepAt(g, p.y)
+    else
+        LastStep(TreeHit(ctrl), &i)
+    if i
+        DeleteStep(i)
 }
 
 ; Scroll on a skill: change the level of its last step, between one past its
-; earlier steps and MAX.
+; earlier steps and MAX. Scroll on the list: scroll it.
 TreeWheel(wParam, lParam, msg, hwnd) {
     if !IsObject(ed) || !WinActive("ahk_id " ed.win.Hwnd)
         return
-    name := TreeHit(ed.pic)
-    if name = "" || !(st := LastStep(name, &idx))
+    up := !((wParam >> 16) & 0x8000)
+    p := PicCursor(), g := StepGeom()
+    if p.x >= g.x0 && p.x < g.W && p.y >= 0 && p.y < g.H {
+        ed.scroll += up ? -1 : 1
+        RedrawTree()
+        return 0
+    }
+    name := TreeHit(ed.pic), idx := 0
+    if name = "" || !LastStep(name, &idx)
         return
-    lo := 1
-    for other in order
-        if A_Index != idx && other.name = name && A_Index < idx
-            lo := Max(lo, other.lvl + 1)
-    top := MaxLevel(name)
-    v := (st.lvl = 0 ? top : st.lvl) + ((wParam >> 16) & 0x8000 ? -1 : 1)
-    v := Max(Min(v, top), Min(lo, top))
-    st.lvl := v >= top ? 0 : v
-    OrderChanged()
+    StepLevel(idx, up ? 1 : -1)
     return 0
+}
+
+; The mouse position in the editor's picture.
+PicCursor() {
+    pt := Buffer(8)
+    DllCall("GetCursorPos", "ptr", pt)
+    DllCall("ScreenToClient", "ptr", ed.pic.Hwnd, "ptr", pt)
+    return {x: NumGet(pt, 0, "int"), y: NumGet(pt, 4, "int")}
 }
 
 ; The skill under the mouse, in the editor's picture.
 TreeHit(ctrl) {
-    pt := Buffer(8)
-    DllCall("GetCursorPos", "ptr", pt)
-    DllCall("ScreenToClient", "ptr", ctrl.Hwnd, "ptr", pt)
-    x := NumGet(pt, 0, "int"), y := NumGet(pt, 4, "int")
-    for name, p in ed.layout.pos
-        if (x - p.x) ** 2 + (y - p.y) ** 2 <= ed.layout.r ** 2
+    p := PicCursor()
+    for name, q in ed.layout.pos
+        if (p.x - q.x) ** 2 + (p.y - q.y) ** 2 <= ed.layout.r ** 2
             return name
     return ""
+}
+
+; How far the steps before position pos take a skill (MAX = its top level), and
+; the step that does it (0 = none).
+LevelBefore(name, pos, &at := 0) {
+    hi := 0, at := 0, top := MaxLevel(name)
+    loop Min(pos - 1, order.Length)
+        if order[A_Index].name = name {
+            v := order[A_Index].lvl = 0 ? top : order[A_Index].lvl
+            if v >= hi
+                hi := v, at := A_Index
+        }
+    return hi
+}
+
+; A step that does nothing: an earlier step already takes the skill that far.
+StepRedundant(i) {
+    st := order[i], hi := LevelBefore(st.name, i)
+    return st.lvl = 0 ? hi >= MaxLevel(st.name) : hi >= st.lvl
+}
+
+; Step i one level up (d = 1) or down (d = -1), between one past its earlier
+; steps and MAX.
+StepLevel(i, d) {
+    st := order[i], top := MaxLevel(st.name)
+    lo := Min(LevelBefore(st.name, i) + 1, top)
+    v := Max(Min((st.lvl = 0 ? top : st.lvl) + d, top), lo)
+    nv := v >= top ? 0 : v
+    if nv != st.lvl {
+        st.lvl := nv
+        OrderChanged()
+    }
+}
+
+DeleteStep(i) {
+    order.RemoveAt(i)
+    if ed.sel = i
+        ed.sel := Min(i, order.Length)        ; the next step gets selected
+    else if ed.sel > i
+        ed.sel -= 1
+    OrderChanged()
+}
+
+; Scrolls the list so step i shows.
+ShowStep(i) {
+    g := StepGeom()
+    if i <= ed.scroll
+        ed.scroll := i - 1
+    else if i > ed.scroll + g.room
+        ed.scroll := i - g.room
+}
+
+; Where things are in the step list (picture pixels).
+StepGeom() {
+    r := ed.layout.r
+    g := {r: r, x0: ed.tw, W: ed.w, H: ed.h, pad: Round(r * 0.45), rowH: Round(r * 0.78), y0: Round(r * 1.35), btn: Round(r * 0.62)}
+    g.room := Max(1, (g.H - g.y0 - Round(r * 0.2)) // g.rowH)    ; rows that fit
+    g.lw := g.W - g.x0 - 2 * g.pad
+    ; the selected step's buttons, right to left: x, gap, +, level, -
+    g.delX := g.W - g.pad - g.btn
+    g.plusX := g.delX - Round(r * 0.3) - g.btn
+    g.lvW := Round(r * 1.15)
+    g.minusX := g.plusX - g.lvW - g.btn
+    return g
+}
+
+; The step (index into order) on the list row at y, or 0.
+StepAt(g, y) {
+    if y < g.y0
+        return 0
+    i := (y - g.y0) // g.rowH + 1
+    return i <= g.room && ed.scroll + i <= order.Length ? ed.scroll + i : 0
+}
+
+; Mouse down on the list: the selected step's buttons, or select a step and
+; maybe start dragging it (StepDrag follows the mouse until it's let go).
+StepMouseDown(wParam, lParam, msg, hwnd) {
+    if !IsObject(ed) || (hwnd != ed.pic.Hwnd && hwnd != ed.win.Hwnd)
+        return
+    p := PicCursor(), g := StepGeom()
+    if p.x < g.x0 || p.x >= g.W || p.y < 0 || p.y >= g.H
+        return                                ; the tree: TreeClick has it
+    i := StepAt(g, p.y)
+    if i && i = ed.sel && p.x >= g.minusX {
+        if p.x >= g.delX
+            DeleteStep(i)
+        else if p.x >= g.plusX && p.x < g.plusX + g.btn
+            StepLevel(i, 1)
+        else if p.x < g.minusX + g.btn
+            StepLevel(i, -1)
+        return 0
+    }
+    if !i {                                   ; below the steps: add at the end again
+        ed.sel := 0
+        RedrawTree()
+        return 0
+    }
+    ed.drag := {from: i, y: p.y, gap: -1, was: ed.sel = i, scrolledAt: 0}
+    ed.sel := i
+    RedrawTree()
+    SetTimer(StepDrag, 30)
+    return 0
+}
+
+StepDrag() {
+    d := ed.drag
+    if !IsObject(d) {
+        SetTimer(StepDrag, 0)
+        return
+    }
+    if !GetKeyState("LButton", "P") {         ; let go
+        SetTimer(StepDrag, 0)
+        ed.drag := ""
+        if d.gap >= 0 {                       ; gap k = between step k and k+1
+            to := d.gap >= d.from ? d.gap : d.gap + 1
+            if to != d.from {
+                order.InsertAt(to, order.RemoveAt(d.from))
+                ed.sel := to
+                OrderChanged()
+                return
+            }
+        } else if d.was
+            ed.sel := 0                       ; a plain click on the selected step unselects it
+        RedrawTree()
+        return
+    }
+    g := StepGeom(), p := PicCursor()
+    if d.gap < 0 && Abs(p.y - d.y) < g.rowH // 3
+        return                                ; not moved far enough to be a drag
+    scrolled := false
+    if A_TickCount - d.scrolledAt > 150 {     ; held above / below the list: scroll it
+        if p.y < g.y0 && ed.scroll > 0
+            ed.scroll -= 1, scrolled := true
+        else if p.y > g.y0 + g.room * g.rowH && ed.scroll < order.Length - g.room
+            ed.scroll += 1, scrolled := true
+        if scrolled
+            d.scrolledAt := A_TickCount
+    }
+    gap := Max(0, Min(order.Length, ed.scroll + Round((p.y - g.y0) / g.rowH)))
+    if gap != d.gap || scrolled {
+        d.gap := gap
+        RedrawTree()
+    }
+}
+
+; Keys in the editor: Up / Down select, Ctrl+Up / Down move the selected step,
+; Del removes it, Esc unselects.
+StepKey(wParam, lParam, msg, hwnd) {
+    if !IsObject(ed) || !WinActive("ahk_id " ed.win.Hwnd)
+        return
+    n := order.Length, i := ed.sel
+    switch wParam {
+    case 0x1B:
+        ed.sel := 0
+    case 0x2E:
+        if !i
+            return
+        DeleteStep(i)
+        return 0
+    case 0x26, 0x28:
+        if !n
+            return
+        d := wParam = 0x26 ? -1 : 1
+        if GetKeyState("Ctrl") {
+            if !i || i + d < 1 || i + d > n
+                return 0
+            order.InsertAt(i + d, order.RemoveAt(i))
+            ed.sel := i + d
+            ShowStep(ed.sel)
+            OrderChanged()
+            return 0
+        }
+        ed.sel := !i ? (d > 0 ? 1 : n) : Max(1, Min(n, i + d))
+        ShowStep(ed.sel)
+    default:
+        return
+    }
+    RedrawTree()
+    return 0
 }
 
 ; Step numbers for a skill, e.g. "1,4".
@@ -7434,6 +7631,9 @@ TreeLayout(w, h) {
 }
 
 RedrawTree() {
+    if ed.sel > order.Length
+        ed.sel := 0
+    ed.scroll := Max(0, Min(ed.scroll, order.Length - StepGeom().room))
     ed.pic.Value := "HBITMAP:" DrawTree()
 }
 
@@ -7481,7 +7681,8 @@ DrawTree() {
             fill := 0x24505C, edge := 0x4FB3CC, txt := 0xD8F4FA
         else
             fill := 0x27303A, edge := 0x56636F, txt := 0xAEB8C2
-        Hexagon(hdc, p.x, p.y, r, fill, edge, Max(2, r // 12))
+        picked := ed.sel && order[ed.sel].name = nd[1]   ; the selected step's skill: a thick white edge
+        Hexagon(hdc, p.x, p.y, r, fill, picked ? 0xFFFFFF : edge, picked ? Max(4, r // 6) : Max(2, r // 12))
         long := false
         for word in StrSplit(nd[1], " ")
             long := long || StrLen(word) > 9
@@ -7496,7 +7697,7 @@ DrawTree() {
         } else
             DrawLabel(hdc, long ? smallFont : nameFont, nd[1], p.x, p.y, r * 2 - 8, txt)
     }
-    DrawSteps(hdc, ed.tw, W, H, r)
+    DrawSteps(hdc, StepGeom())
     for f in [titleFont, nameFont, smallFont, badgeFont, levelFont]
         DllCall("DeleteObject", "ptr", f)
     DllCall("SelectObject", "ptr", hdc, "ptr", obm)
@@ -7505,31 +7706,58 @@ DrawTree() {
 }
 
 ; The step list beside the tree.
-DrawSteps(hdc, x0, W, H, r) {
+DrawSteps(hdc, g) {
+    x0 := g.x0, W := g.W, H := g.H, r := g.r, pad := g.pad, rowH := g.rowH, lw := g.lw
     FillBox(hdc, x0, 0, W - x0, H, 0x181C22)
     FillBox(hdc, x0, 0, 2, H, 0x262C35)
     head := MakeFont(Round(r * 0.36), 700), row := MakeFont(Round(r * 0.34), 600), num := MakeFont(Round(r * 0.3), 800)
-    pad := Round(r * 0.45), rowH := Round(r * 0.78), lw := W - x0 - 2 * pad
+    small := MakeFont(Round(r * 0.28), 600), btn := MakeFont(Round(r * 0.42), 700)
     DrawText(hdc, head, "BUY STEPS", x0 + pad, Round(r * 0.55), lw, 0x7D8794)
-    y := Round(r * 1.35)
+    if ed.sel
+        DrawText(hdc, small, "new steps go after step " ed.sel, x0 + pad + Round(r * 2.6), Round(r * 0.6), lw - Round(r * 2.6), 0x4FB3CC)
     if !order.Length
-        DrawText(hdc, row, "Click a skill on the tree to add the first step.", x0 + pad, y, lw, 0x7D8794, true)
-    room := (H - y - rowH) // rowH
-    for st in order {
-        if A_Index > room {
-            DrawText(hdc, row, "+ " (order.Length - room) " more", x0 + pad, y, lw, 0x7D8794)
-            break
+        DrawText(hdc, row, "Click a skill on the tree to add the first step.", x0 + pad, g.y0, lw, 0x7D8794, true)
+    loop Min(g.room, order.Length - ed.scroll) {
+        i := ed.scroll + A_Index, st := order[i]
+        y := g.y0 + (A_Index - 1) * rowH, cy := y + rowH // 2
+        done := StepDone(st), idle := StepRedundant(i), sel := i = ed.sel, grey := done || idle
+        if sel {
+            FillBox(hdc, x0 + pad // 2, y + 2, W - x0 - pad, rowH - 4, 0x26313C)
+            FillBox(hdc, x0 + pad // 2, y + 2, 3, rowH - 4, 0x4FB3CC)
         }
-        done := StepDone(st), cy := y + rowH // 2
-        Circle(hdc, x0 + pad + Round(r * 0.28), cy, Round(r * 0.28), done ? 0x3A4250 : 0xF2B33D, 0x181C22, 1)
-        DrawLabel(hdc, num, A_Index, x0 + pad + Round(r * 0.28), cy, Round(r * 0.8), done ? 0x9AA4AE : 0x1A1205)
-        tx := x0 + pad + Round(r * 0.75)
-        DrawText(hdc, row, st.name, tx, cy - Round(r * 0.2), lw - Round(r * 2.2), done ? 0x6B7480 : 0xD8DEE6)
-        DrawText(hdc, row, (done ? Chr(0x2713) " " : "") LevelText(st.lvl), W - pad - Round(r * 1.5), cy - Round(r * 0.2), Round(r * 1.5), done ? 0x6B7480 : 0x76DAEF)
-        y += rowH
+        Circle(hdc, x0 + pad + Round(r * 0.28), cy, Round(r * 0.28), grey ? 0x3A4250 : 0xF2B33D, sel ? 0x26313C : 0x181C22, 1)
+        DrawLabel(hdc, num, i, x0 + pad + Round(r * 0.28), cy, Round(r * 0.8), grey ? 0x9AA4AE : 0x1A1205)
+        tx := x0 + pad + Round(r * 0.75), ty := cy - Round(r * 0.2)
+        if sel {
+            DrawText(hdc, row, st.name, tx, ty, g.minusX - tx - Round(r * 0.15), 0xFFFFFF)
+            top := MaxLevel(st.name), lo := Min(LevelBefore(st.name, i) + 1, top), cur := st.lvl = 0 ? top : st.lvl
+            StepButton(hdc, btn, g.minusX, cy, g.btn, Chr(0x2212), cur > lo)
+            DrawLabel(hdc, row, LevelText(st.lvl), g.minusX + g.btn + g.lvW // 2, cy, g.lvW, 0x76DAEF)
+            StepButton(hdc, btn, g.plusX, cy, g.btn, "+", cur < top)
+            StepButton(hdc, btn, g.delX, cy, g.btn, Chr(0x2715), true, 0xFF6B6B)
+        } else {
+            lvW := Round(r * 1.9)
+            DrawText(hdc, row, st.name, tx, ty, W - pad - lvW - tx - 4, grey ? 0x6B7480 : 0xD8DEE6)
+            DrawText(hdc, row, idle ? "no effect" : (done ? Chr(0x2713) " " : "") LevelText(st.lvl), W - pad - lvW, ty, lvW, grey ? 0x6B7480 : 0x76DAEF)
+        }
     }
-    for f in [head, row, num]
+    d := ed.drag                              ; where a dragged step would land
+    if IsObject(d) && d.gap >= 0 && (d.gap >= d.from ? d.gap : d.gap + 1) != d.from
+        && d.gap >= ed.scroll && d.gap <= ed.scroll + g.room
+        FillBox(hdc, x0 + pad, g.y0 + (d.gap - ed.scroll) * rowH - 2, lw, 4, 0x4FB3CC)
+    if order.Length > g.room {                ; scroll bar
+        trackH := g.room * rowH, bh := Max(Round(trackH * g.room / order.Length), Round(r * 0.5))
+        FillBox(hdc, W - Round(pad * 0.45), g.y0, 3, trackH, 0x262C35)
+        FillBox(hdc, W - Round(pad * 0.45), g.y0 + Round((trackH - bh) * ed.scroll / (order.Length - g.room)), 3, bh, 0x6B7480)
+    }
+    for f in [head, row, num, small, btn]
         DllCall("DeleteObject", "ptr", f)
+}
+
+; A round button on the selected step's row.
+StepButton(hdc, font, x, cy, s, text, on, color := 0xD8DEE6) {
+    Pill(hdc, x, cy - s // 2, s, s, on ? 0x3A4757 : 0x222830, 0x26313C)
+    DrawLabel(hdc, font, text, x + s // 2, cy, s + 10, on ? color : 0x4A535E)
 }
 
 ; Left-aligned single-line text at (x, y).

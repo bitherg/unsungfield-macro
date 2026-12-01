@@ -172,7 +172,10 @@ The pages in the sidebar:
 - **Ascend.** Your rebirths and ascensions, the session so far, runtime, and auto
   ascend on/off.
 - **Upgrades.** Auto upgrade on/off, and **Edit order on the tree** to pick skills
-  and levels in order.
+  and levels in order. In the step list beside the tree, drag a step to move it, or
+  click one to change its level (− / +) or remove it (✕ or Del). While a step is
+  selected, skills you click on the tree go in right after it. Steps an earlier step
+  already covers show "no effect".
 - **Attack.** Auto attack, the weapon names (first = preferred, separated by commas),
   how often to redo the attack and check the weapon, and the Remote Shop position.
   For the position, press Set, hover over Remote Shop in Roblox, then press F6.
