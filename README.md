@@ -210,8 +210,8 @@ v1.9.3 they sat next to the script; the first start moves them over). The
 | --- | --- |
 | `data\unsungfield_macro.ini` | Your settings. **It holds your webhook URL, so don't share it.** |
 | `data\unsungfield_macro.log` | Today's log. Older days move to `data\logs\`, and the last 7 days are kept. |
-| `data\unsungfield_trace.log` | The detailed debug log (Settings tab): every decision, click, key press, pixel check and screen read, to the millisecond. At 20 MB it moves to `unsungfield_trace.old.log`. The webhook token, your user ID, your Windows user folder, server / room codes and the chat corner's text are blanked out. Other text read off the screen (such as names in the player list) is still in it, so look it over before sharing it publicly. |
-| `data\debug\` | Screenshots taken when something goes wrong. The newest 30 are kept. They show the screen as it was, server code and chat included. |
+| `data\unsungfield_trace.log` | The detailed debug log (Settings tab): every decision, click, key press, pixel check and screen read, to the millisecond. At 100 MB (about 13 hours) it moves to `unsungfield_trace.old.log`. The webhook token, your user ID, your Windows user folder, server / room codes and the chat corner's text are blanked out. Other text read off the screen (such as names in the player list) is still in it, so look it over before sharing it publicly. |
+| `data\debug\` | Screenshots taken when something goes wrong. The newest 100 are kept, at most 10 of one problem. They show the screen as it was, server code and chat included. |
 | `data\unsungfield_session.txt` | The running session, so a restart can carry on. |
 | `data\unsungfield_history.csv` | One line per run, used for the buy order comparison. |
 
