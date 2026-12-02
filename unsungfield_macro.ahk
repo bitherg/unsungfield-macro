@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.14.0"
+VERSION    := "1.14.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -3168,10 +3168,10 @@ MouseLocked() {
 
 ; Ctrl only when the lock is really on: it's a toggle, so pressing it on a free
 ; mouse would lock it.
-EnsureMouseFree(why) {
+EnsureMouseFree(why, presses := 2) {
     if !MouseLocked()
         return true
-    loop 2 {
+    loop presses {
         Log("the mouse is locked in the middle of the screen (" why "): pressing Ctrl to free it")
         SetStatus("Mouse locked - pressing Ctrl to free it")
         PressKey("Ctrl")
@@ -3181,9 +3181,35 @@ EnsureMouseFree(why) {
             return true
         }
     }
-    Problem("  pressed Ctrl twice but the mouse is still locked")
+    Problem("  pressed Ctrl " (presses = 1 ? "once" : "twice") " but the mouse is still locked")
     DebugShot("mouse_locked")
     return false
+}
+
+; The cursor sits in the middle of the window though it was just sent to x,y: the
+; game's mouse lock pulled it back, and the click (or drag) never got there.
+CursorStuck(x, y) {
+    MouseGetPos(&mx, &my)
+    return Client(&cx, &cy, &cw, &ch) && PulledToMiddle(mx, my, x, y, cx + cw // 2, cy + ch // 2)
+}
+PulledToMiddle(mx, my, x, y, midX, midY) => Abs(mx - midX) <= 3 && Abs(my - midY) <= 3 && (Abs(x - mx) > 50 || Abs(y - my) > 50)
+
+; The lock can come on in the middle of playing (12/02 13:43-14:43, nothing pressed:
+; 2210 clicks on the Ascension node and 6 attack drags all ended in the middle of the
+; screen). Called when CursorStuck says so: "free" = it isn't locked after all, "freed",
+; or "locked" = still on. Ctrl is a toggle, so: only when the check confirms the lock,
+; once, and not again for 30 s. The tree is closed first (Ctrl is known to work there).
+FreeMouse(why) {
+    static last := 0
+    if !MouseLocked()
+        return "free"
+    if last && A_TickCount - last < 30000 {
+        SetStatus("The game's mouse lock is on - trying to free it again in a moment")
+        return "locked"
+    }
+    last := A_TickCount
+    CloseTree()
+    return EnsureMouseFree(why, 1) ? "freed" : "locked"
 }
 
 ; The start day to aim for: the setting, or the listed day just under it (65 at most:
@@ -3409,10 +3435,8 @@ RejoinStep() {
     ; The cursor pulled back to the centre after the click = the game's mouse
     ; lock is on and the click went nowhere: free it, then the same step again.
     Sleep 150
-    MouseGetPos(&mx, &my)
-    if Client(&wx, &wy, &ww, &wh) && Abs(mx - (wx + ww // 2)) <= 3 && Abs(my - (wy + wh // 2)) <= 3
-        && (Abs(p.x - mx) > 50 || Abs(p.y - my) > 50) {
-        Trace(Format("rejoin: the cursor snapped back to the centre ({},{}) after clicking {},{} - the mouse is locked", mx, my, p.x, p.y))
+    if CursorStuck(p.x, p.y) {
+        Trace(Format("rejoin: the cursor snapped back to the centre after clicking {},{} - the mouse is locked", p.x, p.y))
         EnsureMouseFree("clicking " p.what)
         rj.next := A_TickCount + 300
         return sc.Ret("clicked " p.what " but the mouse was locked")
@@ -3819,6 +3843,8 @@ AscendStep() {
     Sleep 50                             ; let the popup settle before looking for it
     if IsObject(btn) && PopupShown(btn) {
         DoubleClickAt(btn.x, btn.y)
+        if !aborting && CursorStuck(btn.x, btn.y) && (u := FreeMouse("ascending")) != "free"
+            return sc.Ret("the mouse was locked, the button not clicked - " u)
         clicks++
         ShowCounts()
         SetStatus(AscendMsg())
@@ -3875,6 +3901,8 @@ AscendStep() {
     Sleep cfg.delay
     if aborting
         return sc.Ret("aborted")
+    if CursorStuck(node.x, node.y) && (u := FreeMouse("ascending")) != "free"
+        return sc.Ret("the mouse was locked, the node not clicked - " u)
     if cfg.btnX = "" {
         ; The popup opens just under the click, so once the button has been
         ; found its offset from the node is enough - no need to read the screen.
@@ -4005,6 +4033,35 @@ AttackStep() {
     hx := cx + cw // 2, hy := cy + Round(ch * 0.45)
     Trace(Format("drag: press at {},{} (pixel {}), release on Remote Shop {},{} (pixel {})"
         , hx, hy, PxAt(hx, hy), shop.x, shop.y, PxAt(shop.x, shop.y)))
+    AttackDrag(hx, hy, shop, &mx, &my)
+    if !aborting && CursorStuck(shop.x, shop.y) {
+        u := FreeMouse("auto attack")
+        if u != "locked" && !aborting {
+            Trace("drag: it ended in the middle of the screen (mouse lock: " u ") - doing it again")
+            AttackDrag(hx, hy, shop, &mx, &my)
+        }
+        if !aborting && CursorStuck(shop.x, shop.y) {
+            nextAttack := A_TickCount + 35000
+            attackNote := "not done: the game's mouse lock holds the cursor in the middle of the screen - trying again in 35 s"
+            NoteProblem("attacklock", "auto attack: the game's mouse lock keeps the cursor in the middle of the screen - not done, trying again in 35 s")
+            SetStatus("Auto attack: the mouse is locked - trying again in 35 s")
+            return sc.Ret(false)
+        }
+    }
+    if noted.Has("attacklock")
+        noted.Delete("attacklock")
+    lastAttackAt := A_TickCount
+    attackNote := Format("done at {}: held at {},{}, let go on Remote Shop at {},{} (wanted {},{})"
+        , FormatTime(, "HH:mm:ss"), hx, hy, mx, my, shop.x, shop.y)
+    Log("auto attack: done (" weapon ")")
+    nextAttack := A_TickCount + cfg.attackMin * 60000
+    nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
+    SetStatus("Auto attack on - redoing it in " cfg.attackMin " min")
+    return sc.Ret(true)
+}
+
+; The drag itself: hold on the game at hx,hy, move to the shop button, let go. mx,my: where it let go.
+AttackDrag(hx, hy, shop, &mx, &my) {
     MouseMove hx, hy, 0
     Sleep 25
     Nudge()
@@ -4021,14 +4078,6 @@ AttackStep() {
     } finally Click "Up"
     MouseGetPos(&mx, &my)
     Trace(Format("drag: released at {},{} (wanted {},{})", mx, my, shop.x, shop.y))
-    lastAttackAt := A_TickCount
-    attackNote := Format("done at {}: held at {},{}, let go on Remote Shop at {},{} (wanted {},{})"
-        , FormatTime(, "HH:mm:ss"), hx, hy, mx, my, shop.x, shop.y)
-    Log("auto attack: done (" weapon ")")
-    nextAttack := A_TickCount + cfg.attackMin * 60000
-    nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
-    SetStatus("Auto attack on - redoing it in " cfg.attackMin " min")
-    return sc.Ret(true)
 }
 
 ; "Weapon trick" from Discord: the auto attack done now (the weapon check, then the
@@ -4679,7 +4728,8 @@ DeathCheck(cx, cy, cw, ch) {
     }
 }
 
-IsDeathText(text) => RegExMatch(text, "i)\byou\s*died\b|\brevive\s*now\b|\bstay\s*a\s*ghost\b")
+; (The tech tree's popup covers part of it: "evive now," and "ghost unfil tie night en" on 12/02.)
+IsDeathText(text) => RegExMatch(text, "i)\byou\s*died\b|evive\s*now\b|\bstay\s*a\s*ghost\b|\bg?host\s+un\w+\s+\w+\s+night")
 
 ; The day panel read at its spot (client fractions of the region's top-left; the
 ; region is the panel's size at 1440p, 390x260 px, scaled): dark and colour reads.
@@ -6493,6 +6543,13 @@ RunSelfTest() {
             , pl.x = "" ? " (wait)" : " at " pl.x "," pl.y, st.deployed), "*")
     }
     cfg.deploySpot := keepSpot
+    ; the Revive window, whole and half under the tech tree (12/02 14:44), and other text there
+    for t in ["You died! Revive now, or stay a ghost until the night ends.", "Max everyo er skill firs`nevive now,`nghost unfil tie night en`nRevive"
+            , "host unil me night e", "Max every other skill first`nBiomass`nAGC 93", "Phoenix: revive once per night"]
+        FileAppend(Format("death text '{}': {}`n", StrReplace(t, "`n", " | "), IsDeathText(t) ? "died" : "no"), "*")
+    ; the cursor pulled to the middle (1280,720) by the mouse lock: sent to, found at
+    for t in [[1474, 275, 1280, 720], [187, 1099, 1280, 721], [1474, 275, 1474, 275], [1300, 700, 1280, 720], [187, 1099, 900, 800]]
+        FileAppend(Format("cursor sent to {},{}, found at {},{}: ", t*) (PulledToMiddle(t[3], t[4], t[1], t[2], 1280, 720) ? "locked" : "fine") "`n", "*")
     ; the Memory Repository box's buttons, and a note from Discord
     mb := MemoryButtons([L4("O MEMORY REPOSITORY", 812, 352, 355, 31), L4("100 ASCEND CREDIT", 1290, 960, 188, 20), L4("NOT NOW", 1568, 1052, 118, 18)])
     FileAppend(Format("memory box: {} credit {} not now {}  ·  another screen: {}`n", mb.box, mb.credit ? mb.credit.x : "-", mb.notNow ? mb.notNow.x : "-"
