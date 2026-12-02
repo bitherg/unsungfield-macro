@@ -30,7 +30,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.14.1"
+VERSION    := "1.14.2"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -57,7 +57,10 @@ DEBUG_DIR  := DATA_DIR "\debug"
 ; key, pixel check and helper request, with millisecond times. Safe to share:
 ; webhook tokens and the Discord user ID are blanked out.
 TRACE_FILE := DATA_DIR "\unsungfield_trace.log"
-TRACE_OLD  := DATA_DIR "\unsungfield_trace.old.log"   ; the previous 20 MB
+TRACE_OLD  := DATA_DIR "\unsungfield_trace.old.log"   ; the previous TRACE_MAX
+TRACE_MAX  := 100000000         ; bytes per detailed log file (~7.5 MB an hour: 13 to 26 hours in the two)
+SHOTS_MAX  := 100               ; debug screenshots kept
+SHOTS_KIND := 10                ; ...of one problem (DebugShot)
 MoveToDataDir()
 
 ; Up to v1.9.3 these sat next to the script: moved into data\ on the first start
@@ -1522,10 +1525,10 @@ Trace(msg, force := false) {
     if StrLen(msg) > 2000
         msg := SubStr(msg, 1, 2000) " ...(" StrLen(msg) - 2000 " more chars)"
     pad := traceDepth > 0 ? Format("{:" Min(traceDepth, 20) * 2 "}", "") : ""
-    if ++lines >= 2000 {                  ; keep it to ~20 MB, plus one old file
+    if ++lines >= 2000 {                  ; keep it to TRACE_MAX, plus one old file
         lines := 0
         try {
-            if FileGetSize(TRACE_FILE) > 20000000 {
+            if FileGetSize(TRACE_FILE) > TRACE_MAX {
                 f := "", openPath := ""   ; (closes it)
                 FileMove(TRACE_FILE, TRACE_OLD, 1)
             }
@@ -6543,6 +6546,19 @@ RunSelfTest() {
             , pl.x = "" ? " (wait)" : " at " pl.x "," pl.y, st.deployed), "*")
     }
     cfg.deploySpot := keepSpot
+    ; which debug screenshots go when one more is saved (oldest first in the list)
+    shots(k, n, t := 0) {
+        r := []
+        loop n
+            r.Push(Format("1202_{:06}_{}.png", t + A_Index, k = "mark" || k = "box" ? k (k = "box" ? "_" : "") A_Index : k))
+        return r
+    }
+    for c in [["9 of a kind, one more", shots("no_hotbar", 9), "no_hotbar"], ["31 of a kind, one more", shots("no_hotbar", 31), "no_hotbar"]
+            , ["10 numbered ones, one more", shots("box", 10), "box_11"], ["20 marks, one more", shots("mark", 20), "mark21"]
+            , ["60 marks then 40 others, one more", Joined(shots("mark", 60), shots("x", 40, 60)), "y"], ["100 marks, one more", shots("mark", 100), "y"]] {
+        d := ShotsToDelete(c[2], c[3])
+        FileAppend(Format("shots, {}: {} deleted{}`n", c[1], d.Length, d.Length ? " (" d[1] " .. " d[d.Length] ")" : ""), "*")
+    }
     ; the Revive window, whole and half under the tech tree (12/02 14:44), and other text there
     for t in ["You died! Revive now, or stay a ghost until the night ends.", "Max everyo er skill firs`nevive now,`nghost unfil tie night en`nRevive"
             , "host unil me night e", "Max every other skill first`nBiomass`nAGC 93", "Phoenix: revive once per night"]
@@ -7701,9 +7717,34 @@ Note(topic, msg, asProblem := false) {    ; (not "problem": that would hide Prob
 }
 NoteProblem(topic, msg) => Note(topic, msg, true)
 
+; The debug screenshots to delete to make room for one more of `reason`. names: the
+; files there, oldest first. One problem keeps its newest SHOTS_KIND, so a repeating one
+; can't push out the rest (12/02: 31 of one kind, and no picture of the stuck box left);
+; over SHOTS_MAX the oldest go. Marked problems go last of all.
+ShotsToDelete(names, reason) {
+    kind := ShotKind(reason), same := 0, total := names.Length + 1
+    for n in names
+        same += ShotKind(n) = kind
+    out := []
+    for n in names
+        if kind != "mark" && ShotKind(n) = kind && same >= SHOTS_KIND
+            out.Push(n), same--, total--
+    gone := Map()
+    for n in out
+        gone[n] := true
+    for marks in [false, true]
+        for n in names
+            if total > SHOTS_MAX && !gone.Has(n) && (ShotKind(n) = "mark") = marks
+                out.Push(n), gone[n] := true, total--
+    return out
+}
+
+; "1202_095243_memory_repository_9.png", "memory_repository_9" -> "memory_repository"; "mark2" -> "mark"
+ShotKind(s) => RegExReplace(RegExReplace(s, "^\d{4}_\d{6}_|\.png$"), "_?\d+$")
+
 ; Saves a screenshot of Roblox to the debug folder next to the script, for
 ; working out what went wrong. At most one per reason every 2 minutes, and
-; only the newest 30 are kept.
+; only the newest 100 are kept, 10 of one problem (ShotsToDelete).
 DebugShot(reason) {
     if lastShot.Has(reason) && A_TickCount - lastShot[reason] < 120000
         return
@@ -7712,18 +7753,15 @@ DebugShot(reason) {
     lastShot[reason] := A_TickCount
     dir := DEBUG_DIR
     DirCreate(dir)
-    files := []
+    list := ""                           ; (by time, not by name: the names have no year)
     loop files dir "\*.png"
-        files.Push(A_LoopFileFullPath)
-    if files.Length >= 30 {
-        names := ""
-        for f in files
-            names .= f "`n"
-        names := Sort(RTrim(names, "`n"))
-        loop parse names, "`n"
-            if A_Index <= files.Length - 29
-                try FileDelete(A_LoopField)
-    }
+        list .= A_LoopFileTimeModified "|" A_LoopFileName "`n"
+    names := []
+    loop parse Sort(RTrim(list, "`n")), "`n"
+        if A_LoopField != ""
+            names.Push(SubStr(A_LoopField, 16))
+    for n in ShotsToDelete(names, reason)
+        try FileDelete(dir "\" n)
     name := FormatTime(, "MMdd_HHmmss") "_" reason ".png"     ; (once: the log named the next second's file on 11/29)
     file := dir "\" name
     if InStr(Helper("shot", cx, cy, cw, ch, file), "OK") = 1 {
