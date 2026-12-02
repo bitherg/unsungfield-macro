@@ -25,18 +25,16 @@ files or memory: it only presses keys and clicks the way you would.
   - Rebirth and ascension rates, with a chart. The chart shades day (no spawns),
     night (Blitzkrieg nights in red) and eclipse, names each night's type, marks each
     new in-game day, and lists rebirths per minute in each kind of phase.
-- **Rate chart on the PC.** "Open the rate chart on this PC" (Status updates page, or
-  the chart icon on the dashboard while running) opens this run, or the last one, in
-  your browser as `data\chart.html`. Discord's phone app can't open it, so it isn't sent:
-  - Rebirths per minute, per hour or in total; bars, a line or both; smoothing; bar
-    width; your own top of the scale.
-  - Whole run or the last 15 min / 30 min / hour / 3 hours; drag or mouse-wheel to
-    zoom, buttons or the arrow keys to move along.
-  - Day / night bands, night names, day numbers, ascensions, the average line and the
-    grid, each on or off; clock time or time since the start; chart heights, bar
-    colour, dark or light. The settings are remembered.
-  - Tables: rebirths per minute by phase (for the time shown), each ascension with how
-    long it took, and past runs from the history (sortable). The bars save as CSV.
+- **Graphs window.** The Graphs button (Ascend and Status updates pages, or the chart
+  icon on the dashboard while running) opens it:
+  - This run: the rate chart Discord gets, for this run or the last one.
+  - Rebirths: per day, and per hour for each run.
+  - Ascensions: how long each one took, with the average; resets to day 1 in between
+    are marked.
+  - Day progress: the in-game day through a chosen date, with resets, deaths, rejoins
+    and ascensions marked.
+  - History: ascensions and hours run per day.
+  The daily logs keep 7 days, so the graphs that read them go back that far.
   - The day number and whether it's day or night, read off the panel on the left.
 - **Low-day restart.** On a day below the rejoin start day, it waits for the day (or
   an eclipse), presses MAIN MENU and walks the menus into a new room at the start day.
@@ -137,8 +135,11 @@ status update now), **Screenshot** (only while Roblox is the window in front),
 **Reload Roblox** (close it and relaunch into a new room) and **Weapon trick** (redo
 the auto attack now, then a screenshot with what it found: the weapon, the drag, the
 hotbar as read, the rebirths in the 2 minutes before; and 2 minutes later the rebirths
-since). New room and Reload Roblox ask "are you sure?" first. The same six are slash
-commands: `/start`, `/status`, `/screenshot`, `/weapon`, `/newroom`, `/reloadroblox`.
+since). **Mark problem** does what F7 does: it flags this moment in the log and saves a
+screenshot, for when you see something wrong from your phone. It asks for a short note
+first (you can leave it empty) and posts the screenshot back. New room and Reload Roblox
+ask "are you sure?" first. The same seven are slash commands: `/start`, `/status`,
+`/screenshot`, `/weapon`, `/newroom`, `/reloadroblox`, `/mark`.
 Only your Discord user IDs (Discord page) are obeyed, and
 only while the macro is open on your PC (stopped is fine: Start works then).
 
@@ -218,7 +219,8 @@ v1.9.3 they sat next to the script; the first start moves them over). The
 
 - **Something isn't clicked or found.** The log says what went wrong, and `data\debug\`
   has a screenshot from that moment. For the full story, turn on the detailed
-  debug log, press F7 the moment you see the problem, and look around the
+  debug log, press F7 (or tap Mark problem in Discord) the moment you see the
+  problem, and look around the
   `MARK` line in `data\unsungfield_trace.log`. The game's red rebirth/bleed flash and the
   player list (Tab) are both handled, but new UI changes in the game can break the
   detection.

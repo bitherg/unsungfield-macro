@@ -23,6 +23,9 @@
 #        -> "REBIRTHS a/b" / "ASCENSIONS a/b" (numbers read with the pixel font),
 #           then a line with all the OCR text
 #   chart <data txt path> <png path>   the rebirth / ascension rate chart -> OK | ERROR <msg>
+#   graph <kind> <png> <w> <h> <scale> <opt> <logs dir> <current log> <history csv> <running 0|1>
+#                                      a picture for the Graphs window (asc / days / rebirths / history,
+#                                      see UfGraphs) -> "OK dates=yyyy-MM-dd,..." | ERROR <msg>
 #   sum <x> <y> <w> <h> [...]          a pixel checksum per rectangle -> "8 hex digits ..."
 #                                      (did an area change? without reading it)
 #   hotbar <x> <y> <w> <h> <row y>     hotbar slots right of the MENU button, along screen row y
@@ -36,13 +39,15 @@
 #   -ImagePath file.png -Popup -X -Y -W -H          (skill popup finder)
 #   -ImagePath file.png -Row <y> [-X -Y -W -H]      (hotbar slots along that row)
 #   -ImagePath file.png -Counts -X -Y -W -H [-Scale] (rebirths / ascensions panel)
+#   -Graph asc|days|rebirths|history -Debug out.png [-Opt 7|30|yyyy-MM-dd] [-W -H] [-Scale]
+#                                                    (a Graphs window picture from data\)
 #
 # Discord bot mode (started by the macro when a bot token is set):
 #   -Bot -Dir <work dir> -ParentPid <macro pid> -Channel <channel id> -Owner <user id>[,<user id>...]
 #   Stays connected to Discord's gateway and takes the button taps / slash commands
-#   (/start /status /screenshot /weapon /newroom /reloadroblox) from the owner only. Each one goes
-#   to <Dir>\bot_cmds.txt as "command<TAB>application id<TAB>interaction token<TAB>user"
-#   for the macro, which does it and answers. The token is read from <Dir>\bot_auth.txt
+#   (/start /status /screenshot /weapon /newroom /reloadroblox /mark) from the owner only. Each one goes
+#   to <Dir>\bot_cmds.txt as "command<TAB>application id<TAB>interaction token<TAB>user<TAB>note"
+#   for the macro, which does it and answers (note: what was typed for Mark problem, else empty). The token is read from <Dir>\bot_auth.txt
 #   ("Authorization: Bot <token>", the file curl uses too), never from the command line.
 #   <Dir>\bot_state.txt says how it's going ("connected as ...", "error: ...").
 param(
@@ -63,7 +68,9 @@ param(
     [int]$Row = -1,
     [switch]$Counts,
     [switch]$Big,               # -ImagePath shot.png -Big -X -Y -W -H: the deploy screen's big orange spot number
-    [switch]$All                # -ImagePath shot.png -All: every detector on the macro's regions (dev\tests\screens.ps1)
+    [switch]$All,               # -ImagePath shot.png -All: every detector on the macro's regions (dev\tests\screens.ps1)
+    [string]$Graph = "",        # -Graph <kind> -Debug out.png [-Opt ...]: a Graphs window picture
+    [string]$Opt = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -82,10 +89,10 @@ if ($Bot) {
     $api = "https://discord.com/api/v10"
     # Discord refuses some requests from a browser-like User-Agent (PowerShell's: "internal network
     # error", code 40333 / 403, 11/29), so every one says it's a bot, the way Discord asks.
-    $ua = "DiscordBot (https://github.com/bitherg/unsungfield-macro, 1.13)"
+    $ua = "DiscordBot (https://github.com/bitherg/unsungfield-macro, 1.14)"
     $auth = @{ Authorization = "Bot $token" }
     # slash command -> the macro's name for it; the two that leave the game ask "are you sure?" first
-    $map = @{ "start" = "start"; "status" = "status"; "screenshot" = "shot"; "weapon" = "attack"; "newroom" = "newroom"; "reloadroblox" = "reload" }
+    $map = @{ "start" = "start"; "status" = "status"; "screenshot" = "shot"; "weapon" = "attack"; "newroom" = "newroom"; "reloadroblox" = "reload"; "mark" = "mark" }
     $sure = @{ "newroom" = "Make a new room? This leaves the room you're in: MAIN MENU, then the walk into a new room at the start day (only works in the day)."
                "reload"  = "Reload Roblox? This closes Roblox and relaunches it into a new room." }
     $slash = @(
@@ -94,7 +101,12 @@ if ($Bot) {
         @{ name = "screenshot";   description = "Send a screenshot of the game now" },
         @{ name = "weapon";       description = "Redo the weapon trick now, then send a screenshot and what it found" },
         @{ name = "newroom";      description = "Leave this room: MAIN MENU, then a new room at the start day" },
-        @{ name = "reloadroblox"; description = "Close Roblox and relaunch it into a new room" })
+        @{ name = "reloadroblox"; description = "Close Roblox and relaunch it into a new room" },
+        @{ name = "mark";         description = "Mark a problem: flags this moment in the log, with a screenshot"
+           options = @(@{ type = 3; name = "note"; description = "What went wrong (optional)"; required = $false; max_length = 300 }) })
+    # the Mark problem button's text box (Discord sends it back as an interaction of type 5)
+    $markBox = @{ type = 9; data = @{ custom_id = "uf:mark"; title = "Mark a problem"; components = @(@{ type = 1; components = @(
+        @{ type = 4; custom_id = "note"; style = 2; label = "What went wrong? (optional)"; required = $false; max_length = 300 }) }) } }
 
     # Discord's own reason for a refused request ("Missing Access (code 50001)"), else the HTTP error.
     function Get-DiscordError($err) {
@@ -117,6 +129,7 @@ if ($Bot) {
         $cmd = ""
         if ($i.type -eq 2) { $cmd = $map[[string]$i.data.name] }                                   # slash command
         elseif ($i.type -eq 3 -and ([string]$i.data.custom_id) -like 'uf:*') { $cmd = ([string]$i.data.custom_id).Substring(3) }   # button
+        elseif ($i.type -eq 5 -and ([string]$i.data.custom_id) -like 'uf:*') { $cmd = ([string]$i.data.custom_id).Substring(3) }   # a text box sent off
         if (-not $cmd) { return }
         # -Owner: the user IDs it obeys, "id,id" (no owner set = nobody is obeyed)
         $owners = @($Owner -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d{15,21}$' })
@@ -131,8 +144,15 @@ if ($Bot) {
                 components = @(@{ type = 1; components = @(@{ type = 2; style = 4; label = "Yes, do it"; custom_id = "uf:$cmd!" }) }) } }
             return
         }
+        if ($cmd -eq "mark" -and $i.type -eq 3) { Send-Callback $i $markBox; return }                # the button: ask for a note first
+        $note = ""
+        if ($cmd -eq "mark") {
+            if ($i.type -eq 5) { foreach ($row in @($i.data.components)) { foreach ($c in @($row.components)) { if ($c.custom_id -eq "note") { $note = [string]$c.value } } } }
+            else { foreach ($o in @($i.data.options)) { if ($o.name -eq "note") { $note = [string]$o.value } } }
+            $note = ($note -replace '[\x00-\x1f\x7f]+', ' ').Trim()                                  # (one line, no tabs: it's a field of the line below)
+        }
         Send-Callback $i @{ type = 5; data = @{ flags = 64 } }                                       # "thinking...", only you see it
-        try { [IO.File]::AppendAllText($cmdFile, "$cmd`t$($i.application_id)`t$($i.token)`t$user`n") } catch { }
+        try { [IO.File]::AppendAllText($cmdFile, "$cmd`t$($i.application_id)`t$($i.token)`t$user`t$note`n") } catch { }
     }
 
     $seq = $null
@@ -183,7 +203,7 @@ if ($Bot) {
                 catch { $note = " - but it CAN'T SEE the channel $Channel (" + (Get-DiscordError $_) + "): check the channel ID, and that the bot is in that server and allowed to view and post in that channel" }
                 if ($guild) {
                     try {
-                        $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $slash -Depth 4 -Compress))
+                        $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $slash -Depth 6 -Compress))
                         Invoke-RestMethod -UserAgent $ua -Method Put -Uri "$api/applications/$appId/guilds/$guild/commands" -Headers $auth -ContentType "application/json; charset=utf-8" -Body $body | Out-Null
                     } catch { $note = "; the channel is fine, but the /commands aren't set up (" + (Get-DiscordError $_) + "): open the macro's invite link again (it adds them). The buttons work without them." }
                 }
@@ -1547,499 +1567,481 @@ public static class UfChart {
 }
 "@
 
-# The interactive copy of the rate chart, attached to Discord status updates as
-# chart.html: one self-contained page (no internet needed) with the run's data in
-# it. Hover for the numbers at any moment, drag to zoom into a stretch, pick the bar
-# width, switch the day / night bands and ascension lines off, and a table of
-# rebirths per minute in each kind of phase. Same data file as UfChart.
-function Write-ChartHtml([string]$data, [string]$html) {
-    $r = New-Object System.Text.StringBuilder; $a = New-Object System.Text.StringBuilder; $d = New-Object System.Text.StringBuilder
-    $end = "0"; $start = ""; $hist = ""
-    foreach ($line in [IO.File]::ReadAllLines($data)) {
-        $f = $line.Trim() -split ' '
-        if ($f.Count -lt 2) { continue }
-        switch ($f[0]) {
-            'end'   { $end = $f[1] }
-            'start' { $start = $f[1] }
-            'hist'  { $hist = $line.Trim().Substring(5) }
-            'r'     { if ($f.Count -ge 3) { [void]$r.Append("[$($f[1]),$($f[2])],") } }
-            'a'     { if ($f.Count -ge 3) { [void]$a.Append("[$($f[1]),$($f[2])],") } }
-            'd'     {
-                if ($f.Count -ge 3) {
-                    $day = if ($f.Count -ge 4 -and $f[3] -match '^\d+$') { $f[3] } else { '' }
-                    $type = if ($f.Count -ge 5 -and $f[4] -ne '-') { ($f[4] -replace '_', ' ') -replace '[^A-Za-z0-9 ]', '' } else { '' }
-                    [void]$d.Append("[$($f[1]),`"$($f[2] -replace '[^DNE?]', '?')`",`"$day`",`"$type`"],")
-                }
+# The macro's Graphs window (picture graphs, drawn to the size asked for), from its
+# daily logs (data\logs\*.log + data\unsungfield_macro.log) and the run history:
+#   asc       time per ascension (each one from the ascension before, in the same run)
+#   days      the in-game day over one date (opt = yyyy-MM-dd, "" = the latest), with
+#             the resets to day 1, deaths, rejoins and ascensions marked
+#   rebirths  rebirths per day and per hour of each run (from the history csv)
+#   history   per day: ascensions, hours run, resets / rejoins / deaths
+# opt for asc / rebirths / history: "7" / "30" = the last N days, else everything.
+# Answer: "OK dates=<yyyy-MM-dd,...>" (the dates with day readings, newest first).
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D;
+using System.Drawing.Imaging; using System.Drawing.Text; using System.Globalization; using System.IO;
+using System.Text; using System.Text.RegularExpressions;
+public static class UfGraphs {
+    static readonly CultureInfo CI = CultureInfo.InvariantCulture;
+    class Ev { public DateTime T; public char K; public int N; public char P; }
+    // K: S started, X stopped, A ascended (N = count), P day panel (N = day, P = D/N/E),
+    // D died (N = day), L low-day restart (N = the low day), J rejoin, . anything else
+    static List<Ev> ev = new List<Ev>();
+    static List<DateTime[]> runs = new List<DateTime[]>();     // [start, end] while the macro ran
+    static float u = 1;
+    static Font fT, fM, fS;
+    static Color C(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
+    static readonly Color Bg = C(0x2B2D31), GridC = C(0x3F4147), TextC = C(0xDBDEE1), DimC = C(0x949BA4),
+        GreenC = C(0x57F287), PurpleC = C(0xB57BFF), AmberC = C(0xF0B232), RedC = C(0xF23F43), BlueC = C(0x7A8CFF),
+        TealC = C(0x4FB3CC), DayC = C(0x4A4630), NightC = C(0x1A1C2A), EclipseC = C(0x4A2A5E);
+
+    static readonly Regex RLine = new Regex(@"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)  (.*)");
+    static readonly Regex RAsc = new Regex(@"^ascended -> (\d+)/");
+    static readonly Regex RDay = new Regex(@"^day panel: Day (\d+)\s+\S\s+(Day|Night|Eclipse)");
+    static readonly Regex RDied = new Regex(@"^died on Day (\d+)");
+    static readonly Regex RLow = new Regex(@"^low day: day (\d+) is below .*MAIN MENU");
+    static readonly Regex RRejoin = new Regex(@"^rejoin: (.+?) - going through");
+
+    static void Add(DateTime t, char k, int n, char p) { var e = new Ev(); e.T = t; e.K = k; e.N = n; e.P = p; ev.Add(e); }
+
+    static void Load(string logDir, string curLog, bool running) {
+        ev = new List<Ev>(); runs = new List<DateTime[]>();
+        var files = new List<string>();
+        if (Directory.Exists(logDir)) { var a = Directory.GetFiles(logDir, "unsungfield_*.log"); Array.Sort(a, StringComparer.OrdinalIgnoreCase); files.AddRange(a); }
+        if (File.Exists(curLog)) files.Add(curLog);
+        foreach (string f in files) {
+            string[] lines;
+            try { lines = File.ReadAllLines(f, Encoding.UTF8); } catch { continue; }
+            foreach (string raw in lines) {
+                Match m = RLine.Match(raw.TrimStart('\uFEFF')), x;
+                DateTime t;
+                if (!m.Success || !DateTime.TryParseExact(m.Groups[1].Value, "yyyy-MM-dd HH:mm:ss", CI, DateTimeStyles.None, out t)) continue;
+                string s = m.Groups[2].Value;
+                if (s.StartsWith("started")) Add(t, 'S', 0, ' ');
+                else if (s.StartsWith("stopped after")) Add(t, 'X', 0, ' ');
+                else if ((x = RAsc.Match(s)).Success) Add(t, 'A', int.Parse(x.Groups[1].Value), ' ');
+                else if ((x = RDay.Match(s)).Success) Add(t, 'P', int.Parse(x.Groups[1].Value), x.Groups[2].Value[0]);
+                else if ((x = RDied.Match(s)).Success) Add(t, 'D', int.Parse(x.Groups[1].Value), ' ');
+                else if ((x = RLow.Match(s)).Success) Add(t, 'L', int.Parse(x.Groups[1].Value), ' ');
+                else if ((x = RRejoin.Match(s)).Success && !x.Groups[1].Value.StartsWith("low-day")) Add(t, 'J', 0, ' ');
+                else Add(t, '.', 0, ' ');
+            }
+        }
+        // (files in date order, lines in time order: a stable sort only tidies any overlap)
+        var idx = new Dictionary<Ev, int>();
+        for (int i = 0; i < ev.Count; i++) idx[ev[i]] = i;
+        ev.Sort((a, b) => { int c = a.T.CompareTo(b.T); return c != 0 ? c : idx[a].CompareTo(idx[b]); });
+        // runs: "started" to "stopped" (a start without a stop - closed, crashed - ends at its last line)
+        bool open = false; DateTime from = DateTime.MinValue, last = DateTime.MinValue;
+        foreach (var e in ev) {
+            if (e.K == 'S') { if (open) runs.Add(new[] { from, last }); open = true; from = e.T; }
+            else if (e.K == 'X' && open) { runs.Add(new[] { from, e.T }); open = false; }
+            last = e.T;
+        }
+        if (open) runs.Add(new[] { from, running ? DateTime.Now : last });
+    }
+
+    static int RunOf(DateTime t) { for (int i = 0; i < runs.Count; i++) if (t >= runs[i][0] && t <= runs[i][1]) return i; return -1; }
+    static double RunSeconds(DateTime a, DateTime b) {
+        double s = 0;
+        foreach (var r in runs) { DateTime x = r[0] > a ? r[0] : a, y = r[1] < b ? r[1] : b; if (y > x) s += (y - x).TotalSeconds; }
+        return s;
+    }
+    static int Count(char k, DateTime a, DateTime b) { int n = 0; foreach (var e in ev) if (e.K == k && e.T > a && e.T <= b) n++; return n; }
+    static DateTime From(string opt) { int n; return int.TryParse(opt, out n) && n > 0 ? DateTime.Today.AddDays(1 - n) : DateTime.MinValue; }
+    static string RangeNote(string opt) { int n; return int.TryParse(opt, out n) && n > 0 ? "  ·  last " + n + " days" : ""; }
+
+    // ---- text and numbers
+    static string Dur(double sec) {
+        long s = (long)Math.Round(Math.Max(0, sec)), m = s / 60;
+        if (s >= 3600) { long mm = (long)Math.Round(s / 60.0); return (mm / 60) + "h " + (mm % 60).ToString("00") + "m"; }
+        return m > 0 ? m + "m " + (s % 60).ToString("00") + "s" : s + "s";
+    }
+    static string Short(double sec) {
+        long m = (long)Math.Round(Math.Max(0, sec) / 60);
+        return m >= 60 ? (m / 60) + "h" + (m % 60).ToString("00") : m + "m";
+    }
+    static string Num(double v) { return v >= 100 ? v.ToString("#,0", CI) : v >= 10 ? v.ToString("0.0", CI) : v.ToString("0.##", CI); }
+    static double NiceTop(double v) {
+        if (v <= 0) return 1;
+        double p = Math.Pow(10, Math.Floor(Math.Log10(v)));
+        foreach (double k in new double[] { 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 }) if (k * p >= v) return k * p;
+        return 10 * p;
+    }
+    static double Pick(double span, int most, double[] steps) { foreach (double s in steps) if (span / s <= most) return s; return steps[steps.Length - 1]; }
+    // a round step for an axis of `rows` steps that reaches `max` (whole numbers only: no 2.5)
+    static double Step(double max, int rows, bool whole) {
+        double raw = Math.Max(max, 1e-9) / rows, p = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+        foreach (double k in whole ? new double[] { 1, 2, 5, 10 } : new double[] { 1, 2, 2.5, 5, 10 }) if (k * p >= raw) return whole ? Math.Max(1, Math.Ceiling(k * p)) : k * p;
+        return 10 * p;
+    }
+    static float Wd(Graphics g, string s, Font f) { return g.MeasureString(s, f).Width; }
+    static void Str(Graphics g, string s, Font f, Color c, float x, float y) { using (var b = new SolidBrush(c)) g.DrawString(s, f, b, x, y); }
+    static void StrC(Graphics g, string s, Font f, Color c, float cx, float y) { Str(g, s, f, c, cx - Wd(g, s, f) / 2, y); }
+    static void StrR(Graphics g, string s, Font f, Color c, float rx, float cy) { Str(g, s, f, c, rx - Wd(g, s, f), cy - f.Height / 2f); }
+    static void Title(Graphics g, string title, string sub) {
+        Str(g, title, fT, TextC, 20 * u, 12 * u);
+        if (sub != "") Str(g, sub, fS, DimC, 21 * u, 40 * u);
+    }
+    static void Message(Graphics g, int W, int H, string msg) { StrC(g, msg, fM, DimC, W / 2f, H / 2f - 10 * u); }
+    // the legend, right-aligned on one row: [colour, label, shape] (shape: b box, l line, d dashes, x cross, v triangle, o dot)
+    static void Legend(Graphics g, float right, float y, object[][] items) {
+        float x = right;
+        for (int i = items.Length - 1; i >= 0; i--) {
+            Color c = (Color)items[i][0]; string lbl = (string)items[i][1], sh = (string)items[i][2];
+            x -= Wd(g, lbl, fS); Str(g, lbl, fS, DimC, x, y); x -= 18 * u;
+            float cx = x + 6 * u, cy = y + fS.Height / 2f;
+            Mark(g, sh, c, cx, cy);
+            x -= 14 * u;
+        }
+    }
+    static void Mark(Graphics g, string sh, Color c, float cx, float cy) {
+        float r = 6 * u;
+        using (var b = new SolidBrush(c)) using (var p = new Pen(c, 2.5f * u)) {
+            if (sh == "b") { g.FillRectangle(b, cx - r, cy - r, 2 * r, 2 * r); using (var pd = new Pen(DimC, 1f)) g.DrawRectangle(pd, cx - r, cy - r, 2 * r, 2 * r); }
+            else if (sh == "l") g.DrawLine(p, cx - r, cy, cx + r, cy);
+            else if (sh == "d") { p.Width = 1.5f * u; p.DashStyle = DashStyle.Dot; g.DrawLine(p, cx, cy - r, cx, cy + r); }
+            else if (sh == "x") { p.Width = 2f * u; g.DrawLine(p, cx - r * .7f, cy - r * .7f, cx + r * .7f, cy + r * .7f); g.DrawLine(p, cx - r * .7f, cy + r * .7f, cx + r * .7f, cy - r * .7f); }
+            else if (sh == "v") g.FillPolygon(b, new[] { new PointF(cx - r, cy - r * .7f), new PointF(cx + r, cy - r * .7f), new PointF(cx, cy + r * .8f) });
+            else if (sh == "a") { p.Width = 1.5f * u; p.DashStyle = DashStyle.Dash; g.DrawLine(p, cx - r - 2 * u, cy, cx + r + 2 * u, cy); }
+            else if (sh == "o") g.FillEllipse(b, cx - r * .7f, cy - r * .7f, r * 1.4f, r * 1.4f);
+        }
+    }
+    // horizontal grid lines with their values on the left
+    static void YGrid(Graphics g, float x0, float x1, float top, float bot, double max, int rows, Func<double, string> fmt) {
+        using (var p = new Pen(GridC, 1f))
+        for (int i = 0; i <= rows; i++) {
+            float y = bot - (bot - top) * i / rows;
+            g.DrawLine(p, x0, y, x1, y);
+            StrR(g, fmt(max * i / rows), fS, DimC, x0 - 6 * u, y);
+        }
+    }
+    // bars across [x0, x1]: one per value, a label above each that fits; returns each bar's centre
+    static float[] Bars(Graphics g, float x0, float x1, float top, float bot, double[] v, double max, Color[] cols, string[] labels) {
+        int n = v.Length; float slot = (x1 - x0) / Math.Max(1, n), bw = Math.Max(1f, Math.Min(slot * 0.7f, 64 * u));
+        var cx = new float[n];
+        for (int i = 0; i < n; i++) {
+            cx[i] = x0 + slot * (i + 0.5f);
+            float h = (float)((bot - top) * Math.Min(1, v[i] / max));
+            using (var b = new SolidBrush(cols[i])) if (h > 0) g.FillRectangle(b, cx[i] - bw / 2, bot - h, bw, h);
+            if (labels != null && labels[i] != "" && Wd(g, labels[i], fS) <= slot - 2 * u) {
+                float lw = Wd(g, labels[i], fS), ly = bot - h - fS.Height - 1 * u;
+                using (var bb = new SolidBrush(Bg)) g.FillRectangle(bb, cx[i] - lw / 2, ly + 2 * u, lw, fS.Height - 3 * u);   // (an average line can't run through it)
+                StrC(g, labels[i], fS, TextC, cx[i], ly);
+            }
+        }
+        return cx;
+    }
+    // labels under bars, every k-th so they don't run into each other; a second dimmer row too
+    static void XLabels(Graphics g, float[] cx, float y, string[] top, string[] second) {
+        float lastR = -1e9f, last2 = -1e9f; string prev2 = null;
+        for (int i = 0; i < cx.Length; i++) {
+            float w = Wd(g, top[i], fS);
+            if (cx[i] - w / 2 > lastR + 6 * u) { StrC(g, top[i], fS, DimC, cx[i], y); lastR = cx[i] + w / 2; }
+            if (second != null && second[i] != "" && second[i] != prev2) {
+                float w2 = Wd(g, second[i], fS);
+                if (cx[i] - w2 / 2 > last2 + 6 * u) { StrC(g, second[i], fS, TextC, cx[i], y + fS.Height + 2 * u); last2 = cx[i] + w2 / 2; prev2 = second[i]; }
             }
         }
     }
-    # past runs, from the macro's history file (ended_utc,runtime_s,ascensions,rebirths,gap_s,gaps,"order")
-    $h = New-Object System.Text.StringBuilder
-    if ($hist -and (Test-Path -LiteralPath $hist)) {
-        foreach ($hl in [IO.File]::ReadAllLines($hist)) {
-            if ($hl -match '^(\d{14}),(\d+),(\d+),(\d+),(\d+),(\d+),"(.*)"$') {
-                $ord = ($Matches[7] -replace '[^A-Za-z0-9 :|''.+-]', '') -replace "'", "\u0027"
-                [void]$h.Append("[`"$($Matches[1])`",$($Matches[2]),$($Matches[3]),$($Matches[4]),$($Matches[5]),$($Matches[6]),`"$ord`"],")
+    static void AvgLine(Graphics g, float x0, float x1, float y) {
+        using (var p = new Pen(Color.FromArgb(200, TextC), 1.5f * u)) { p.DashStyle = DashStyle.Dash; g.DrawLine(p, x0, y, x1, y); }
+    }
+
+    public static string Draw(string kind, string png, int W, int H, double scale, string opt, string logDir, string curLog, string hist, bool running) {
+        u = (float)Math.Max(0.5, scale);
+        Load(logDir, curLog, running);
+        var dates = new List<string>();
+        foreach (var e in ev) if (e.K == 'P') { string d = e.T.ToString("yyyy-MM-dd", CI); if (dates.Count == 0 || dates[dates.Count - 1] != d) dates.Add(d); }
+        dates.Reverse();
+        using (var bmp = new Bitmap(W, H))
+        using (var g = Graphics.FromImage(bmp)) {
+            g.Clear(Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            fT = new Font("Segoe UI Semibold", 17f * u, GraphicsUnit.Pixel);
+            fM = new Font("Segoe UI Semibold", 13f * u, GraphicsUnit.Pixel);
+            fS = new Font("Segoe UI", 12f * u, GraphicsUnit.Pixel);
+            try {
+                if (kind == "asc") DrawAsc(g, W, H, opt);
+                else if (kind == "days") DrawDays(g, W, H, opt);
+                else if (kind == "rebirths") DrawRebirths(g, W, H, opt, hist);
+                else if (kind == "history") DrawHistory(g, W, H, opt);
+                else return "ERROR unknown graph '" + kind + "'";
+            } finally { fT.Dispose(); fM.Dispose(); fS.Dispose(); }
+            bmp.Save(png, ImageFormat.Png);
+        }
+        return "OK dates=" + string.Join(",", dates.ToArray());
+    }
+
+    // ---- time per ascension: each one from the ascension before it, when both were in
+    // the same run (across a stop the game kept going on its own, so that time says nothing)
+    static void DrawAsc(Graphics g, int W, int H, string opt) {
+        DateTime from = From(opt);
+        var t = new List<DateTime>(); var gap = new List<double>(); var reset = new List<int>();
+        Ev prev = null;
+        foreach (var e in ev) {
+            if (e.K != 'A') continue;
+            int r = RunOf(e.T);
+            if (prev != null && e.T >= from && r >= 0 && r == RunOf(prev.T)) {
+                t.Add(e.T); gap.Add((e.T - prev.T).TotalSeconds); reset.Add(Count('L', prev.T, e.T));
+            }
+            prev = e;
+        }
+        int n = t.Count;
+        if (n == 0) {
+            Title(g, "TIME PER ASCENSION", "");
+            Message(g, W, H, "No ascensions to time" + (from > DateTime.MinValue ? " in this range" : "") + " yet: it takes two in one run.");
+            return;
+        }
+        double sum = 0, mn = 1e18, mx = 0; int withReset = 0;
+        for (int i = 0; i < n; i++) { sum += gap[i]; mn = Math.Min(mn, gap[i]); mx = Math.Max(mx, gap[i]); if (reset[i] > 0) withReset++; }
+        double avg = sum / n;
+        Title(g, "TIME PER ASCENSION", n + " timed  ·  average " + Dur(avg) + "  ·  fastest " + Dur(mn) + "  ·  slowest " + Dur(mx)
+            + (withReset > 0 ? "  ·  " + withReset + " with a reset to day 1 in between" : "") + RangeNote(opt));
+        Legend(g, W - 24 * u, 66 * u, new[] { new object[] { PurpleC, "no reset in between", "b" }, new object[] { AmberC, "a reset to day 1 in between", "b" },
+            new object[] { TextC, "average " + Short(avg), "a" } });
+        float x0 = 70 * u, x1 = W - 24 * u, top = 100 * u, bot = H - 50 * u;
+        double stepMin = 180;
+        foreach (double s in new double[] { 5, 10, 15, 20, 30, 45, 60, 90, 120, 180 }) if (s * 4 >= mx / 60 * 1.1) { stepMin = s; break; }
+        double topMin = stepMin * 4;
+        YGrid(g, x0, x1, top, bot, topMin * 60, 4, s => Short(s));
+        var v = new double[n]; var cols = new Color[n]; var lbl = new string[n]; var l1 = new string[n]; var l2 = new string[n];
+        for (int i = 0; i < n; i++) {
+            v[i] = gap[i] / 60; cols[i] = reset[i] > 0 ? AmberC : PurpleC; lbl[i] = Short(gap[i]);
+            l1[i] = t[i].ToString("HH:mm", CI); l2[i] = t[i].ToString("MMM d", CI);
+        }
+        AvgLine(g, x0, x1, (float)(bot - (bot - top) * avg / 60 / topMin));     // (under the bars: their labels stay clear)
+        var cx = Bars(g, x0, x1, top, bot, v, topMin, cols, lbl);
+        XLabels(g, cx, bot + 4 * u, l1, l2);
+    }
+
+    // ---- the in-game day through one date
+    static void DrawDays(Graphics g, int W, int H, string opt) {
+        DateTime d0;
+        if (!DateTime.TryParseExact(opt, "yyyy-MM-dd", CI, DateTimeStyles.None, out d0)) {
+            d0 = DateTime.MinValue;
+            foreach (var e in ev) if (e.K == 'P') d0 = e.T.Date;
+        }
+        DateTime d1 = d0.AddDays(1);
+        var P = new List<Ev>();
+        foreach (var e in ev) if (e.K == 'P' && e.T >= d0 && e.T < d1) P.Add(e);
+        if (P.Count == 0) {
+            Title(g, "DAY PROGRESS", "");
+            Message(g, W, H, d0 == DateTime.MinValue ? "No day readings in the logs yet." : "No day readings on " + d0.ToString("ddd d MMM", CI) + ".");
+            return;
+        }
+        // not drawn: misreads put right by the next look (11:56 "Day 7" for 70), and the
+        // low day that started a restart (it's marked as the reset instead)
+        var keep = new List<Ev>();
+        for (int i = 0; i < P.Count; i++) {
+            Ev e = P[i];
+            if (i > 0 && i + 1 < P.Count && (P[i + 1].T - e.T).TotalSeconds <= 20 && P[i + 1].N == P[i - 1].N && e.N != P[i - 1].N) continue;
+            bool low = false;
+            foreach (var l in ev) if (l.K == 'L' && l.T >= e.T && (l.T - e.T).TotalSeconds <= 60 && l.N == e.N) { low = true; break; }
+            if (!low) keep.Add(e);
+        }
+        if (keep.Count == 0) keep.Add(P[P.Count - 1]);
+        // the time shown: while the macro ran that date
+        DateTime xs = keep[0].T, xe = keep[keep.Count - 1].T;
+        foreach (var r in runs) {
+            if (r[1] <= d0 || r[0] >= d1 || RunSeconds(r[0], r[1]) < 1) continue;
+            DateTime a = r[0] < d0 ? d0 : r[0], b = r[1] > d1 ? d1 : r[1];
+            bool any = false; foreach (var e in keep) if (e.T >= a && e.T <= b) { any = true; break; }
+            if (!any) continue;                     // (a run with no readings: the macro before day reading came in)
+            if (a < xs) xs = a; if (b > xe) xe = b;
+        }
+        if ((xe - xs).TotalMinutes < 10) xe = xs.AddMinutes(10);
+        double span = (xe - xs).TotalSeconds;
+        int lo = int.MaxValue, hi = int.MinValue, resets = 0, deaths = 0, rejoins = 0, ascs = 0;
+        foreach (var e in keep) { lo = Math.Min(lo, e.N); hi = Math.Max(hi, e.N); }
+        foreach (var e in ev) {
+            if (e.T < xs || e.T > xe) continue;
+            if (e.K == 'L') resets++; else if (e.K == 'J') rejoins++; else if (e.K == 'A') ascs++;
+            else if (e.K == 'D') { deaths++; lo = Math.Min(lo, e.N); hi = Math.Max(hi, e.N); }
+        }
+        Title(g, "DAY PROGRESS  ·  " + d0.ToString("ddd d MMM", CI), "Highest day " + hi + "  ·  " + resets + " reset" + (resets == 1 ? "" : "s") + " to day 1  ·  "
+            + deaths + " death" + (deaths == 1 ? "" : "s") + " logged  ·  " + ascs + " ascension" + (ascs == 1 ? "" : "s") + "  ·  " + rejoins + " rejoin" + (rejoins == 1 ? "" : "s"));
+        Legend(g, W - 24 * u, 66 * u, new[] { new object[] { DayC, "day", "b" }, new object[] { NightC, "night", "b" }, new object[] { EclipseC, "eclipse", "b" },
+            new object[] { TextC, "in-game day", "l" }, new object[] { AmberC, "reset to day 1", "v" }, new object[] { RedC, "died", "x" },
+            new object[] { BlueC, "rejoin", "o" }, new object[] { PurpleC, "ascension", "d" } });
+        float x0 = 64 * u, x1 = W - 24 * u, top = 100 * u, bot = H - 34 * u;
+        double step = Pick(Math.Max(1, hi - lo + 2), 7, new double[] { 1, 2, 5, 10, 20, 25, 50, 100 });
+        double ylo = Math.Floor((lo - 1) / step) * step, yhi = Math.Ceiling((hi + 1) / step) * step;
+        if (ylo < 0) ylo = 0;
+        Func<DateTime, float> X = tt => (float)(x0 + (x1 - x0) * (tt - xs).TotalSeconds / span);
+        Func<double, float> Y = nn => (float)(bot - (bot - top) * (nn - ylo) / (yhi - ylo));
+        // where each reading's stretch ends: the next reading, a reset, or the run's end
+        Func<int, DateTime> EndOf = i => {
+            DateTime a = keep[i].T, b = i + 1 < keep.Count ? keep[i + 1].T : xe;
+            foreach (var e in ev) if (e.K == 'L' && e.T > a && e.T < b) { b = e.T; break; }
+            int r = RunOf(a);
+            if (r >= 0 && runs[r][1] < b) b = runs[r][1];
+            return b > xe ? xe : b;
+        };
+        // bands: day / night / eclipse
+        g.SmoothingMode = SmoothingMode.None;
+        for (int i = 0; i < keep.Count; i++) {
+            float a = X(keep[i].T < xs ? xs : keep[i].T), b = X(EndOf(i));
+            if (b <= a) continue;
+            using (var br = new SolidBrush(keep[i].P == 'D' ? DayC : keep[i].P == 'E' ? EclipseC : NightC)) g.FillRectangle(br, a, top, b - a, bot - top);
+        }
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var p = new Pen(GridC, 1f))
+        for (double n = ylo; n <= yhi + 1e-9; n += step) g.DrawLine(p, x0, Y(n), x1, Y(n));
+        for (double n = ylo; n <= yhi + 1e-9; n += step) StrR(g, n.ToString("0", CI), fS, DimC, x0 - 6 * u, Y(n));
+        // the time axis
+        double tick = Pick(span / 60, 10, new double[] { 5, 10, 15, 30, 60, 120, 180, 240 }) * 60;
+        DateTime t0 = xs.Date.AddSeconds(Math.Ceiling((xs - xs.Date).TotalSeconds / tick) * tick);
+        using (var p = new Pen(GridC, 1f))
+        for (DateTime tt = t0; tt <= xe; tt = tt.AddSeconds(tick)) {
+            float x = X(tt);
+            g.DrawLine(p, x, bot, x, bot + 5 * u);
+            StrC(g, tt.ToString("HH:mm", CI), fS, DimC, x, bot + 8 * u);
+        }
+        // ascensions: dotted lines, their count on top
+        float lastA = -1e9f;
+        using (var p = new Pen(Color.FromArgb(210, PurpleC), 1.5f * u)) {
+            p.DashStyle = DashStyle.Dot;
+            foreach (var e in ev) {
+                if (e.K != 'A' || e.T < xs || e.T > xe) continue;
+                float x = X(e.T);
+                g.DrawLine(p, x, top, x, bot);
+                string s = "A" + e.N;
+                if (x - Wd(g, s, fS) / 2 > lastA + 4 * u) { StrC(g, s, fS, PurpleC, x, top - fS.Height - 1 * u); lastA = x + Wd(g, s, fS) / 2; }
             }
         }
+        // the day, a step line (broken at resets and where the macro wasn't running)
+        using (var p = new Pen(TextC, 2.5f * u)) {
+            p.LineJoin = LineJoin.Round;
+            for (int i = 0; i < keep.Count; i++) {
+                DateTime a = keep[i].T < xs ? xs : keep[i].T, b = EndOf(i);
+                float y = Y(keep[i].N);
+                g.DrawLine(p, X(a), y, X(b), y);
+                if (i + 1 < keep.Count && b == keep[i + 1].T) g.DrawLine(p, X(b), y, X(b), Y(keep[i + 1].N));
+            }
+        }
+        // resets, deaths, rejoins
+        foreach (var e in ev) {
+            if (e.T < xs || e.T > xe) continue;
+            float x = X(e.T);
+            if (e.K == 'L') {
+                using (var p = new Pen(Color.FromArgb(170, AmberC), 1.5f * u)) { p.DashStyle = DashStyle.Dash; g.DrawLine(p, x, top, x, bot); }
+                Mark(g, "v", AmberC, x, bot - 8 * u);
+            } else if (e.K == 'D') Mark(g, "x", RedC, x, Y(e.N));
+            else if (e.K == 'J') Mark(g, "o", BlueC, x, bot - 8 * u);
+        }
     }
-    $json = "const D={end:$end,start:`"$($start -replace '[^0-9T:-]', '')`",r:[$($r.ToString().TrimEnd(','))],a:[$($a.ToString().TrimEnd(','))],d:[$($d.ToString().TrimEnd(','))],h:[$($h.ToString().TrimEnd(','))]};"
-    [IO.File]::WriteAllText($html, $script:chartHtml.Replace('/*DATA*/', $json), (New-Object System.Text.UTF8Encoding $false))
-}
 
-$script:chartHtml = @'
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Unsungfield run</title>
-<style>
-:root{--bg:#2b2d31;--panel:#313338;--panel2:#26282c;--grid:#3f4147;--text:#dbdee1;--dim:#949ba4;--purple:#b57bff;
-  --day:#4a4630;--night:#1a1c2a;--blitz:#4a1e28;--eclipse:#4a2a5e;--tipbg:#111214;--bar:#57f287}
-:root[data-theme=light]{--bg:#f2f3f5;--panel:#ffffff;--panel2:#e9eaee;--grid:#d4d7dc;--text:#1e1f22;--dim:#5c6068;--purple:#7a3fe0;
-  --day:#f3e8bd;--night:#d8dcef;--blitz:#f4cad2;--eclipse:#e4d0f3;--tipbg:#ffffff}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
-main{max-width:1280px;margin:0 auto;padding:16px}
-h1{font-size:20px;margin:0 0 2px}
-.sub{color:var(--dim);margin:0 0 14px}
-.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:14px}
-.stat{background:var(--panel);border-radius:8px;padding:8px 12px}
-.stat b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
-.stat span{color:var(--dim);font-size:12px}
-details.adjust{background:var(--panel);border-radius:8px;padding:8px 12px;margin-bottom:12px;position:sticky;top:0;z-index:5;box-shadow:0 2px 10px #0004}
-details.adjust summary{cursor:pointer;font-weight:600;color:var(--dim);font-size:12px;letter-spacing:.05em}
-.row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:8px 0 2px;color:var(--dim);font-size:13px}
-.row b{color:var(--text);font-weight:600;min-width:62px;font-size:12px}
-.row label{display:flex;gap:6px;align-items:center;cursor:pointer}
-select,button,input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--grid);border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
-input[type=number]{width:74px;cursor:text}
-input[type=color]{width:34px;height:24px;border:1px solid var(--grid);border-radius:4px;background:none;padding:0;cursor:pointer}
-input[type=range]{width:110px}
-button:hover,select:hover{border-color:var(--dim)}
-.legend{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--dim);font-size:12px;margin-bottom:8px}
-.sw{display:inline-block;width:12px;height:12px;border:1px solid var(--dim);vertical-align:-2px;margin-right:5px}
-.card{background:var(--panel);border-radius:8px;padding:10px 8px 6px;margin-bottom:12px}
-.card h2{font-size:12px;letter-spacing:.05em;color:var(--dim);margin:0 6px 6px;font-weight:600}
-.card h2 small{font-weight:400;letter-spacing:0}
-svg{display:block;width:100%;touch-action:none;user-select:none;-webkit-user-select:none}
-svg text{font:12px "Segoe UI",system-ui,sans-serif}
-.tip{position:fixed;pointer-events:none;background:var(--tipbg);border:1px solid var(--grid);border-radius:6px;padding:7px 9px;
-  font-size:12px;display:none;z-index:9;white-space:nowrap;box-shadow:0 4px 14px #0006}
-.tip b{color:var(--bar)}
-.wrap{overflow-x:auto}
-table{border-collapse:collapse;width:100%}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid)}
-th{color:var(--dim);font-weight:600;font-size:12px;white-space:nowrap}
-th.sort{cursor:pointer}th.sort:hover{color:var(--text)}
-td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
-tr.click{cursor:pointer}tr.click:hover td{background:var(--panel2)}
-tr.out td{opacity:.45}
-td.order{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
-.rate{display:flex;align-items:center;gap:8px;justify-content:flex-end}
-.rate i{display:inline-block;height:8px;background:var(--bar);border-radius:4px;opacity:.75}
-.hint{color:var(--dim);font-size:12px}
-@media (max-width:640px){main{padding:10px}.hide-s{display:none}}
-</style></head><body><main>
-<h1>Unsungfield run</h1><p class="sub" id="sub"></p>
-<div class="stats" id="stats"></div>
-<details class="adjust" open><summary>ADJUST</summary>
-  <div class="row"><b>Range</b>
-    <label><select data-k="range"><option value="all">Whole run</option><option value="15">Last 15 min</option><option value="30">Last 30 min</option><option value="60">Last hour</option><option value="180">Last 3 hours</option></select></label>
-    <button id="left" title="Back (left arrow)">&#9664;</button><button id="right" title="Forward (right arrow)">&#9654;</button>
-    <button id="zin" title="Zoom in (+)">Zoom in</button><button id="zout" title="Zoom out (-)">Zoom out</button>
-    <button id="reset" title="The whole run (0)">Whole run</button>
-    <span class="hint hide-s">Drag across a chart to zoom to it, or use the mouse wheel over it.</span>
-  </div>
-  <div class="row"><b>Chart</b>
-    <label>Show <select data-k="metric"><option value="min">Rebirths / min</option><option value="hour">Rebirths / hour</option><option value="total">Rebirths earned (total)</option></select></label>
-    <label>As <select data-k="style"><option value="bars">Bars</option><option value="line">Line</option><option value="both">Bars + line</option></select></label>
-    <label>Bar width <select id="bucket" data-k="bucket"></select></label>
-    <label>Smoothing <select data-k="smooth"><option value="0">Off</option><option value="3">3 bars</option><option value="5">5 bars</option><option value="9">9 bars</option><option value="15">15 bars</option></select></label>
-    <label>Top of the scale <input type="number" min="0" step="any" data-k="ymax" placeholder="auto"></label>
-  </div>
-  <div class="row"><b>Layers</b>
-    <label><input type="checkbox" data-k="bands"> Day / night bands</label>
-    <label><input type="checkbox" data-k="labels"> Night names</label>
-    <label><input type="checkbox" data-k="days"> Day numbers</label>
-    <label><input type="checkbox" data-k="asc"> Ascensions</label>
-    <label><input type="checkbox" data-k="avg"> Average line</label>
-    <label><input type="checkbox" data-k="grid"> Grid</label>
-  </div>
-  <div class="row"><b>Look</b>
-    <label>Time as <select data-k="axis"><option value="clock">Clock time</option><option value="since">Time since the start</option></select></label>
-    <label>Chart height <input type="range" min="160" max="640" step="20" data-k="h1"></label>
-    <label>Ascension chart <input type="range" min="80" max="360" step="10" data-k="h2"></label>
-    <label>Bar colour <input type="color" data-k="color"></label>
-    <label>Theme <select data-k="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
-    <button id="csv">Save the bars as CSV</button>
-    <button id="defaults">Reset these settings</button>
-  </div>
-</details>
-<div class="legend" id="legend"></div>
-<div class="card"><h2 id="h1t">REBIRTHS PER MINUTE</h2><svg id="c1"></svg></div>
-<div class="card"><h2>ASCENSIONS THIS RUN</h2><svg id="c2"></svg></div>
-<div class="card"><h2>BY PHASE <small id="phaseNote"></small></h2><div class="wrap"><table id="tbl"></table></div></div>
-<div class="card"><h2>EACH ASCENSION <small>(click one to zoom to it)</small></h2><div class="wrap"><table id="asclist"></table></div></div>
-<div class="card"><h2>PAST RUNS <small>(from the macro's history; click a heading to sort)</small></h2><div class="wrap"><table id="hist"></table></div></div>
-<p class="hint" id="made"></p>
-</main><div class="tip" id="tip"></div>
-<script>
-/*DATA*/
-const NS = "http://www.w3.org/2000/svg", $ = id => document.getElementById(id);
-const R = D.r, A = D.a, P = D.d, HIST = D.h || [], END = Math.max(D.end, 1);
-const START = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(D.start) ? new Date(D.start) : null;
-
-// ---- settings (remembered in this browser)
-const DEF = { range: "all", metric: "min", style: "bars", bucket: "0", smooth: "0", ymax: "", bands: true, labels: true, days: true,
-  asc: true, avg: true, grid: true, axis: "clock", h1: 300, h2: 130, color: "#57f287", theme: "dark" };
-let S = Object.assign({}, DEF);
-try { Object.assign(S, JSON.parse(localStorage.getItem("ufChart") || "{}")); } catch (_) {}
-const save = () => { try { localStorage.setItem("ufChart", JSON.stringify(S)); } catch (_) {} };
-
-// ---- numbers
-function at(t) {                       // rebirths earned by second t: straight lines between readings
-  if (!R.length) return 0;
-  const n = R.length;
-  if (t <= R[0][0]) return R[0][1];
-  if (t >= R[n - 1][0]) return R[n - 1][1];
-  let lo = 0, hi = n - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (R[m][0] <= t) lo = m; else hi = m; }
-  const s = R[hi][0] - R[lo][0];
-  return s <= 0 ? R[hi][1] : R[lo][1] + (R[hi][1] - R[lo][1]) * (t - R[lo][0]) / s;
-}
-const pad = v => String(v).padStart(2, "0");
-function dur(sec) {
-  sec = Math.max(0, Math.round(sec));
-  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
-  return h ? h + "h " + pad(m) + "m" : m + "m " + pad(s) + "s";
-}
-function clockOf(sec) { const d = new Date(START.getTime() + sec * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
-const tick = sec => S.axis === "clock" && START ? clockOf(sec) : dur(sec).replace(/ 00s$/, "m").replace(/m 00m$/, "m");
-const when = sec => START ? clockOf(sec) + "  \u00b7  " + dur(sec) + " in" : dur(sec) + " in";
-const num = v => v >= 100 ? Math.round(v).toLocaleString() : v >= 10 ? v.toFixed(1) : String(Math.round(v * 100) / 100);
-
-// ---- phases: stretches (merged across day changes) and where each day starts
-const segs = [], dayMarks = [];
-for (let i = 0; i < P.length; i++) {
-  const s = Math.max(0, P[i][0]), e = Math.min(END, i + 1 < P.length ? P[i + 1][0] : END);
-  if (P[i][2] !== "" && (!dayMarks.length || dayMarks[dayMarks.length - 1][1] !== P[i][2])) dayMarks.push([s, P[i][2]]);
-  if (e <= s || P[i][1] === "?") continue;
-  const kind = P[i][1] === "D" ? "Day" : P[i][1] === "E" ? "Eclipse" : (P[i][3] || "Night");
-  const last = segs[segs.length - 1];
-  if (last && last.kind === kind && Math.abs(last.e - s) < 1) last.e = e;
-  else segs.push({ s, e, code: P[i][1], kind });
-}
-const segAt = t => segs.find(g => t >= g.s && t < g.e) || null;
-function dayAt(t) { let d = null; for (const m of dayMarks) { if (m[0] <= t) d = m[1]; else break; } return d; }
-const ascAt = t => { let n = 0; for (const p of A) if (p[0] <= t) n = p[1]; return n; };
-const bandColor = g => g.code === "D" ? "var(--day)" : g.code === "E" ? "var(--eclipse)" : g.kind === "Blitzkrieg" ? "var(--blitz)" : "var(--night)";
-const kindLabel = g => g.code === "D" ? "Day (no spawns)" : g.code === "E" ? "Eclipse" : g.kind === "Night" || /night$/i.test(g.kind) ? g.kind : g.kind + " night";
-
-// ---- header
-const mins = END / 60, rebs = at(END), ascs = A.length ? A[A.length - 1][1] : 0;
-$("sub").textContent = (START ? "Started " + START.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + "  \u00b7  " : "") + dur(END) + " of running";
-$("made").textContent = "Made " + new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + " from the macro's data. Open it again from the macro for newer numbers.";
-const blitz = segs.filter(g => g.kind === "Blitzkrieg").reduce((s, g) => s + g.e - g.s, 0);
-const last15 = END >= 1200 ? (at(END) - at(END - 900)) / 15 : null;
-const stats = [["Rebirths / min", num(rebs / mins)], ["Last 15 min", last15 === null ? "-" : num(last15) + "/min"], ["Rebirths / hour", num(rebs / mins * 60)],
-  ["Rebirths earned", "+" + Math.round(rebs).toLocaleString()], ["Ascensions", "+" + ascs], ["Time per ascension", ascs ? dur(END / ascs) : "-"],
-  ["Time in Blitzkrieg", segs.length ? Math.round(100 * blitz / END) + "%" : "-"]];
-$("stats").innerHTML = stats.map(s => "<div class=stat><b>" + s[1] + "</b><span>" + s[0] + "</span></div>").join("");
-function legend() {
-  $("legend").innerHTML = (segs.length && S.bands ? [["var(--day)", "Day (no spawns)"], ["var(--night)", "Night"], ["var(--blitz)", "Blitzkrieg night"], ["var(--eclipse)", "Eclipse"]]
-    .map(l => "<span><i class=sw style='background:" + l[0] + "'></i>" + l[1] + "</span>").join("") : "")
-    + "<span><i class=sw style='background:var(--bar);border-color:var(--bar)'></i>" + metricName() + "</span>"
-    + (S.asc ? "<span><i class=sw style='background:var(--purple);border-color:var(--purple)'></i>Ascension</span>" : "");
-}
-const metricName = () => S.metric === "hour" ? "Rebirths / hour" : S.metric === "total" ? "Rebirths earned" : "Rebirths / min";
-
-// ---- the view (what part of the run is shown)
-let view = [0, END];
-function rangeView() { const n = { "15": 900, "30": 1800, "60": 3600, "180": 10800 }[S.range]; view = n ? [Math.max(0, END - n), END] : [0, END]; }
-function setView(a, b) {
-  let span = Math.max(60, Math.min(END, b - a));
-  a = Math.max(0, Math.min(a, END - span)); view = [a, a + span]; render();
-}
-const pan = f => { const span = view[1] - view[0]; setView(view[0] + span * f, view[1] + span * f); };
-const zoom = (f, c) => { const span = view[1] - view[0], m = c === undefined ? (view[0] + view[1]) / 2 : c, n = span * f; setView(m - (m - view[0]) * n / span, m + (view[1] - m) * n / span); };
-
-function bucketChoices(span) {
-  const m = span / 60, c = [1, 2, 5, 10, 15, 30, 60, 120].filter(b => m / b <= 400 && (m / b >= 3 || b === 1));
-  return c.length ? c : [1];
-}
-function bucketMin() {
-  const span = view[1] - view[0], c = bucketChoices(span), want = +S.bucket;
-  const auto = c.find(b => span / 60 / b <= 80) || c[c.length - 1];
-  const sel = $("bucket");
-  sel.innerHTML = "<option value=0>Auto (" + lbl(auto) + ")</option>" + c.map(b => "<option value=" + b + ">" + lbl(b) + "</option>").join("");
-  sel.value = c.includes(want) ? String(want) : "0";
-  return c.includes(want) ? want : auto;
-}
-const lbl = b => b < 60 ? b + " min" : b / 60 + " h";
-
-// ---- drawing
-const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
-function niceTop(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (k * p >= v) return k * p; return 10 * p; }
-function tickStep(spanMin) { for (const s of [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720]) if (spanMin / s <= 8) return s; return 1440; }
-
-let geo = null, bars = [];
-function render() {
-  document.documentElement.dataset.theme = S.theme;
-  document.documentElement.style.setProperty("--bar", S.color);
-  legend();
-  $("h1t").textContent = metricName().toUpperCase();
-  const W = Math.max(320, $("c1").clientWidth), L = 54, Rm = 10, x0 = L, x1 = W - Rm;
-  const [v0, v1] = view, X = t => x0 + (x1 - x0) * (t - v0) / (v1 - v0);
-  const bs = bucketMin() * 60, showBands = S.bands && segs.length, total = S.metric === "total", k = S.metric === "hour" ? 60 : 1;
-  bars = [];
-  for (let s = Math.floor(v0 / bs) * bs; s < v1; s += bs) {
-    const e = Math.min(END, s + bs);
-    if (e <= s) break;
-    const rate = Math.max(0, (at(e) - at(s)) / ((e - s) / 60));
-    bars.push({ s, e, rate, v: total ? at(e) : rate * k });
-  }
-  // smoothing: a moving average over n bars (the line; the bars too when drawn as a line only)
-  const n = +S.smooth, sm = bars.map((b, i) => {
-    if (!n || total) return b.v;
-    let sum = 0, c = 0;
-    for (let j = Math.max(0, i - (n >> 1)); j <= Math.min(bars.length - 1, i + (n >> 1)); j++) { sum += bars[j].v; c++; }
-    return sum / c;
-  });
-  const avg = (at(v1) - at(v0)) / ((v1 - v0) / 60) * k;
-  const ymax = parseFloat(S.ymax);
-  const top = ymax > 0 ? ymax : niceTop(Math.max(total ? 0 : avg, ...bars.map(b => b.v), 1) * 1.08);
-  geo = { X, x0, x1, v0, v1 };
-
-  // chart 1
-  const H1 = +S.h1, t1 = 30, b1 = H1 - 22, c1 = $("c1");
-  c1.innerHTML = ""; c1.setAttribute("viewBox", "0 0 " + W + " " + H1); c1.setAttribute("height", H1);
-  const Y = v => Math.max(t1, b1 - (b1 - t1) * v / top);
-  drawBands(c1, X, t1, b1, showBands);
-  for (let i = 0; i <= 4; i++) {
-    const y = b1 - (b1 - t1) * i / 4;
-    if (S.grid || i === 0) el("line", { x1: x0, x2: x1, y1: y, y2: y, stroke: "var(--grid)" }, c1);
-    el("text", { x: x0 - 6, y: y + 4, "text-anchor": "end", fill: "var(--dim)" }, c1).textContent = num(top * i / 4);
-  }
-  const drawBars = !total && S.style !== "line", drawLine = total || S.style !== "bars";
-  if (drawBars) for (let i = 0; i < bars.length; i++) {
-    const b = bars[i], v = S.style === "bars" ? sm[i] : b.v;
-    const bx0 = Math.max(x0, X(b.s)), bx1 = Math.min(x1, X(b.e)), gap = bx1 - bx0 > 6 ? 1 : 0, w = Math.max(1, bx1 - bx0 - 2 * gap);
-    el("rect", { x: bx0 + gap, y: Y(v), width: w, height: Math.max(0, b1 - Y(v)), fill: "var(--bar)", opacity: S.style === "both" ? .45 : showBands ? .8 : .95 }, c1);
-  }
-  if (drawLine && bars.length) {
-    let d = "";
-    bars.forEach((b, i) => { d += (i ? " L" : "M") + X((b.s + b.e) / 2).toFixed(1) + " " + Y(sm[i]).toFixed(1); });
-    el("path", { d, fill: "none", stroke: "var(--bar)", "stroke-width": 2.5, "stroke-linejoin": "round" }, c1);
-  }
-  if (S.avg && !total) {
-    const ya = Y(avg);
-    el("line", { x1: x0, x2: x1, y1: ya, y2: ya, stroke: "var(--text)", "stroke-dasharray": "5 4", opacity: .8 }, c1);
-    const al = "average " + num(avg) + (k === 60 ? "/h" : "/min") + (v0 > 0 || v1 < END ? " (shown)" : ""), aw = al.length * 6.6 + 10;
-    el("rect", { x: x1 - aw, y: ya - 9, width: aw, height: 18, rx: 4, fill: "var(--tipbg)", opacity: .85 }, c1);
-    el("text", { x: x1 - 5, y: ya + 4, "text-anchor": "end", fill: "var(--text)" }, c1).textContent = al;
-  }
-  if (S.asc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("line", { x1: X(p[0]), x2: X(p[0]), y1: t1, y2: b1, stroke: "var(--purple)", "stroke-dasharray": "2 3" }, c1);
-  axis(c1, X, b1, v0, v1);
-
-  // chart 2: ascensions so far
-  const H2 = +S.h2, t2 = 14, b2 = H2 - 22, c2 = $("c2");
-  c2.innerHTML = ""; c2.setAttribute("viewBox", "0 0 " + W + " " + H2); c2.setAttribute("height", H2);
-  drawBands(c2, X, t2, b2, showBands, true);
-  const top2 = Math.max(1, ascs), Y2 = v => b2 - (b2 - t2) * v / top2;
-  for (const v of [0, top2]) {
-    el("line", { x1: x0, x2: x1, y1: Y2(v), y2: Y2(v), stroke: "var(--grid)" }, c2);
-    el("text", { x: x0 - 6, y: Y2(v) + 4, "text-anchor": "end", fill: "var(--dim)" }, c2).textContent = v;
-  }
-  let d = "M" + x0 + " " + Y2(ascAt(v0));
-  for (const p of A) if (p[0] > v0 && p[0] < v1) d += " H" + X(p[0]) + " V" + Y2(p[1]);
-  d += " H" + x1;
-  el("path", { d, fill: "none", stroke: "var(--purple)", "stroke-width": 2.5 }, c2);
-  if (S.asc) for (const p of A) if (p[0] >= v0 && p[0] <= v1) el("circle", { cx: X(p[0]), cy: Y2(p[1]), r: 4, fill: "var(--purple)" }, c2);
-  if (!A.length) el("text", { x: x0 + 8, y: b2 - 8, fill: "var(--dim)" }, c2).textContent = "no ascensions yet";
-  axis(c2, X, b2, v0, v1);
-  for (const c of [c1, c2]) {
-    const bot = c === c1 ? b1 : b2;
-    c._cross = el("line", { y1: 0, y2: bot, stroke: "var(--text)", opacity: 0 }, c);
-    c._sel = el("rect", { y: 0, height: bot, fill: "var(--text)", opacity: 0 }, c);
-  }
-  phaseTable(); ascTable();
-}
-
-function drawBands(svg, X, top, bottom, show, small) {
-  if (show) for (const g of segs) {
-    if (g.e <= geo.v0 || g.s >= geo.v1) continue;
-    const bx0 = Math.max(geo.x0, X(g.s)), bx1 = Math.min(geo.x1, X(g.e));
-    el("rect", { x: bx0, y: small ? top : 0, width: Math.max(0, bx1 - bx0), height: bottom - (small ? top : 0) }, svg).style.fill = bandColor(g);
-    if (!small && S.labels && g.code !== "D" && bx1 - bx0 > 26) {
-      const t = el("text", { x: bx0 + 4, y: 26, fill: g.kind === "Blitzkrieg" ? "var(--text)" : "var(--dim)" }, svg);
-      t.textContent = bx1 - bx0 > g.kind.length * 7 + 8 ? g.kind : g.kind.slice(0, 3);
+    // ---- rebirths: per day, and per hour of each run (the macro's history of ended runs)
+    static void DrawRebirths(Graphics g, int W, int H, string opt, string hist) {
+        DateTime from = From(opt);
+        var end = new List<DateTime>(); var rt = new List<double>(); var reb = new List<double>();
+        if (File.Exists(hist)) {
+            var re = new Regex(@"^(\d{14}),(\d+),(\d+),(\d+),");
+            foreach (string line in File.ReadAllLines(hist)) {
+                Match m = re.Match(line.TrimStart('\uFEFF'));
+                DateTime t;
+                if (!m.Success || !DateTime.TryParseExact(m.Groups[1].Value, "yyyyMMddHHmmss", CI, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out t)) continue;
+                t = t.ToLocalTime();
+                if (t < from) continue;
+                end.Add(t); rt.Add(double.Parse(m.Groups[2].Value, CI)); reb.Add(double.Parse(m.Groups[4].Value, CI));
+            }
+        }
+        if (end.Count == 0) {
+            Title(g, "REBIRTHS", "");
+            Message(g, W, H, "No finished runs" + (from > DateTime.MinValue ? " in this range" : "") + " yet: a run is added when it's stopped.");
+            return;
+        }
+        double tr = 0, tt = 0; foreach (double v in reb) tr += v; foreach (double v in rt) tt += v;
+        Title(g, "REBIRTHS", end.Count + " finished run" + (end.Count == 1 ? "" : "s") + "  ·  +" + tr.ToString("#,0", CI) + " rebirths in " + Dur(tt)
+            + "  ·  " + Num(tr / Math.Max(1, tt) * 3600) + " per hour" + RangeNote(opt) + "  (the run going now is added when it stops)");
+        float x0 = 70 * u, x1 = W - 24 * u, top1 = 100 * u, bot2 = H - 50 * u;
+        float bot1 = top1 + (bot2 - top1 - 60 * u) * 0.45f, top2 = bot1 + 60 * u;
+        // per day (by the day each run ended)
+        var days = new List<DateTime>(); var per = new List<double>();
+        for (DateTime d = end[0].Date; d <= end[end.Count - 1].Date; d = d.AddDays(1)) { days.Add(d); per.Add(0); }
+        for (int i = 0; i < end.Count; i++) per[(int)(end[i].Date - days[0]).TotalDays] += reb[i];
+        double mx1 = 0; foreach (double v in per) mx1 = Math.Max(mx1, v);
+        double top1v = Step(mx1 * 1.15, 3, true) * 3;
+        Str(g, "REBIRTHS EACH DAY  (by the day the run ended)", fM, DimC, x0 - 4 * u, top1 - 26 * u);
+        YGrid(g, x0, x1, top1, bot1, top1v, 3, v => Num(v));
+        var c1 = new Color[days.Count]; var l1 = new string[days.Count]; var x1l = new string[days.Count];
+        for (int i = 0; i < days.Count; i++) { c1[i] = GreenC; l1[i] = per[i] > 0 ? per[i].ToString("#,0", CI) : ""; x1l[i] = days[i].ToString("ddd d MMM", CI); }
+        var cx1 = Bars(g, x0, x1, top1, bot1, per.ToArray(), top1v, c1, l1);
+        XLabels(g, cx1, bot1 + 4 * u, x1l, null);
+        // per run (10 minutes or more: shorter ones swing too much to say anything)
+        var rx = new List<double>(); var rl = new List<string>(); var r1 = new List<string>(); var r2 = new List<string>();
+        for (int i = 0; i < end.Count; i++) {
+            if (rt[i] < 600) continue;
+            double v = reb[i] / rt[i] * 3600;
+            rx.Add(v); rl.Add(Num(v)); r1.Add(Short(rt[i])); r2.Add(end[i].ToString("MMM d", CI));
+        }
+        Str(g, "REBIRTHS PER HOUR, EACH RUN  (runs of 10 minutes or more; under each: how long it ran)", fM, DimC, x0 - 4 * u, top2 - 26 * u);
+        if (rx.Count == 0) { StrC(g, "no runs of 10 minutes or more", fS, DimC, (x0 + x1) / 2, (top2 + bot2) / 2); return; }
+        double mx2 = 0, s2 = 0; foreach (double v in rx) { mx2 = Math.Max(mx2, v); s2 += v; }
+        double top2v = Step(mx2 * 1.15, 3, true) * 3;
+        YGrid(g, x0, x1, top2, bot2, top2v, 3, v => Num(v));
+        var c2 = new Color[rx.Count]; for (int i = 0; i < c2.Length; i++) c2[i] = C(0x4CC77A);     // (opaque: the average line goes under)
+        AvgLine(g, x0, x1, (float)(bot2 - (bot2 - top2) * (tr / Math.Max(1, tt) * 3600) / top2v));
+        var cx2 = Bars(g, x0, x1, top2, bot2, rx.ToArray(), top2v, c2, rl.ToArray());
+        XLabels(g, cx2, bot2 + 4 * u, r1.ToArray(), r2.ToArray());
+        Legend(g, x1, top2 - 24 * u, new[] { new object[] { TextC, "overall " + Num(tr / Math.Max(1, tt) * 3600) + "/h", "a" } });
     }
-  }
-  if (!small && S.days) {
-    let lastX = -1e9;
-    for (const m of dayMarks) {
-      if (m[0] < geo.v0 || m[0] > geo.v1) continue;
-      const x = X(m[0]);
-      if (x - lastX < 34 || x > geo.x1 - 24) continue;
-      el("text", { x: x + 3, y: 12, fill: "var(--dim)" }, svg).textContent = "Day " + m[1];
-      lastX = x + 18;
+
+    // ---- per day, from the logs: ascensions, hours run, and what went wrong
+    static void DrawHistory(Graphics g, int W, int H, string opt) {
+        DateTime from = From(opt);
+        DateTime first = DateTime.MaxValue, lastD = DateTime.MinValue;
+        foreach (var r in runs) { if (r[1] < from) continue; DateTime a = r[0] < from ? from : r[0]; if (a.Date < first) first = a.Date; if (r[1].Date > lastD) lastD = r[1].Date; }
+        if (first == DateTime.MaxValue) {
+            Title(g, "HISTORY", "");
+            Message(g, W, H, "No runs in the logs" + (from > DateTime.MinValue ? " in this range" : "") + " yet.");
+            return;
+        }
+        var days = new List<DateTime>(); var hrs = new List<double>(); var asc = new List<double>();
+        var notes = new List<string>(); var lbl = new List<string>();
+        double th = 0, ta = 0; int tl = 0, tj = 0, td = 0;
+        for (DateTime d = first; d <= lastD; d = d.AddDays(1)) {
+            double h = RunSeconds(d, d.AddDays(1)) / 3600;
+            int a = Count('A', d, d.AddDays(1)), l = Count('L', d, d.AddDays(1)), j = Count('J', d, d.AddDays(1)), dd = Count('D', d, d.AddDays(1));
+            days.Add(d); hrs.Add(h); asc.Add(a); th += h; ta += a; tl += l; tj += j; td += dd;
+            var bits = new List<string>();
+            if (l > 0) bits.Add(l + " reset" + (l == 1 ? "" : "s"));
+            if (dd > 0) bits.Add(dd + " died");
+            if (j > 0) bits.Add(j + " rejoin" + (j == 1 ? "" : "s"));
+            notes.Add(string.Join(" · ", bits.ToArray()));
+            lbl.Add(d.ToString("ddd d MMM", CI));
+        }
+        Title(g, "HISTORY", days.Count + " day" + (days.Count == 1 ? "" : "s") + "  ·  +" + ta + " ascensions in " + Dur(th * 3600) + " of running  ·  "
+            + (th > 0 ? Num(ta / th) : "0") + " per hour  ·  " + tl + " resets to day 1  ·  " + tj + " rejoins" + (td > 0 ? "  ·  " + td + " deaths logged" : "") + RangeNote(opt));
+        float x0 = 70 * u, x1 = W - 24 * u, top1 = 100 * u, bot2 = H - 64 * u;
+        float bot1 = top1 + (bot2 - top1 - 60 * u) * 0.5f, top2 = bot1 + 60 * u;
+        int n = days.Count;
+        double mx1 = 1; foreach (double v in asc) mx1 = Math.Max(mx1, v);
+        double t1 = Step(mx1 * 1.15, 4, true) * 4;
+        Str(g, "ASCENSIONS EACH DAY  (and per hour run)", fM, DimC, x0 - 4 * u, top1 - 26 * u);
+        YGrid(g, x0, x1, top1, bot1, t1, 4, v => v.ToString("0", CI));
+        var c1 = new Color[n]; var l1 = new string[n];
+        for (int i = 0; i < n; i++) { c1[i] = PurpleC; l1[i] = asc[i] > 0 ? asc[i] + (hrs[i] > 0.05 ? "  (" + Num(asc[i] / hrs[i]) + "/h)" : "") : ""; }
+        var cx = Bars(g, x0, x1, top1, bot1, asc.ToArray(), t1, c1, l1);
+        // (short labels where the long ones don't fit)
+        float slot = (x1 - x0) / Math.Max(1, n);
+        for (int i = 0; i < n; i++) if (l1[i] != "" && Wd(g, l1[i], fS) > slot - 2 * u) {
+            string s = asc[i].ToString("0", CI); float h = (float)((bot1 - top1) * asc[i] / t1);
+            if (Wd(g, s, fS) <= slot - 2 * u) StrC(g, s, fS, TextC, cx[i], bot1 - h - fS.Height - 1 * u);
+        }
+        double mx2 = 1; foreach (double v in hrs) mx2 = Math.Max(mx2, v);
+        double t2 = Step(mx2 * 1.15, 4, false) * 4;
+        Str(g, "HOURS RUN EACH DAY  (under each: resets to day 1, deaths, rejoins)", fM, DimC, x0 - 4 * u, top2 - 26 * u);
+        YGrid(g, x0, x1, top2, bot2, t2, 4, v => v.ToString("0.#", CI) + "h");
+        var c2 = new Color[n]; var l2 = new string[n];
+        for (int i = 0; i < n; i++) { c2[i] = TealC; l2[i] = hrs[i] > 0 ? Short(hrs[i] * 3600) : ""; }
+        Bars(g, x0, x1, top2, bot2, hrs.ToArray(), t2, c2, l2);
+        XLabels(g, cx, bot2 + 4 * u, lbl.ToArray(), null);
+        float ny = bot2 + 6 * u + fS.Height;
+        for (int i = 0; i < n; i++) if (notes[i] != "" && Wd(g, notes[i], fS) <= slot - 4 * u) StrC(g, notes[i], fS, AmberC, cx[i], ny);
     }
-  }
 }
-
-function axis(svg, X, bottom, v0, v1) {
-  const step = tickStep((v1 - v0) / 60) * 60;
-  for (let t = Math.ceil(v0 / step) * step; t <= v1 + 1e-6; t += step) {
-    const x = X(t);
-    if (S.grid) el("line", { x1: x, x2: x, y1: 0, y2: bottom, stroke: "var(--grid)", opacity: .35 }, svg);
-    el("line", { x1: x, x2: x, y1: bottom, y2: bottom + 5, stroke: "var(--grid)" }, svg);
-    el("text", { x, y: bottom + 17, "text-anchor": x > geo.x1 - 22 ? "end" : x < geo.x0 + 22 ? "start" : "middle", fill: "var(--dim)" }, svg).textContent = tick(t);
-  }
-}
-
-// ---- tables
-function phaseTable() {
-  const [v0, v1] = view, k = {};
-  for (const g of segs) {
-    const s = Math.max(g.s, v0), e = Math.min(g.e, v1);
-    if (e <= s) continue;
-    const o = k[g.kind] || (k[g.kind] = { label: kindLabel(g), sec: 0, reb: 0 });
-    o.sec += e - s; o.reb += Math.max(0, at(e) - at(s));
-  }
-  const rows = Object.values(k).filter(o => o.sec >= 30).sort((p, q) => q.reb / q.sec - p.reb / p.sec);
-  const span = v1 - v0, rv = at(v1) - at(v0);
-  const best = Math.max(...rows.map(o => o.reb / o.sec * 60), rv / span * 60, 1e-9);
-  const tr = (label, sec, reb) => "<tr><td>" + label + "</td><td class=n>" + dur(sec) + "</td><td class='n hide-s'>" + Math.round(100 * sec / span) + "%</td><td class='n hide-s'>"
-    + Math.round(reb).toLocaleString() + "</td><td class=n><div class=rate><i style='width:" + Math.round(80 * reb / sec * 60 / best) + "px'></i>" + num(reb / sec * 60) + "</div></td><td class=n>" + num(reb / sec * 3600) + "</td></tr>";
-  $("tbl").innerHTML = "<tr><th>Phase</th><th class=n>Time</th><th class='n hide-s'>Share</th><th class='n hide-s'>Rebirths</th><th class=n>Rebirths / min</th><th class=n>/ hour</th></tr>"
-    + rows.map(o => tr(o.label, o.sec, o.reb)).join("") + tr("<b>" + (v0 > 0 || v1 < END ? "Time shown" : "Whole run") + "</b>", span, rv);
-  $("phaseNote").textContent = v0 > 0 || v1 < END ? "(the time shown: " + tick(v0) + " to " + tick(v1) + ")" : "(the whole run)";
-  $("tbl").closest(".card").hidden = !segs.length;
-}
-function ascTable() {
-  const card = $("asclist").closest(".card");
-  if (!A.length) { card.hidden = true; return; }
-  let h = "<tr><th>Ascension</th><th>At</th><th class=n>Took</th><th class=n>Rebirths / min meanwhile</th><th class='n hide-s'>Day</th></tr>", prev = 0;
-  A.forEach((p, i) => {
-    const t = p[0], s = prev, inView = t >= view[0] && s <= view[1];
-    h += "<tr class='click" + (inView ? "" : " out") + "' data-s=" + s + " data-e=" + t + "><td>+" + p[1] + "</td><td>" + when(t) + "</td><td class=n>" + dur(t - s) + (i ? "" : " (from the start)")
-      + "</td><td class=n>" + num((at(t) - at(s)) / Math.max(1, (t - s) / 60)) + "</td><td class='n hide-s'>" + (dayAt(t) ?? "-") + "</td></tr>";
-    prev = t;
-  });
-  $("asclist").innerHTML = h;
-  for (const r of $("asclist").querySelectorAll("tr.click")) r.onclick = () => { S.range = "custom"; setView(+r.dataset.s - 30, +r.dataset.e + 30); };
-}
-let hSort = { k: 0, dir: -1 };
-function histTable() {
-  const card = $("hist").closest(".card");
-  if (!HIST.length) { card.hidden = true; return; }
-  const rows = HIST.map(r => {
-    const u = r[0], dt = new Date(Date.UTC(+u.slice(0, 4), +u.slice(4, 6) - 1, +u.slice(6, 8), +u.slice(8, 10), +u.slice(10, 12), +u.slice(12, 14)));
-    return { ended: dt, rt: r[1], ascs: r[2], rebs: r[3], rpm: r[1] ? r[3] / (r[1] / 60) : 0, per: r[5] ? r[4] / r[5] : (r[2] ? r[1] / r[2] : 0), order: r[6] };
-  });
-  const cols = [["Ended", "ended", 0], ["Ran for", "rt", 1], ["Ascensions", "ascs", 1], ["Rebirths", "rebs", 1], ["Rebirths / min", "rpm", 1], ["Time per ascension", "per", 1], ["Buy order", "order", 0]];
-  const key = cols[hSort.k][1];
-  rows.sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * hSort.dir);
-  const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
-  let h = "<tr>" + cols.map((c, i) => "<th class='sort" + (c[2] ? " n" : "") + "' data-i=" + i + ">" + c[0] + (hSort.k === i ? (hSort.dir > 0 ? " \u25b4" : " \u25be") : "") + "</th>").join("") + "</tr>";
-  for (const r of rows) h += "<tr><td>" + r.ended.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + "</td><td class=n>" + dur(r.rt) + "</td><td class=n>+" + r.ascs
-    + "</td><td class=n>" + Math.round(r.rebs).toLocaleString() + "</td><td class=n>" + num(r.rpm) + "</td><td class=n>" + (r.per ? dur(r.per) : "-")
-    + "</td><td class=order title='" + esc(r.order) + "'>" + esc(r.order.replace(/\|/g, "  \u203a  ")) + "</td></tr>";
-  $("hist").innerHTML = h;
-  for (const th of $("hist").querySelectorAll("th.sort")) th.onclick = () => { const i = +th.dataset.i; hSort = { k: i, dir: hSort.k === i ? -hSort.dir : -1 }; histTable(); };
-}
-
-// ---- hover, drag to zoom, wheel zoom
-const tip = $("tip");
-let drag = null;
-function tAt(svg, clientX) {
-  const box = svg.getBoundingClientRect(), W = +svg.getAttribute("viewBox").split(" ")[2];
-  const x = (clientX - box.left) * W / box.width;
-  return { x, t: geo.v0 + (geo.v1 - geo.v0) * (x - geo.x0) / (geo.x1 - geo.x0) };
-}
-function hover(svg, e) {
-  const { x, t } = tAt(svg, e.clientX);
-  if (t < geo.v0 || t > geo.v1) { hideTip(); return; }
-  for (const c of [$("c1"), $("c2")]) { c._cross.setAttribute("x1", x); c._cross.setAttribute("x2", x); c._cross.setAttribute("opacity", .35); }
-  const b = bars.find(b => t >= b.s && t < b.e), g = segAt(t), day = dayAt(t);
-  let h = "<div><b>" + when(t) + "</b></div>";
-  if (b) h += "<div>" + num(b.rate) + " rebirths/min  \u00b7  " + num(b.rate * 60) + "/h  <span style='color:var(--dim)'>(" + tick(b.s) + "\u2013" + tick(b.e) + ")</span></div>";
-  h += "<div>" + Math.round(at(t)).toLocaleString() + " rebirths earned so far</div>";
-  h += "<div>" + ascAt(t) + " ascension" + (ascAt(t) === 1 ? "" : "s") + " so far</div>";
-  if (day !== null || g) h += "<div style='color:var(--dim)'>" + (day !== null ? "Day " + day : "") + (day !== null && g ? "  \u00b7  " : "") + (g ? kindLabel(g) : "") + "</div>";
-  tip.innerHTML = h; tip.style.display = "block";
-  const tw = tip.offsetWidth, th = tip.offsetHeight;
-  tip.style.left = Math.min(window.innerWidth - tw - 8, e.clientX + 14) + "px";
-  tip.style.top = Math.max(8, Math.min(window.innerHeight - th - 8, e.clientY - th - 10)) + "px";
-}
-function hideTip() { tip.style.display = "none"; for (const c of [$("c1"), $("c2")]) if (c._cross) c._cross.setAttribute("opacity", 0); }
-for (const id of ["c1", "c2"]) {
-  const svg = $(id);
-  svg.addEventListener("pointerdown", e => { drag = { svg, x: tAt(svg, e.clientX).x }; try { svg.setPointerCapture(e.pointerId); } catch (_) {} });
-  svg.addEventListener("pointermove", e => {
-    hover(svg, e);
-    if (drag && drag.svg === svg) {
-      const x = tAt(svg, e.clientX).x, lo = Math.max(geo.x0, Math.min(x, drag.x)), hi = Math.min(geo.x1, Math.max(x, drag.x));
-      svg._sel.setAttribute("x", lo); svg._sel.setAttribute("width", Math.max(0, hi - lo)); svg._sel.setAttribute("opacity", .12);
-    }
-  });
-  svg.addEventListener("pointerup", e => {
-    if (!drag) return;
-    const x = tAt(svg, e.clientX).x, lo = Math.max(geo.x0, Math.min(x, drag.x)), hi = Math.min(geo.x1, Math.max(x, drag.x));
-    drag = null;
-    const T = px => geo.v0 + (geo.v1 - geo.v0) * (px - geo.x0) / (geo.x1 - geo.x0);
-    if (hi - lo >= 8 && T(hi) - T(lo) >= 60) { S.range = "custom"; setView(T(lo), T(hi)); } else render();
-  });
-  svg.addEventListener("pointerleave", () => { if (!drag) hideTip(); });
-  svg.addEventListener("wheel", e => { e.preventDefault(); S.range = "custom"; zoom(e.deltaY > 0 ? 1.25 : 0.8, tAt(svg, e.clientX).t); }, { passive: false });
-}
-
-// ---- controls
-const ctl = [...document.querySelectorAll("[data-k]")];
-function showSettings() {
-  for (const c of ctl) {
-    const k = c.dataset.k;
-    if (k === "bucket") continue;
-    if (c.type === "checkbox") c.checked = !!S[k]; else c.value = S[k];
-  }
-  if (S.range === "custom") ctl.find(c => c.dataset.k === "range").value = "";
-}
-for (const c of ctl) {
-  c.addEventListener(c.type === "range" || c.type === "number" || c.type === "color" ? "input" : "change", () => {
-    const k = c.dataset.k;
-    S[k] = c.type === "checkbox" ? c.checked : c.value;
-    save();
-    if (k === "range") rangeView();
-    render();
-  });
-}
-$("left").onclick = () => { S.range = "custom"; pan(-0.5); };
-$("right").onclick = () => { S.range = "custom"; pan(0.5); };
-$("zin").onclick = () => { S.range = "custom"; zoom(0.5); };
-$("zout").onclick = () => { S.range = "custom"; zoom(2); };
-$("reset").onclick = () => { S.range = "all"; save(); showSettings(); rangeView(); render(); };
-$("defaults").onclick = () => { S = Object.assign({}, DEF); save(); showSettings(); rangeView(); render(); };
-$("csv").onclick = () => {
-  const lines = ["from,to,minutes_from_start,rebirths_per_min,rebirths_per_hour,rebirths_earned_so_far,ascensions_so_far,day,phase"];
-  for (const b of bars) { const g = segAt(b.s); lines.push([tick(b.s), tick(b.e), (b.s / 60).toFixed(1), b.rate.toFixed(2), (b.rate * 60).toFixed(0), Math.round(at(b.e)), ascAt(b.e), dayAt(b.s) ?? "", g ? kindLabel(g) : ""].join(",")); }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([lines.join("\r\n")], { type: "text/csv" }));
-  a.download = "unsungfield_rates.csv"; a.click();
-};
-document.addEventListener("keydown", e => {
-  if (/INPUT|SELECT/.test(document.activeElement.tagName)) return;
-  if (e.key === "ArrowLeft") { S.range = "custom"; pan(-0.25); }
-  else if (e.key === "ArrowRight") { S.range = "custom"; pan(0.25); }
-  else if (e.key === "+" || e.key === "=") { S.range = "custom"; zoom(0.5); }
-  else if (e.key === "-") { S.range = "custom"; zoom(2); }
-  else if (e.key === "0") $("reset").onclick();
-});
-window.addEventListener("resize", render);
-showSettings();
-if (S.range === "custom") S.range = "all";
-rangeView();
-render();
-histTable();
-</script></body></html>
 '@
 
 # "x|y|green" / "x|y|gray" (screen px) for UfPopup's answer, or nothing.
@@ -2116,12 +2118,11 @@ function Handle([string]$text) {
             try { @(Read-Counts $src $sc) } finally { $src.Dispose() }
         }
         "chart" {
-            $res = [UfChart]::Draw($p[1], $p[2])
-            # (the interactive copy: only when asked for, and a failure there doesn't spoil the picture)
-            if ($res -eq "OK" -and $p.Count -ge 4 -and $p[3]) {
-                try { Write-ChartHtml $p[1] $p[3] } catch { $res = "OK (no html: $($_.Exception.Message))" }
-            }
-            $res
+            [UfChart]::Draw($p[1], $p[2])
+        }
+        "graph" {
+            [UfGraphs]::Draw($p[1], $p[2], [int]$p[3], [int]$p[4], [double]::Parse($p[5], [Globalization.CultureInfo]::InvariantCulture),
+                $p[6], $p[7], $p[8], $p[9], ($p[10] -eq "1"))
         }
         "sum" {
             # a checksum per rectangle (x y w h x y w h ...): "8 hex digits ..."
@@ -2198,6 +2199,14 @@ function Test-AllDetectors($full) {
     & $run "main menu (dark)" 0 0 384 173 { param($c) Read-Lines $c 0 0 "dark" 2 "" }
     & $run "screen (light)" 0 0 2560 1440 { param($c) Read-Lines $c 0 0 "light" 1 "" }
     & $run "screen (dark)" 0 0 2560 1440 { param($c) Read-Lines $c 0 0 "dark" 1 "" }
+}
+
+if ($Graph) {
+    $data = Join-Path $PSScriptRoot "data"
+    $gw = if ($W -gt 0) { $W } else { 1200 }; $gh = if ($H -gt 0) { $H } else { 650 }
+    [UfGraphs]::Draw($Graph, [IO.Path]::GetFullPath($Debug), $gw, $gh, $(if ($PSBoundParameters.ContainsKey('Scale')) { $Scale } else { 1.25 }), $Opt,
+        (Join-Path $data "logs"), (Join-Path $data "unsungfield_macro.log"), (Join-Path $data "unsungfield_history.csv"), $false)
+    exit
 }
 
 if ($ImagePath -and $All) {

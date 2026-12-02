@@ -30,13 +30,14 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.13.5"
+VERSION    := "1.14.0"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
 GAME_LINK  := "roblox://experiences/start?placeId=94376490993311"
 GAME_PLACE := "94376490993311"
 RELAUNCH_TRIES := 5
+COVER_MAX := 180000          ; how long upgrades and ascending wait while the hotbar can't be seen (TreeHeld)
 ROBLOX_LOGS := EnvGet("LOCALAPPDATA") "\Roblox\logs"
 HELPER_PS1 := A_ScriptDir "\unsungfield_helper.ps1"
 ; Everything the macro writes (settings, logs, history, screenshots) lives in data\,
@@ -281,16 +282,19 @@ nextWeaponCheck := 0      ; when to look at the hotbar between auto attack redos
 nextChatCheck := 0        ; when to look whether Roblox's chat is open (and close it)
 botPid     := 0           ; the helper's Discord bot process (-Bot), while a bot is set
 pendingNewRoom := false   ; "New room" asked from Discord: done in the main loop (in the day)
+popupSeen := ""           ; the button of an open popup, from its level box (FindNode's last look), "" = none seen
 pendingWeapon := false    ; "Weapon trick" asked from Discord: done in the main loop, then reported
 attackNote := ""          ; how the last auto attack went, in words (for the weapon report)
 lastSlots  := []          ; the hotbar as last read (for the weapon report)
-pendingChart := false     ; "Open the rate chart" while running: made between steps
+gr :={kind: "", range: "all", date: "", dates: [], file: ""}   ; the Graphs window: which graph, its options, the picture shown
 weaponFollowAt := 0       ; when to send the weapon report's follow-up (rebirths since), 0 = none
 weaponBefore := ""        ; rebirths in the 2 minutes before that weapon trick
 nextReconnect := 0        ; no clicking Reconnect again before this
 rj         := NewRejoin()  ; the walk through the game's menus after a reconnect (rj.on while it runs)
 dcSeen     := ""          ; what the last look for Roblox's "Disconnected" box found ("" = not looked since)
 menuCheckNow := false     ; look for the game's menus on the next tick (set on F1: you may start on the title screen)
+coverSince := 0           ; since when the hotbar can't be seen (something covers the game), 0 = it was seen last time
+treeHold   := 0           ; the tech tree stays closed until then (a box under it was just clicked)
 lockCheckNow := false     ; check the game's Ctrl mouse lock is off on the next tick (F1, rejoin start / end)
 traceDepth := 0           ; nesting of the steps in the detailed log
 ignoreInputBefore := 0    ; your mouse / keyboard input before this (up to 3 s after F1 / F3, 1.5 s after F7) doesn't hold the macro up
@@ -325,6 +329,20 @@ if A_Args.Length >= 3 && A_Args[1] = "/guitest" {
     ui.win.Show("x-4000 y0 NoActivate")
     FileAppend(ui.win.Hwnd, A_Args[3])
     Sleep 10000
+    ExitApp()
+}
+; `/graphtest <graph> <file>` (a check of the Graphs window, from a copy of the macro so
+; #SingleInstance leaves yours open): the window off screen, not activated, on that
+; graph (run / rebirths / asc / days / history), its handle to <file> for a capture;
+; it closes itself after 20 s. Its own helper work folder, so a running macro's
+; helper never picks up its requests. No game input.
+if A_Args.Length >= 3 && A_Args[1] = "/graphtest" {
+    WORK_DIR := A_Temp "\unsungfield_graphtest", REQ_FILE := WORK_DIR "\req.txt", OUT_FILE := WORK_DIR "\out.txt"
+    BuildGraphs()
+    ui.graphs.Show("x-4000 y0 NoActivate")
+    GraphShow(A_Args[2])
+    FileAppend(ui.graphs.Hwnd, A_Args[3])
+    Sleep 20000
     ExitApp()
 }
 ui.win.Show(WinActive(ROBLOX) ? "NoActivate" : "")
@@ -471,6 +489,7 @@ ValidUserId(id) => RegExMatch(id, "^\d{15,21}$")
 ; webhook) and the status messages carry buttons: Status, Screenshot, New room,
 ; Reload Roblox. The helper's -Bot process stays connected to Discord and hands
 ; each tap from your user ID to the macro (BotTick); the macro does it and answers.
+; Mark problem asks for a note first (a text box in Discord, which the helper opens).
 ValidBotToken(t) => RegExMatch(t, "^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$")
 
 ; The accounts the bot obeys: your user ID (the one pinged), then any others set on
@@ -606,7 +625,7 @@ BotTick() {
     }
     if ui.HasOwnProp("botStatus") && WinActive("ahk_id " ui.win.Hwnd)
         ShowBotStatus()
-    ; what was tapped: "command<TAB>app id<TAB>interaction token<TAB>user" lines
+    ; what was tapped: "command<TAB>app id<TAB>interaction token<TAB>user[<TAB>note]" lines
     f := WORK_DIR "\bot_cmds.txt"
     if !FileExist(f)
         return
@@ -620,9 +639,9 @@ BotTick() {
         p := StrSplit(A_LoopField, "`t")
         ; (only your user IDs, only these commands, and ids / tokens that can't break out
         ; of the curl line: nothing from Discord is ever run, only matched against these)
-        if p.Length >= 4 && IsBotOwner(p[4]) && RegExMatch(p[1], "^(start|status|shot|attack|newroom|reload)$")
+        if p.Length >= 4 && IsBotOwner(p[4]) && RegExMatch(p[1], "^(start|status|shot|attack|newroom|reload|mark)$")
             && RegExMatch(p[2], "^\d{15,21}$") && RegExMatch(p[3], "^[\w.-]{20,}$")
-            BotCommand(p[1], p[2], p[3])
+            BotCommand(p[1], p[2], p[3], p.Length >= 5 ? CleanNote(p[5]) : "")
         else if A_LoopField != ""
             Trace("discord: ignored a command line that isn't from you or isn't one of the commands")
     }
@@ -630,9 +649,15 @@ BotTick() {
 
 ; One command from your phone: start it (in the main loop, between clicks, where
 ; it can't trip over a step in progress) and say what's happening.
-BotCommand(cmd, app, tok) {
+BotCommand(cmd, app, tok, note := "") {
     global pendingReport, pendingNewRoom, pendingWeapon
     Log("discord: '" cmd "' from your phone")
+    ; Mark problem: the same as F7, whatever the macro is doing (stopped and paused too).
+    if cmd = "mark" {
+        n := MarkTrace(note, true)
+        return BotReply(app, tok, "Marked problem " n " in the log" (note != "" ? ", with your note" : "") ". "
+            . (WinActive(ROBLOX) ? "The screenshot follows." : "No screenshot here: Roblox isn't the window in front on your PC."))
+    }
     ; Weapon trick: redone now, then a screenshot and what it found (WeaponFromDiscord).
     if cmd = "attack" {
         if running && paused
@@ -868,6 +893,7 @@ BuildGui() {
     ui.auto    := Toggle("Ascend as soon as the game allows it", cfg.autoAscend)
     ui.clickMs := NumRow("Click Ascend every (ms)", cfg.clickMs, "Opens the tree on ASCENSION and double-clicks the node's button.")
     CardEnd()
+    Buttons(["Graphs: this run, rebirths, ascensions, days, history", OpenGraphs])
 
     ; ---- Upgrades
     Page("Upgrades", "Upgrades", "Buys ascension-tree skills in your order.")
@@ -935,7 +961,7 @@ BuildGui() {
     ui.shot      := Toggle("Attach a screenshot", cfg.attachShot)
     ui.chart     := Toggle("Attach a rebirth / ascension rate chart", cfg.attachChart)
     CardEnd()
-    Buttons(["Open the rate chart on this PC", OpenChart])
+    Buttons(["Graphs", OpenGraphs, true])
     Card("What they show")
     ui.eta     := Toggle("Time left to 100 ascensions / next one", cfg.showEta)
     ui.doing   := Toggle("What it's doing + buy order progress", cfg.showDoing)
@@ -1036,9 +1062,9 @@ BuildDash() {
     g.SetFont("s12 c" TH.dim, "Segoe MDL2 Assets")
     g.OnEvent("Click", ShowSettings)
     Hoverable([g], TH.bg, TH.lineHi)
-    c := d.Add("Text", "x308 y12 w34 h32 Center 0x200 Background" TH.bg, Chr(0xE9D2))   ; (the rate chart, in the browser)
+    c := d.Add("Text", "x308 y12 w34 h32 Center 0x200 Background" TH.bg, Chr(0xE9D2))   ; (the Graphs window)
     c.SetFont("s12 c" TH.dim, "Segoe MDL2 Assets")
-    c.OnEvent("Click", OpenChart)
+    c.OnEvent("Click", OpenGraphs)
     Hoverable([c], TH.bg, TH.lineHi)
     ui.dReb := Tile(20, 52, 175, 84, "REBIRTHS")
     ui.dRebSub := d.Add("Text", "x34 y111 w147 h18 Background" TH.card)
@@ -1270,12 +1296,8 @@ UpdateDash() {
     SetText(ui.dRebSub, r.rebMin = "" ? "rate after the first minute" : FmtRate(r.rebMin) " / min  ·  +" rebGained " this run")
     SetText(ui.dAscSub, r.perAsc = "" ? "time per ascension: -" : FmtDuration(r.perAsc) " per ascension")
     SetText(ui.dSession, "+" ascGained " asc")
-    nxt := "-"
-    if r.perAsc != "" && ascLog.Length {
-        due := r.perAsc - (A_TickCount - ascLog[ascLog.Length][1]) / 1000
-        nxt := due > 0 ? "~" FmtDuration(due) : "any moment"
-    }
-    SetText(ui.dNext, nxt)
+    due := AscEta(counts, r).next
+    SetText(ui.dNext, due = "" ? "-" : due > 0 ? "~" FmtDuration(due) : "any moment")
     SetText(ui.dUpg, upgrades)
 }
 
@@ -1385,15 +1407,11 @@ RatesRows() {
     if r.rebMin != ""
         rows.Push(["", FmtInt(Round(r.rebMin * 60)) "/hour"])
     rows.Push(["Ascension", r.perAsc = "" ? "-" : "every " FmtDuration(r.perAsc)])
-    nxt := "-"
-    if running && r.perAsc != "" && ascLog.Length {
-        due := r.perAsc - (A_TickCount - ascLog[ascLog.Length][1]) / 1000
-        nxt := due > 0 ? "~" FmtDuration(due) : "any moment"
-    }
-    rows.Push(["Next", nxt])
+    eta := AscEta(counts, r)
+    rows.Push(["Next", !running || eta.next = "" ? "-" : eta.next > 0 ? "~" FmtDuration(eta.next) : "any moment"])
     if IsObject(counts) {
         left := counts.ascMax - counts.asc
-        rows.Push(["To " counts.ascMax, left <= 0 ? "done!" : left " left" (r.perAsc != "" ? "  ·  ~" FmtDuration(left * r.perAsc) : "")])
+        rows.Push(["To " counts.ascMax, left <= 0 ? "done!" : left " left" (eta.all != "" ? "  ·  ~" FmtDuration(eta.all) : "")])
     }
     rows.Push(["Session", "+" ascGained " asc  ·  +" FmtInt(rebGained) " reb"])
     return rows
@@ -1706,28 +1724,38 @@ OpenTrace() {
     try Run('notepad.exe "' TRACE_FILE '"')
 }
 
-; F7 / the button: you saw something go wrong. Flags the spot and saves a screenshot.
-MarkTrace(*) {
+; F7 / the button / "Mark problem" in Discord: you saw something go wrong. Flags the
+; spot and saves a screenshot. From Discord (phone) it can come with a note, and the
+; screenshot is posted there too. Returns the mark's number.
+MarkTrace(note := "", phone := false) {
     global ignoreInputBefore
     static n := 0
     ; Pressing F7 isn't "using the PC": the macro doesn't hold off or give up a step for it.
-    ignoreInputBefore := Max(ignoreInputBefore, A_TickCount + 1500)
+    if !phone
+        ignoreInputBefore := Max(ignoreInputBefore, A_TickCount + 1500)
     n++
     Trace("")
-    Trace("!!!!!!!!!!!!!!!! MARK " n ": you flagged a problem here !!!!!!!!!!!!!!!!", true)
-    Log("you marked a problem (mark " n ")")
+    Trace("!!!!!!!!!!!!!!!! MARK " n ": you flagged a problem here" (note != "" ? ": " note : "") " !!!!!!!!!!!!!!!!", true)
+    Log("you marked a problem" (phone ? " from Discord" : "") " (mark " n ")" (note != "" ? ": " note : ""))
     SetStatus("Marked problem " n " in the detailed log")
-    SetTimer(MarkShot.Bind(n, A_TickCount), -10)
+    SetTimer(MarkShot.Bind(n, A_TickCount, note, phone), -10)
+    return n
 }
+
+; A note typed in Discord, for the log: one line, 300 characters at most. (Only ever
+; written to the log and the Discord message, never put on a command line.)
+CleanNote(s) => SubStr(Trim(RegExReplace(s, "[\x00-\x1F\x7F]+", " ")), 1, 300)
 
 ; The mark's screenshot, as soon as the step in progress lets go of the helper.
 ; (Re-armed rather than waited for here: this thread is sitting on top of it.)
-MarkShot(n, since) {
+MarkShot(n, since, note := "", phone := false) {
     if busy && A_TickCount - since < 10000 {
-        SetTimer(MarkShot.Bind(n, since), -200)
+        SetTimer(MarkShot.Bind(n, since, note, phone), -200)
         return
     }
     DebugShot("mark" n)
+    if phone && WinActive(ROBLOX)        ; (another window in front would be what's on the picture)
+        SendReport("mark", {title: "Marked problem " n, text: note})
 }
 
 ; A new log every day: an older unsungfield_macro.log moves to logs\<its day>.log,
@@ -1838,7 +1866,7 @@ Start() {
     global lowReads, lowDayNext, lowDayFloor, lowDayCheck, phase, phaseNote, phaseDetail, phaseDay, phaseSince, phaseSeen
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
-    global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck, pendingWeapon, weaponFollowAt
+    global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck, pendingWeapon, weaponFollowAt, coverSince, treeHold
     global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold, rl
     if running
         return
@@ -1884,7 +1912,7 @@ Start() {
     nextStatus := A_TickCount + cfg.statusMin * 60000
     ignoreInputBefore := A_TickCount + 3000, userHold := false    ; (pressing F1, letting go and moving off isn't "using the PC")
     rl := NewRelaunch()
-    pendingWeapon := false, weaponFollowAt := 0
+    pendingWeapon := false, weaponFollowAt := 0, coverSince := 0, treeHold := 0
     if opening    ; (no minute's wait, no "Roblox closed" alert: you asked for it to be opened)
         rl.gone := A_TickCount - 60000, rl.active := true, rl.fromStart := true
     KeepAwake(true)
@@ -2364,6 +2392,12 @@ TickBody() {
         TickReports()
         return
     }
+    ; A box was just clicked (Memory Repository): the tree stays closed until it's had
+    ; time to go, and the look after that (menuCheckNow) has been.
+    if running && !paused && A_TickCount < treeHold {
+        TickReports()
+        return
+    }
     ; Roblox's chat open: close it (once a minute is plenty; it only opens if clicked or typed in).
     if running && !paused && A_TickCount >= nextChatCheck {
         nextChatCheck := A_TickCount + 60000
@@ -2397,7 +2431,7 @@ TickBody() {
         && A_TickCount < nextAttack - 30000 {
         nextWeaponCheck := A_TickCount + cfg.weaponCheckMin * 60000
         WeaponCheckStep()
-        if !running || paused
+        if !running || paused || menuCheckNow    ; (no hotbar to be seen: look what covers it, with the tree still closed)
             return
     }
     ; Auto attack first (it closes the tree), but never in the middle of buying.
@@ -2405,6 +2439,23 @@ TickBody() {
         AttackStep()
         if !running || paused
             return
+        if coverSince {                  ; the next tick looks what covers the game, with the tree still closed
+            TickReports()
+            return
+        }
+    }
+    ; The hotbar can't be seen: something covers the game, and the tree opened over that
+    ; would hide it from every look and take its clicks (12/02: hours under the Memory
+    ; Repository box, and 12 minutes on the deploy screen). No upgrades or ascending
+    ; until it's gone - for 3 minutes at most, in case it's only misread.
+    if TreeHeld() {
+        SetStatus("Something covers the game (no hotbar) - the tech tree stays closed while I look for it")
+        if running && !paused && A_TickCount >= nextPhase {
+            ReadPhase()
+            nextPhase := A_TickCount + (lowReads = 1 ? 3000 : 15000)
+        }
+        TickReports()
+        return
     }
     upgrading := cfg.autoUpgrade && order.Length
     ; Saving up for a known price: the rebirth count (read anyway) says when it's
@@ -2451,13 +2502,12 @@ TickBody() {
     TickReports()
 }
 
+; The tech tree mustn't be opened now: something that needs a click is (or may be) under it.
+TreeHeld() => running && (A_TickCount < treeHold || cfg.autoAttack && coverSince && A_TickCount - coverSince < COVER_MAX)
+
 ; Status updates, reports and alerts: at the end of every tick.
 TickReports() {
-    global nextStatus, pendingReport, weaponFollowAt, pendingChart
-    if pendingChart {
-        pendingChart := false
-        MakeChart()
-    }
+    global nextStatus, pendingReport, weaponFollowAt
     ; 2 minutes after a weapon trick asked from Discord: how many rebirths came in since.
     if running && !paused && weaponFollowAt && A_TickCount >= weaponFollowAt {
         weaponFollowAt := 0
@@ -2611,7 +2661,7 @@ DisconnectShown() {
         return false
     sc := TraceScope("DisconnectShown")
     text := "", btn := "", leave := ""
-    lines := Ocr(cx + cw * 0.25, cy + ch * 0.2, cw * 0.5, ch * 0.6, "dark", 1)
+    lines := MiddleLines("dark")
     for l in lines {
         text .= l.text "`n"
         if RegExMatch(l.text, "i)^\W*Reconnect\W*$")
@@ -2650,34 +2700,79 @@ DisconnectShown() {
 ; joining, and dims the whole screen under it: on 11/29 21:31 the hotbar couldn't
 ; be read through it. The user's pick: 100 ASCEND CREDIT. If two clicks on that
 ; don't close it (no daily uses left, say), NOT NOW. Robux: never.
+; The tech tree opens on top of it: its words still read through the dimmed tree, but
+; every click lands on the tree (12/02, on and off from 9:46 to 13:43). So the tree is
+; closed first.
 ; lines: DisconnectShown's OCR of the middle of the window (screen px).
 MemoryRepository(lines) {
-    static tries := 0, lastAt := 0
+    global treeHold, nextAttack
+    static tries := 0, lastAt := 0       ; clicks on this box, and the last one
     if A_TickCount - lastAt > 120000     ; (a new box: count again)
         tries := 0
-    lastAt := A_TickCount, tries++
-    credit := "", notNow := ""
-    for l in lines
-        if RegExMatch(l.text, "i)ASCEND\s*CRED")
-            credit := l
-        else if RegExMatch(l.text, "i)^\W*NOT\s*NOW\W*$")
-            notNow := l
-    if credit && tries <= 2
-        b := credit, what := "100 ASCEND CREDIT"
-    else if notNow
-        b := notNow, what := "NOT NOW (" (credit ? "100 ASCEND CREDIT didn't close it" : "can't see 100 ASCEND CREDIT") ")"
+    if tries >= 6 {                      ; (not held up for good by a box that won't go: again in 2 minutes)
+        NoteProblem("memory repository", "memory repository box: " tries " clicks didn't close it - leaving it for 2 minutes")
+        return
+    }
+    if FindAscTab() {
+        Log("memory repository box: the tech tree is open over it - closing the tree first")
+        if !CloseTree() {
+            NoteProblem("memory repository", "memory repository box: the tech tree over it wouldn't close")
+            return
+        }
+        lines := MiddleLines("dark")
+    }
+    treeHold := A_TickCount + 6000
+    b := MemoryButtons(lines)
+    if !b.credit                         ; (a word one OCR mode drops, the other often has)
+        b := MemoryButtons(Joined(lines, MiddleLines("light")))
+    if b.credit && tries < 2
+        t := b.credit, what := "100 ASCEND CREDIT"
+    else if b.notNow
+        t := b.notNow, what := "NOT NOW (" (b.credit ? "100 ASCEND CREDIT didn't close it" : "can't see 100 ASCEND CREDIT") ")"
     else {
+        treeHold := 0
+        if !b.box {
+            Trace("memory repository box: gone by the time the tree was closed")
+            return
+        }
         NoteProblem("memory repository", "memory repository box: can't see 100 ASCEND CREDIT or NOT NOW to click")
         DebugShot("memory_repository")
         return
     }
-    if tries > 1
-        DebugShot("memory_repository_" tries)      ; (still there after a click: what does it show?)
+    if tries
+        DebugShot("memory_repository_" (tries + 1))    ; (still there after a click: what does it show?)
+    lastAt := A_TickCount, tries++
     Log("memory repository box: clicking " what)
     SetStatus("Memory Repository box: clicking " what)
-    ClickAt(MidX(b), MidY(b))
+    ClickAt(MidX(t), MidY(t))
+    nextAttack := Min(nextAttack, A_TickCount + 6000)    ; weapon out and swinging again once it's gone
     SetTimer(LookAgainSoon, -4000)       ; look again once it's had time to close (not sooner: a
 }                                        ; second click on a box still fading out would spend twice)
+
+; The box in OCR lines: {box: it's there, credit, notNow: its buttons' lines or ""}.
+MemoryButtons(lines) {
+    r := {box: false, credit: "", notNow: ""}
+    for l in lines {
+        if RegExMatch(l.text, "i)ASCEND\s*CRED")
+            r.credit := r.credit || l
+        else if RegExMatch(l.text, "i)^\W*NOT\s*NOW\W*$")
+            r.notNow := r.notNow || l
+        else if RegExMatch(l.text, "i)MEMORY\s*REPOSITORY")
+            r.box := true
+    }
+    return r
+}
+
+; Two lists in one.
+Joined(a, b) {
+    r := a.Clone()
+    r.Push(b*)
+    return r
+}
+
+; The middle of the window, where Roblox's and the game's boxes come up.
+MiddleLines(mode) => Client(&cx, &cy, &cw, &ch) ? Ocr(cx + cw * 0.25, cy + ch * 0.2, cw * 0.5, ch * 0.6, mode, 1) : []
+
 LookAgainSoon() {
     global menuCheckNow := true
 }
@@ -3024,7 +3119,8 @@ RobloxLogScan(st, text) {
 ; same step again. MenuPlan decides, RejoinStep clicks.
 
 NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phaseMiss: 0, loaded: false
-    , deployed: false, dayClicks: 0, dayMiss: 0, blind: 0, dayDone: false, last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
+    , deployed: false, gone: 0            ; gone: looks in a row with no menu on screen after DEPLOY
+    , dayClicks: 0, dayMiss: 0, blind: 0, dayDone: false, last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
     , codeOk: false, newRoom: false       ; newRoom: leave the room we're in (low-day restart), even a private one
     , unsteady: 0, unsteadyKey: ""        ; (looks at a screen still moving, and at what: RejoinStep)
     , spotDone: false, spotNote: "", spotMiss: 0, spotClicks: 0})   ; picking the deploy spot (cfg.deploySpot)
@@ -3142,8 +3238,9 @@ StartRejoin(why, wait) {
 
 EndRejoin(ok, msg) {
     global rj, nextAttack, nextWeaponCheck, activeSince, popupBtn, ascTab, nextRead, equipPending, lockCheckNow
-    global phase, phaseNote, phaseDetail, phaseSince, nextPhase, phaseDay, lowReads
+    global phase, phaseNote, phaseDetail, phaseSince, nextPhase, phaseDay, lowReads, menuCheckNow, coverSince, treeHold
     rj.on := false
+    coverSince := 0, treeHold := 0
     lockCheckNow := true                 ; the attack's drag needs a free mouse too
     ; (another room: its day and phase are read afresh, nothing carried over from the last
     ; one - the old room's "day 1" reads too, which would count towards another restart)
@@ -3163,6 +3260,7 @@ EndRejoin(ok, msg) {
     RelaunchDone()
     ; Back in play: look at everything again from scratch.
     activeSince := A_TickCount           ; the stuck alert's clock starts over
+    menuCheckNow := true                 ; the Memory Repository box comes up now: look before the tech tree opens over it
     popupBtn := "", ascTab := "", nextRead := 0
     nextAttack := 0, nextWeaponCheck := 0    ; weapon out and swinging first, before upgrades / ascending
     equipPending := cfg.equipOnStart
@@ -3220,15 +3318,20 @@ RejoinStep() {
     snap := rj.Clone()                   ; (MenuPlan counts its clicks in rj: undone if this one waits)
     p := MenuPlan(lines, rj, (x, y, w, h) => Trim(Helper("big", x, y, w, h), " `r`n"), (x, y, w, h) => Ocr(x, y, w, h, "light", 2))
     if p.kind = "" {
-        if rj.deployed
+        ; (two looks in a row: one misread of the deploy screen isn't being in the game)
+        if rj.deployed && ++rj.gone >= 2
             return (EndRejoin(true, "deployed - back in the game"), sc.Ret("done"))
+        if rj.deployed {
+            rj.next := now + 1000
+            return sc.Ret("no menu after DEPLOY - one more look to be sure")
+        }
         if now - rj.seen > 180000
             return (EndRejoin(false, "no game menu seen for 3 minutes - carrying on as if in the game"), sc.Ret("no menus"))
         SetStatus("Rejoining: waiting for the game's menus (" (now - rj.seen) // 1000 " s)")
         rj.next := now + 2000
         return sc.Ret("not a menu screen")
     }
-    rj.seen := now
+    rj.seen := now, rj.gone := 0
     MenuSample(p.kind)
     key := p.kind "|" p.what
     rj.same := key = rj.last ? rj.same + 1 : 0, rj.last := key
@@ -3250,6 +3353,7 @@ RejoinStep() {
         Trace(Format("rejoin: {} at {},{} isn't green ({} / {} / {}) - not clicking", p.what, p.x, p.y
             , PxAt(p.x - 40, p.y), PxAt(p.x, p.y), PxAt(p.x + 40, p.y)))
         SetStatus("Rejoining - " p.kind ": waiting for " p.what)
+        rj.deployed := snap.deployed         ; (DEPLOY wasn't clicked after all)
         rj.next := now + 1500 + slow
         return sc.Ret("not green")
     }
@@ -3599,8 +3703,16 @@ MenuPlan(lines, st, readSpot := "", readText := "") {
     }
 
     ; the deploy screen:  [<]  5 OF 9  [>]  DEPLOY,  < BACK  RANDOM
-    if F("i)^DEPLOY") || (F("i)^RANDOM$") && F("i)^OF\s*[\dSgB]\W*$")) {
-        rd := F("i)^RANDOM$")
+    ; ("OF 9" can read as just "9": on 12/02 14:45 that passed for being in the game, so
+    ; BACK beside RANDOM is enough too)
+    rd := F("i)^RANDOM$")
+    if F("i)^DEPLOY") || rd && (F("i)^OF\s*[\dSgB]\W*$") || F("i)^\W*BACK$", (l) => Abs(MidY(l) - MidY(rd)) < rd.h && l.x < rd.x)) {
+        ; The green button says LOADING YOUR SAVE... at first (17 s and more on 12/02):
+        ; clicks do nothing until it says DEPLOY. (The button's words are about one RANDOM
+        ; width above RANDOM; "Loading: bank", the map, is three times as far up.)
+        if rd && F("i)^\W*(LOADING|YOUR|SAVE)\b", (l) => MidY(rd) - MidY(l) > 0.4 * rd.w && MidY(rd) - MidY(l) < 1.7 * rd.w
+            && Abs(MidX(l) - (MidX(rd) - 1.54 * rd.w)) < 2.5 * rd.w)
+            return Act("deploy", "", "", "the save is still loading", 700)
         ; (after a click the cursor sits on the word: "< B CK", "CK" left of RANDOM count too)
         bk := F("i)^\W*BACK$") || rd && F("i)^\W*B?\s*A?\s*C\s*K$", (l) => Abs(MidY(l) - MidY(rd)) < rd.h && l.x < rd.x)
         if st.phase = "public" {
@@ -3712,10 +3824,27 @@ AscendStep() {
         SetStatus(AscendMsg())
         return sc.Ret("clicked the known button (click #" clicks ")")
     }
+    if IsObject(btn) && WaitRedButton(btn)
+        return sc.Ret("the button is red - waiting for it to turn green")
     ; A fully visible node means its popup is closed: click the node. If only a
     ; sliver (or nothing) shows, the popup is probably open on top of it, and
     ; clicking the sliver would close it: look for the popup's button instead.
     node := FindNode()
+    ; Its popup is open (its LV box was seen): use its button, clicking the node could close it.
+    if cfg.btnX = "" && IsObject(popupSeen) {
+        b := popupSeen
+        if PopupShown(b) {
+            Trace("the popup is open (its LV box shows): its button is at " b.x "," b.y)
+            popupBtn := b
+            DoubleClickAt(b.x, b.y)
+            clicks++
+            ShowCounts()
+            SetStatus(AscendMsg())
+            return sc.Ret("clicked the open popup's button at " b.x "," b.y " (click #" clicks ")")
+        }
+        if WaitRedButton(b)
+            return sc.Ret("the button is red - waiting for it to turn green")
+    }
     if cfg.btnX = "" && (!node || node.h < 40) && (b := LocatePopup()) {
         Trace("node " (node ? "only a sliver (h " node.h ")" : "not visible") ": its popup looks open, clicking the button found by text")
         popupBtn := b
@@ -3802,6 +3931,23 @@ AscendStep() {
     return sc.Ret("node -> popup -> clicked " btn.x "," btn.y " (click #" clicks ")")
 }
 
+; The popup's button is red for a few seconds when only one of the two clicks landed
+; on the green RE-ASCEND (12/01 19:11 and 20:40: the rebirths got there between the
+; clicks), then green again. Leave it alone meanwhile: taken for a closed popup, the
+; macro clicked elsewhere and closed it. True while waiting, 8 s at most.
+WaitRedButton(b) {
+    static since := 0, last := 0
+    if !PopupRed(b)
+        return false
+    if A_TickCount - last > 3000         ; (a new one)
+        since := A_TickCount
+    last := A_TickCount
+    if A_TickCount - since > 8000
+        return false
+    SetStatus("Clicking Ascend  ·  waiting for the button to turn green")
+    return true
+}
+
 ; The Ascension node somewhere else than before (panned, or zoomed: its size changed).
 NodeMoved(a, b) => Abs(a.x - b.x) > 12 || Abs(a.y - b.y) > 12
     || (a.h > 0 && b.h > 0 && Abs(a.h - b.h) > Max(8, b.h * 0.15))
@@ -3812,7 +3958,7 @@ NodeMoved(a, b) => Abs(a.x - b.x) > 12 || Abs(a.y - b.y) > 12
 ; the game world and letting go over a UI button (Remote Shop) means the game
 ; never sees the release, so it keeps swinging with no clicking needed.
 AttackStep() {
-    global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck, attackNote, menuCheckNow
+    global nextAttack, ascTab, weaponState, lastAttackAt, nextWeaponCheck, attackNote, menuCheckNow, coverSince
     sc := TraceScope("AttackStep", "shop=" PosStr("shop"))
     nextAttack := A_TickCount + 60000            ; if something's missing, try again in a minute
     attackNote := "not done: stopped part way (you used the mouse / keyboard, or it was paused)"
@@ -3842,12 +3988,19 @@ AttackStep() {
         ; 11/29 21:32 the Memory Repository box, right where the drag presses down.
         ; No drag over whatever that is: try again soon, not at the next redo.
         nextAttack := A_TickCount + 30000
-        menuCheckNow := true             ; (look for that box - Memory Repository, a disconnect - on the next tick)
+        menuCheckNow := true             ; (look for that box - Memory Repository, a disconnect, the game's menus - on the next tick)
+        if !coverSince
+            coverSince := A_TickCount    ; (upgrades and ascending wait: TreeHeld)
+        else if A_TickCount - coverSince >= COVER_MAX
+            NoteProblem("cover", "the hotbar hasn't been seen for 3 minutes and nothing to click was found over the game - carrying on with upgrades and ascending")
         attackNote := "not done: the hotbar can't be seen (something over the screen?) - no drag; trying again in 30 s"
         Log("auto attack: the hotbar can't be seen (something over the screen?) - no drag, trying again in 30 s")
         SetStatus("Auto attack: hotbar not found - trying again in 30 s")
         return sc.Ret(false)
     }
+    coverSince := 0
+    if noted.Has("cover")                ; (said again the next time)
+        noted.Delete("cover")
     ; Hold on the game, drag onto Remote Shop, let go there.
     hx := cx + cw // 2, hy := cy + Round(ch * 0.45)
     Trace(Format("drag: press at {},{} (pixel {}), release on Remote Shop {},{} (pixel {})"
@@ -4110,7 +4263,7 @@ EquipWeaponBody() {
 ; look (the next ascend step opens it again). Only a clear "none of them is in
 ; hand" brings the auto attack forward; an unreadable hotbar changes nothing.
 WeaponCheckStep() {
-    global nextAttack, weaponState
+    global nextAttack, weaponState, menuCheckNow
     want := WeaponNames()
     if !want.Length
         return
@@ -4119,8 +4272,10 @@ WeaponCheckStep() {
     if !CloseTree() || aborting
         return tsc.Ret("tree wouldn't close / aborted")
     slots := ReadHotbar()
-    if !slots.Length
-        return tsc.Ret("hotbar unreadable - no conclusion")
+    if !slots.Length {
+        menuCheckNow := true             ; (a box over the game? the next tick looks, before the tree opens over it)
+        return tsc.Ret("hotbar unreadable - no conclusion, looking for something over the game")
+    }
     ; The remembered slot in hand, whatever its name read as: leave it (on 11/29 a
     ; misread hotbar called the Lilac "put away" and the redo swapped it out).
     if (r := RememberedWeapon()) && (s := SlotN(slots, r.n)) && s.state = 1 && WeaponRank(want, r.name) = 1
@@ -4493,8 +4648,38 @@ ReadPhase() {
     if res.detail != ""
         phaseDetail := res.detail
     PhaseMark(SubStr(phase, 1, 1), phaseDay, phaseNote)
+    DeathCheck(cx, cy, cw, ch)
     return true
 }
+
+; You died: the game's "Revive?" window in the middle of the screen ("You died!
+; Revive now, or stay a ghost until the night ends.", Revive R$ / Free Revive).
+; Logged once per death, nothing clicked (user, 12/01: on 12/01 the character died
+; 5 times ~30 s into the day-71 night, and each time the room went back to day 1).
+; Looked for on each day panel read outside the day (nothing spawns then); both OCR
+; modes read the window on the 08:07 shot, and nothing like it on the others.
+DeathCheck(cx, cy, cw, ch) {
+    static dead := 0, missed := 0
+    if phase = "Day" {
+        dead := 0, missed := 0
+        return
+    }
+    text := OcrText(cx + cw * 0.38, cy + ch * 0.32, cw * 0.24, ch * 0.2, "dark", 2)
+    if IsDeathText(text) {
+        missed := 0
+        if !dead {
+            dead := A_TickCount
+            Log(Format("died on Day {}  ·  {}{} - the game's Revive window is up (left alone)"
+                , phaseDay, phase, phaseNote != "" ? " (" phaseNote ")" : ""))
+            Trace("death: revive window text: " StrReplace(Trim(text, "`n"), "`n", " | "))
+        }
+    } else if dead && ++missed >= 2 {        ; (two reads in a row without it: gone)
+        Trace("death: the Revive window is gone (" FmtDuration((A_TickCount - dead) / 1000) " after it came up)")
+        dead := 0, missed := 0
+    }
+}
+
+IsDeathText(text) => RegExMatch(text, "i)\byou\s*died\b|\brevive\s*now\b|\bstay\s*a\s*ghost\b")
 
 ; The day panel read at its spot (client fractions of the region's top-left; the
 ; region is the panel's size at 1440p, 390x260 px, scaled): dark and colour reads.
@@ -4556,12 +4741,22 @@ NightType(rest) {
         return "Darkest Night"
     RegExMatch(s, "^[A-Z0-9]+", &w)
     word := w ? w[0] : ""
-    for t in ["Blitzkrieg", "Mild", "Easy", "Normal", "Hard", "Brutal", "Nightmare", "Armageddon"] {
-        u := StrUpper(t)
-        if word = u || StrLen(word) >= 4 && Abs(StrLen(word) - StrLen(u)) <= 3 && Lev(word, u) <= Max(1, StrLen(u) // 3)
-            || StrLen(word) >= 4 && SubStr(u, 1, StrLen(word)) = word     ; (the start of one: "NIGHTM")
-            return t
-    }
+    ; The same word with OCR's stray marks taken out of it ("NIGHN.DARE"), and the M it
+    ; reads as IVI put back ("ARIVIAGEDDC)N": both 12/01).
+    RegExMatch(s, "^[^\s\-–·•]+", &w)
+    whole := StrReplace(RegExReplace(w ? w[0] : "", "[^A-Z0-9]"), "IVI", "M")
+    for v in [whole, word]
+        for t in ["Blitzkrieg", "Mild", "Easy", "Normal", "Hard", "Brutal", "Nightmare", "Armageddon"] {
+            u := StrUpper(t)
+            if v = u || StrLen(v) >= 4 && Abs(StrLen(v) - StrLen(u)) <= 3 && Lev(v, u) <= Max(1, StrLen(u) // 3)
+                || StrLen(v) >= 4 && SubStr(u, 1, StrLen(v)) = v     ; (the start of one: "NIGHTM")
+                return t
+        }
+    ; The tags after the type ("NIGHTMARE • NOON CRIMSON"): first only when the type
+    ; itself didn't read ("NIGHT • • NOON AMBER", 12/01), so no type then.
+    for t in ["DAWN", "NOON", "DUSK", "MIDNIGHT", "AMBER", "CRIMSON", "INDIGO", "VIOLET"]
+        if Lev(whole, t) <= Max(1, StrLen(t) // 4)
+            return ""
     ; Some other type: only a clean word of 4+ letters, so a scrap of OCR ("Nc" on
     ; 11/29 19:09, half of NIGHTMARE) doesn't become a night type on the charts.
     return RegExMatch(word, "^[A-Z]{4,}$") ? TitleCase(StrLower(word)) : ""
@@ -4749,6 +4944,26 @@ Rates() {
     return r
 }
 
+; Rebirths the next ascension needs with n done: the popup's "Need N rebirths" was
+; 25 for each one done every time (2100 at 84 ... 2200 at 88; 2475 at 99 fits the 2500 cap).
+AscCost(n) => 25 * n
+
+; Seconds to the next ascension and to the last one, from the rebirths still needed
+; and the rate (r = Rates()): the last 15 minutes' for the next, the whole run's for
+; the rest. "" = no rate yet. (It used to go by the average time per ascension: 12/01
+; 20:40 it said 22 min with the button ready.)
+AscEta(c, r) {
+    e := {next: "", all: ""}
+    if !IsObject(c) || c.asc >= c.ascMax || r.rebMin = "" || r.rebMin <= 0
+        return e
+    e.next := Max(0, AscCost(c.asc) - c.reb) / (r.recentMin != "" && r.recentMin > 0 ? r.recentMin : r.rebMin) * 60
+    after := 0
+    loop c.ascMax - c.asc - 1
+        after += AscCost(c.asc + A_Index)
+    e.all := e.next + after / r.rebMin * 60
+    return e
+}
+
 FmtRate(v) => v = "" ? "-" : v >= 100 ? String(Round(v)) : RegExReplace(Round(v, v >= 10 ? 1 : 2), "\.?0+$")
 
 FmtDuration(sec) {
@@ -4759,30 +4974,174 @@ FmtDuration(sec) {
          : Format("{}m {:02}s", sec // 60, Mod(sec, 60))
 }
 
-; The interactive rate chart, on this PC (Discord's phone app can't open it, user
-; 11/29): this run, or the last one once stopped, as data\chart.html in your
-; browser - hover for the numbers, drag to zoom, rebirths / min per phase. While
-; running it's made between steps (the helper is in use mid-step).
-; With the macro started afresh (no run in memory: 11/29 23:13 the button seemed to
-; do nothing, it only said so in the status bar), the last run comes from
-; LAST_RUN_FILE, which SaveRunData keeps up to date.
-OpenChart(*) {
-    global pendingChart, acting
-    have := startTick && rateLog.Length >= 2
-    if !have && !FileExist(LAST_RUN_FILE) {
-        SetStatus("No rate chart yet: a run needs a few minutes of count reads first")
-        MsgBox("There's no run to chart yet: start the macro and give it a few minutes of reading the counts.", "Rate chart", "Iconi T15")
-        return
+; The Graphs window (user, 12/01: graphs in the macro itself, not the browser).
+; Pictures the helper draws at the window's size: this run's rate chart (the one
+; Discord gets), and from the daily logs + the run history (UfGraphs): rebirths,
+; time per ascension, the in-game day through a date, and a day-by-day history.
+; The picture area is 960x520 window units; Windows' scaling makes that 1200x650
+; pixels at 125%, the size the helper is asked for, so nothing gets stretched.
+OpenGraphs(*) {
+    if !ui.HasProp("graphs")
+        BuildGraphs()
+    ui.graphs.Show()
+    if gr.kind = ""
+        gr.kind := startTick && rateLog.Length >= 2 || FileExist(LAST_RUN_FILE) ? "run" : "history"
+    GraphShow(gr.kind)
+}
+
+BuildGraphs() {
+    g := Gui("-MaximizeBox", "Unsungfield graphs")
+    g.BackColor := TH.bg
+    g.MarginX := 0, g.MarginY := 0
+    g.SetFont("s10 c" TH.text, "Segoe UI")
+    g.OnEvent("Close", (*) => ui.graphs.Hide())
+    g.OnEvent("Escape", (*) => ui.graphs.Hide())
+    ui.graphs := g, ui.gTabs := Map()
+    x := 20
+    for t in [["run", "This run"], ["rebirths", "Rebirths"], ["asc", "Ascensions"], ["days", "Day progress"], ["history", "History"]] {
+        b := g.Add("Text", Format("x{} y14 w116 h34 Center 0x200 Background{}", x, TH.line), t[2])
+        b.SetFont("s10 norm c" TH.text)
+        b.OnEvent("Click", GraphShow.Bind(t[1]))
+        ui.gTabs[t[1]] := {ctl: b, grp: Hoverable([b], TH.line, TH.lineHi)}
+        x += 122
     }
-    if running && have {
-        pendingChart := true
-        return SetStatus("Making the rate chart...")
+    ; on the right: the range (rebirths / ascensions / history) or the date (day
+    ; progress), then Refresh
+    ui.gRange := g.Add("DropDownList", "x640 y19 w170 Choose1", ["Everything", "Last 7 days", "Last 30 days"])
+    ui.gRange.OnEvent("Change", GraphOption)
+    ui.gDate := g.Add("DropDownList", "x640 y19 w170")
+    ui.gDate.OnEvent("Change", GraphOption)
+    r := g.Add("Text", "x820 y14 w160 h34 Center 0x200 Background" TH.accent, "Refresh")
+    r.SetFont("s10 bold c" TH.onAccent)
+    r.OnEvent("Click", (*) => GraphShow(gr.kind))
+    Hoverable([r], TH.accent, TH.accentHi)
+    g.Add("Text", "x20 y60 w960 h520 Background" TH.card)
+    ui.gPic := g.Add("Picture", "x20 y60 w960 h520")
+    ui.gMsg := g.Add("Text", "x20 y588 w960 h20 Background" TH.bg)
+    ui.gMsg.SetFont("s9 c" TH.dim)
+    g.Show("w1000 h616 Hide")
+}
+
+GraphShow(kind, *) {
+    gr.kind := kind
+    for k, t in ui.gTabs {
+        on := k = kind
+        t.grp.normal := on ? TH.accent : TH.line, t.grp.hi := on ? TH.accentHi : TH.lineHi
+        t.ctl.SetFont(on ? "bold c" TH.onAccent : "norm c" TH.text)
+        PaintGroup(t.grp, false)
     }
+    ui.gRange.Visible := kind = "rebirths" || kind = "asc" || kind = "history"
+    ui.gDate.Visible := kind = "days"
+    ui.gMsg.Value := "Drawing..."
+    GraphDrawSoon()
+}
+
+GraphOption(*) {
+    gr.range := ["all", "7", "30"][ui.gRange.Value]
+    if ui.gDate.Value && ui.gDate.Value <= gr.dates.Length
+        gr.date := gr.dates[ui.gDate.Value]
+    GraphShow(gr.kind)
+}
+
+; Between the main loop's steps (a step may be using the helper): once nothing is
+; acting. (Not left to the loop itself: with this window in front, Roblox isn't
+; the active window and the loop takes no steps.)
+GraphDrawSoon() {
+    global acting
     if acting
-        return SetTimer(OpenChart, -200)
+        return SetTimer(GraphDrawSoon, -200)
     acting := true
-    try MakeChart(have ? "" : LAST_RUN_FILE)
+    try DrawGraph()
     finally acting := false
+}
+
+DrawGraph() {
+    if !ui.HasProp("graphs")
+        return
+    s := A_ScreenDPI / 96
+    DirCreate(WORK_DIR)
+    png := WORK_DIR "\graph" A_TickCount ".png", r := "", note := ""
+    try {
+        if gr.kind = "run" {
+            have := startTick && rateLog.Length >= 2
+            if !have && !FileExist(LAST_RUN_FILE)
+                return GraphNote("No run to chart yet: start the macro and give it a few minutes of reading the counts.", true)
+            data := WORK_DIR "\graph_run.txt"
+            if have
+                WriteChartData(data)
+            else
+                FileCopy(LAST_RUN_FILE, data, 1)
+            r := Helper("chart", data, png)
+            try FileDelete(data)
+            note := have ? (running ? "This run so far" : "The last run") : "The last run, as saved"
+        } else {
+            r := Helper("graph", gr.kind, png, Round(960 * s), Round(520 * s), Round(s, 3)
+                , gr.kind = "days" ? gr.date : gr.range, LOG_DIR, LOG_FILE, HISTORY_FILE, running ? 1 : 0)
+            if RegExMatch(r, "dates=([\d,-]*)", &m)
+                GraphDates(m[1])
+            note := gr.kind = "rebirths" ? "From the run history (data\unsungfield_history.csv)" : "From the macro's daily logs (data\logs, the last 7 days)"
+        }
+    } catch as e
+        r := "ERROR " e.Message
+    if SubStr(Trim(r, " `r`n"), 1, 2) != "OK" || !FileExist(png) {
+        why := Trim(r, " `r`n") = "" ? "no answer from the helper" : Trim(r, " `r`n")
+        try FileDelete(png)
+        return GraphNote("Couldn't draw it (" why ")", true)
+    }
+    PngSize(png, &pw, &ph)
+    if !pw
+        pw := Round(960 * s), ph := Round(520 * s)
+    w := Round(pw / s), h := Round(ph / s)
+    ui.gPic.Value := "*w" pw " *h" ph " " png
+    ui.gPic.Move(20 + Max(0, (960 - w) // 2), 60 + Max(0, (520 - h) // 2), w, h)
+    ui.gPic.Visible := true
+    if gr.file != "" && gr.file != png
+        try FileDelete(gr.file)
+    gr.file := png
+    GraphNote(note "  ·  drawn at " FormatTime(, "HH:mm:ss") "  ·  Refresh for newer numbers")
+}
+
+GraphNote(text, clear := false) {
+    if clear
+        ui.gPic.Visible := false
+    ui.gMsg.Value := text
+}
+
+; The dates the logs have day readings for (newest first), into the date list.
+GraphDates(list) {
+    dates := list = "" ? [] : StrSplit(list, ",")
+    same := dates.Length = gr.dates.Length
+    for i, d in dates
+        if same && d != gr.dates[i]
+            same := false
+    if same
+        return
+    gr.dates := dates
+    ui.gDate.Delete()
+    names := []
+    for d in dates
+        names.Push(FormatTime(StrReplace(d, "-") "000000", "ddd d MMM yyyy"))
+    ui.gDate.Add(names)
+    pick := 1
+    for i, d in dates
+        if d = gr.date
+            pick := i
+    if dates.Length
+        ui.gDate.Choose(pick), gr.date := dates[pick]
+}
+
+; A PNG's width and height (its IHDR chunk), 0 if it can't be read.
+PngSize(path, &w, &h) {
+    w := 0, h := 0
+    try {
+        f := FileOpen(path, "r")
+        f.Seek(16)
+        b := Buffer(8)
+        f.RawRead(b, 8)
+        f.Close()
+        w := (NumGet(b, 0, "UChar") << 24) | (NumGet(b, 1, "UChar") << 16) | (NumGet(b, 2, "UChar") << 8) | NumGet(b, 3, "UChar")
+        h := (NumGet(b, 4, "UChar") << 24) | (NumGet(b, 5, "UChar") << 16) | (NumGet(b, 6, "UChar") << 8) | NumGet(b, 7, "UChar")
+    }
 }
 
 ; The current run's chart data, kept on disk (every minute while running, and at the
@@ -4794,37 +5153,6 @@ SaveRunData() {
         WriteChartData(LAST_RUN_FILE ".tmp")
         FileMove(LAST_RUN_FILE ".tmp", LAST_RUN_FILE, 1)
     }
-}
-
-; from: a saved run's chart data (LAST_RUN_FILE), "" = the run in memory.
-MakeChart(from := "") {
-    DirCreate(WORK_DIR)
-    data := WORK_DIR "\chart_pc.txt", png := WORK_DIR "\chart_pc.png", page := DATA_DIR "\chart.html"
-    r := ""
-    try {
-        if from != ""
-            FileCopy(from, data, 1)
-        else
-            WriteChartData(data)
-        if FileExist(HISTORY_FILE)       ; (past runs, for the page's table)
-            FileAppend("hist " HISTORY_FILE "`n", data, "UTF-8-RAW")
-        try FileDelete(page)
-        r := Helper("chart", data, png, page)
-    } catch as e
-        r := "ERROR " e.Message
-    try FileDelete(data)
-    try FileDelete(png)
-    if !FileExist(page) {
-        why := Trim(r, " `r`n") = "" ? "no answer from the helper" : Trim(r, " `r`n")
-        Problem("rate chart: couldn't make it (" why ")")
-        SetStatus("Couldn't make the rate chart")
-        if !running
-            MsgBox("Couldn't make the rate chart (" why ").", "Rate chart", "Icon! T15")
-        return
-    }
-    try Run(page)                        ; (your default browser)
-    Log("rate chart opened in the browser (data\chart.html" (from != "" ? ", the last run as saved" : "") ")")
-    SetStatus("Rate chart opened in your browser (data\chart.html)")
 }
 
 ; The chart's data for the helper: seconds since the start, rebirths earned / ascensions so far.
@@ -4858,8 +5186,8 @@ StatusReport(kind) {
         ; Not while walking the menus: the tree would open over them (11/30 16:15, the
         ; lobby's buttons were then clicked through it and the walk went round in circles).
         ; The counts read last are sent instead.
-        if rj.on
-            Trace("status update: rejoining - not opening the tech tree to read the counts")
+        if rj.on || TreeHeld()
+            Trace("status update: " (rj.on ? "rejoining" : "something covers the game") " - not opening the tech tree to read the counts")
         else if EnsureAscTab() {
             Sleep 200
             CheckCounts()
@@ -4978,6 +5306,7 @@ TabGreen(t) {
 
 ; Centre of the purple Ascension node, or "" if it isn't on screen.
 FindNode() {
+    global popupSeen := ""
     sc := TraceScope("FindNode")
     return sc.Ret(FindNodeBody())
 }
@@ -5017,10 +5346,24 @@ FindNodeBody() {
 ; pink): the helper's node finder knows it by its level box ("ASC 52") with the
 ; node's colour above it. The node's middle is ~2.4 box heights above the box's
 ; (2.3 boosted, 2.7 not, measured at two zooms).
+; An open popup has a level box too ("LV 85/...", 112x27 at any zoom, flatter than a
+; node's 48x15): that's not the node, but it tells where the popup's button is
+; (popupSeen). On 12/01 it was taken for the node and the click closed the popup.
 NodeFromBoxes(x, y, w, h, retried := false) {
+    global popupSeen
+    boxes := []
     for line in StrSplit(Helper("nodes", x, y, w, h), "`n", "`r") {
         f := StrSplit(line, "|")
-        if f.Length >= 6 && f[5] = "1" {
+        if f.Length < 6
+            continue
+        if IsPopupLevelBox(f[3], f[4]) {
+            popupSeen := ButtonFromLevelBox(f[1], f[2], f[3])
+            Trace(Format("an open popup's level box at {},{} ({}x{}): its button would be at {},{}", f[1], f[2], f[3], f[4], popupSeen.x, popupSeen.y))
+        } else
+            boxes.Push(f)
+    }
+    for f in boxes {
+        if f[5] = "1" {
             bh := Integer(f[4])
             n := {x: f[1] + f[3] // 2, y: f[2] + bh // 2 - Round(bh * 2.4), h: bh * 5}
             Trace(Format("Ascension node from its level box at {},{} ({}x{}): {},{}", f[1], f[2], f[3], bh, n.x, n.y))
@@ -5041,6 +5384,12 @@ NodeFromBoxes(x, y, w, h, retried := false) {
     Trace("no Ascension level box either")
     return ""
 }
+
+; The level box of an open popup rather than of a node in the tree.
+IsPopupLevelBox(w, h) => w >= 80 && w > h * 3.7
+
+; The popup's button from its level box's top-left corner and width (112 px at 1440p).
+ButtonFromLevelBox(x, y, w) => {x: Round(x - 44 * w / 112), y: Round(y + 174 * w / 112)}
 
 ; Finds the "Max every other skill first" button of the popup that opened
 ; after clicking the node at (nx, ny). Only the button's own words count: the
@@ -5106,8 +5455,7 @@ InChat(x, y) {
 ; must be purple: the node was just clicked right above the button, so Roblox's
 ; white hand cursor can sit on one of them (it read F6F6F6 there).
 PopupShown(b) {
-    c := Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198, b.x - 100, b.y, b.x + 100, b.y, b.x + 60, b.y - 198
-        , b.x + 120, b.y - 198)
+    c := AscPopupPixels(b)
     l := c[1], r := c[2], t := c[3]
     purple := IsPurple(t) + IsPurple(c[6]) + IsPurple(c[7])
     kl := ButtonKind(l), kr := ButtonKind(r)
@@ -5122,6 +5470,22 @@ PopupShown(b) {
         , Hex(l), PopupButtonKind(l) = "" ? "?" : PopupButtonKind(l), Hex(r), PopupButtonKind(r) = "" ? "?" : PopupButtonKind(r)
         , Hex(t), IsPurple(t) ? "purple" : "not purple", Hex(c[6]), Hex(c[7]), purple))
     return ok
+}
+
+; The bar's left / right end, the title, the bar again (further in) and the title again twice.
+AscPopupPixels(b) => Pixels(b.x - 130, b.y, b.x + 130, b.y, b.x, b.y - 198, b.x - 100, b.y, b.x + 100, b.y, b.x + 60, b.y - 198
+    , b.x + 120, b.y - 198)
+
+; The popup is open with its button red (see WaitRedButton): white text can cover up
+; to two of the bar's four points.
+PopupRed(b) => PopupRedFrom(AscPopupPixels(b))
+PopupRedFrom(c) => IsRedButton(c[1]) + IsRedButton(c[2]) + IsRedButton(c[4]) + IsRedButton(c[5]) >= 2
+    && IsPurple(c[3]) + IsPurple(c[6]) + IsPurple(c[7]) >= 2
+
+; C9392C, 912D23 under the mouse. (The red tint's greys stay far paler: C5918C.)
+IsRedButton(c) {
+    r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+    return r >= 0x80 && r - g >= 0x50 && r - b >= 0x50 && Abs(g - b) <= 0x28
 }
 
 ReadCounts() {
@@ -5312,9 +5676,10 @@ SendReport(kind, extra := "") {
     shot := ""
     ; (only with Roblox in front: the capture is that patch of the screen, so another
     ; window covering it, a browser or a chat, would go to Discord instead)
-    if (cfg.attachShot || kind = "shot" || kind = "weapon") && !WinActive(ROBLOX)
+    wantShot := cfg.attachShot || kind = "shot" || kind = "weapon" || kind = "mark"
+    if wantShot && !WinActive(ROBLOX)
         Trace("screenshot left out: Roblox isn't the window in front (" ActiveWindowName() ")")
-    else if (cfg.attachShot || kind = "shot" || kind = "weapon") && Client(&cx, &cy, &cw, &ch) {
+    else if wantShot && Client(&cx, &cy, &cw, &ch) {
         file := WORK_DIR "\shot" n ".jpg"     ; JPEG: much smaller than a PNG, so a quicker upload
         if InStr(Helper("shot", cx, cy, cw, ch, file, HdrBoosted() ? "1.6" : "1"), "OK") = 1
             shot := file
@@ -5463,10 +5828,11 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     static titles := Map("status", "Status update", "ascend", "Ascended!", "start", "Macro started"
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
                        , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
-                       , "exit", "Macro exited", "rejoin", "Rejoin", "shot", "Screenshot", "weapon", "Weapon trick")
+                       , "exit", "Macro exited", "rejoin", "Rejoin", "shot", "Screenshot", "weapon", "Weapon trick"
+                       , "mark", "Marked problem")
     static colors := Map("status", 5793266, "ascend", 15844367, "start", 5763719, "resume", 5763719, "stop", 15548997
                        , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997, "rejoin", 5763719, "shot", 5793266
-                       , "weapon", 5793266)
+                       , "weapon", 5793266, "mark", 15105570)
     c := counts
     fields := []                         ; [name, value, inline]
     F(name, value, inline := true) => fields.Push([name, value, inline])
@@ -5487,13 +5853,12 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
             F("Ascensions / min", FmtRate(r.ascMin))
             F("Ascensions / hour", FmtRate(r.ascMin = "" ? "" : r.ascMin * 60))
             F("Time per ascension", FmtDuration(r.perAsc))
-            if cfg.showEta && IsObject(c) && r.perAsc != "" {
-                left := c.ascMax - c.asc
-                F("To " c.ascMax " ascensions", left <= 0 ? "Done!" : left " left  ·  ~" FmtDuration(left * r.perAsc))
-                if running && ascLog.Length {
-                    due := r.perAsc - (A_TickCount - ascLog[ascLog.Length][1]) / 1000
-                    F("Next ascension", due > 0 ? "in ~" FmtDuration(due) : "any moment (" FmtDuration(-due) " over)")
-                }
+            if cfg.showEta && IsObject(c) {
+                left := c.ascMax - c.asc, eta := AscEta(c, r)
+                if left <= 0 || eta.all != ""
+                    F("To " c.ascMax " ascensions", left <= 0 ? "Done!" : left " left  ·  ~" FmtDuration(eta.all))
+                if running && eta.next != ""
+                    F("Next ascension", eta.next > 0 ? "in ~" FmtDuration(eta.next) : "any moment")
             }
         }
         F("Runtime", Runtime())
@@ -5519,10 +5884,10 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
         if kind = "stop" && startTick && cfg.stopSummary
             F("Session summary", SessionSummary(), false)
     }
-    if kind = "shot" || kind = "weapon" {   ; (asked from Discord: just the essentials)
+    if kind = "shot" || kind = "weapon" || kind = "mark" {   ; (asked from Discord: just the essentials)
         fields := fields.Length >= 2 ? [fields[1], fields[2]] : fields
         F("Day / night", PhaseText(), false)
-        if kind = "shot"
+        if kind != "weapon"
             F("Doing now", activity != "" ? activity : running ? "-" : "Stopped", false)
     }
     fs := ""
@@ -5531,7 +5896,7 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     failed := IsObject(extra) && extra.HasProp("failed") && extra.failed
     ping := ValidUserId(cfg.userId) && (kind = "ascend" && cfg.pingAscend || (kind = "alert" || failed) && cfg.pingAlerts)
     title := kind = "alert" && IsObject(extra) ? "Alert: " extra.title
-           : (kind = "rejoin" || kind = "weapon") && IsObject(extra) ? extra.title
+           : (kind = "rejoin" || kind = "weapon" || kind = "mark") && IsObject(extra) ? extra.title
            : kind = "stop" && !cfg.stopSummary ? "Macro stopped" : titles[kind]
     s := '{'
     if !edit && !BotOn()                 ; (an edit can't change the name; a bot posts under its own)
@@ -5540,7 +5905,7 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     s .= ',"allowed_mentions":' (ping ? '{"users":[' Json(cfg.userId) ']}' : '{"parse":[]}')
     color := failed ? 15548997 : colors[kind]
     s .= ',"embeds":[{"title":' Json(title) ',"color":' color
-    if IsObject(extra) && extra.HasProp("text")
+    if IsObject(extra) && extra.HasProp("text") && extra.text != ""
         s .= ',"description":' Json(extra.text)
     s .= ',"fields":[' fs ']'
     if hasShot
@@ -5567,14 +5932,15 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     ; screenshot messages (a plain webhook can't have them). The two that leave the
     ; game ask "are you sure?" first (the bot process does that).
     ; (at most 5 buttons to a row: Weapon trick starts a second one)
-    if BotOn() && (kind = "status" || kind = "start" || kind = "resume" || kind = "test" || kind = "shot" || kind = "stop" || kind = "weapon")
+    if BotOn() && (kind = "status" || kind = "start" || kind = "resume" || kind = "test" || kind = "shot" || kind = "stop" || kind = "weapon" || kind = "mark")
         s .= ',"components":[{"type":1,"components":['
             . '{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},'
             . '{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},'
             . '{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},'
             . '{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},'
             . '{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]}'
-            . ',{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"}]}]'
+            . ',{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},'
+            . '{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]'
     s .= '}'
     return s
 }
@@ -6060,6 +6426,8 @@ RunSelfTest() {
     FileAppend(BuildPayload("status", true, true, "", true) "`n", "*")      ; (with the buttons, no username)
     FileAppend(BuildPayload("shot", true) "`n", "*")
     FileAppend(BuildPayload("weapon", true, false, {title: "Weapon trick", text: "**Weapon:** Ascended Lilac already equipped (slot 4)", failed: false}) "`n", "*")
+    FileAppend(BuildPayload("mark", true, false, {title: "Marked problem 2", text: 'stuck on the "box"'}) "`n", "*")
+    FileAppend(BuildPayload("mark", true, false, {title: "Marked problem 3", text: ""}) "`n", "*")
     FileAppend(Format("bot token in the log: {}`n", Redact("token " cfg.botToken)), "*")
     ; the ON/OFF switches, with both set up
     keepSw := [cfg.botOn, cfg.webhookOn, cfg.webhook], cfg.webhook := "https://discord.com/api/webhooks/111/AbC-1"
@@ -6112,7 +6480,24 @@ RunSelfTest() {
     cfg.deploySpot := 5, st := NewRejoin()
     pl := MenuPlan([{text: "OF S", x: 1254, y: 1171, w: 50, h: 11, chat: false}, deploy[2]], st, (*) => "2")
     FileAppend(Format("deploy, 'OF S', want 5, reads '2': {} at {},{}`n", pl.what, pl.x, pl.y), "*")
+    ; 12/02 14:45: the save still loading (wait), and "OF 9" read as "9" (still the deploy screen)
+    L4(t, x, y, w, h) => {text: t, x: x, y: y, w: w, h: h, chat: false}
+    bottom := [L4("< BACK", 1076, 1348, 92, 17), L4("RANDOM", 1388, 1347, 103, 17), L4("9", 1293, 1171, 11, 11)]
+    loading := [L4("Load ing :", 1185, 1037, 110, 15), L4("bank", 1318, 1037, 58, 13)
+              , L4("LOADING", 1073, 1241, 141, 18), L4("YOUR", 1241, 1241, 78, 18), L4("SAVE. ..", 1343, 1241, 136, 18)]
+    for c in [["save loading", Joined(bottom, loading), "private"], ["save loading, not our server", Joined(bottom, loading), "public"]
+            , ["only the map loading", Joined(bottom, [loading[1], loading[2]]), "private"], ["'OF 9' read as '9'", bottom, "private"]] {
+        st := NewRejoin(), st.phase := c[3]
+        pl := MenuPlan(c[2], st)
+        FileAppend(Format("deploy, {}: {} -> {}{}  deployed {}`n", c[1], pl.kind = "" ? "(not a menu)" : pl.kind, pl.what
+            , pl.x = "" ? " (wait)" : " at " pl.x "," pl.y, st.deployed), "*")
+    }
     cfg.deploySpot := keepSpot
+    ; the Memory Repository box's buttons, and a note from Discord
+    mb := MemoryButtons([L4("O MEMORY REPOSITORY", 812, 352, 355, 31), L4("100 ASCEND CREDIT", 1290, 960, 188, 20), L4("NOT NOW", 1568, 1052, 118, 18)])
+    FileAppend(Format("memory box: {} credit {} not now {}  ·  another screen: {}`n", mb.box, mb.credit ? mb.credit.x : "-", mb.notNow ? mb.notNow.x : "-"
+        , MemoryButtons([L4("ASCENSION 93", 1521, 328, 107, 8)]).box), "*")
+    FileAppend("note: '" CleanNote(" it's`tstuck`r`non the box ") "'  a 400-character one: " StrLen(CleanNote(StrReplace(Format("{:400}", ""), " ", "x"))) "`n", "*")
     ; weapon names as OCR reads them under the hotbar slots
     for t in [["Ascended Lilao", "Ascended Lilac"], ["Ascenclecl Lilac...", "Ascended Lilac"], ["Shattered Sun", "Ascended Lilac"]
             , ["Shatterod Sun", "Shattered Sun"], ["Curve Blade +10", "Shattered Sun"]
@@ -6170,6 +6555,25 @@ RunSelfTest() {
         r := PhaseFromLines(set)
         FileAppend(Format("day panel {}: {}`n", A_Index, r ? Format("day {} {} '{}'{}", r.day, r.phase, r.note, r.detail != "" ? " - " r.detail : "") : "not read"), "*")
     }
+    ; time to the next ascension / to 100: rebirths, ascensions, rates (whole run, last 15 min)
+    for t in [[2148, 86, 25.1, 24.6], [2150, 86, 25.1, 24.6], [0, 88, 24.4, ""], [100, 99, 25, 25], [0, 100, 25, 25], [50, 88, "", ""], [50, 88, 0, ""]] {
+        e := AscEta({reb: t[1], rebMax: 2500, asc: t[2], ascMax: 100}, {rebMin: t[3], recentMin: t[4]})
+        FileAppend(Format("eta {} rebirths, {} ascensions, {}/min: next {}, to 100 {}`n", t[1], t[2], FmtRate(t[3]), FmtDuration(e.next), FmtDuration(e.all)), "*")
+    }
+    ; the Ascension popup's button, as captured on 12/01: red (3 times), grey, green, tinted
+    for t in [["19:11:15", 0xFDF7F6, 0x922C23, 0xAE61BF, 0xE6CAC9, 0x922C23, 0xB867CB, 0xC26CD6]
+            , ["19:11:18", 0xFFFFFF, 0xC9392C, 0xAC65CC, 0xC9392C, 0xC9392C, 0xB76BD9, 0xC170E6]
+            , ["20:40:51", 0xFDF8F7, 0x912D23, 0xAF63C1, 0x912D23, 0x912D23, 0xB968CD, 0xC36ED9]
+            , ["grey", 0x8D8A84, 0x8D8A84, 0xAC65CC, 0x8D8A84, 0x8D8A84, 0xB76BD9, 0xC170E6]
+            , ["green", 0x216F37, 0x216F37, 0xAB64CB, 0x216F37, 0x216F37, 0xB66AD9, 0xC170E5]
+            , ["grey with the red tint", 0xCAB0AD, 0xCAADAA, 0xB459A3, 0x5F4747, 0x3E2425, 0xBC5DAC, 0xC35FB2]
+            , ["no popup, a red scene", 0x6C2A2C, 0xC9392C, 0x743A31, 0xC9392C, 0xC9392C, 0x743B38, 0x753B3D]]
+        FileAppend(Format("ascend button {}: {}`n", t[1], PopupRedFrom([t[2], t[3], t[4], t[5], t[6], t[7], t[8]]) ? "red" : "not red"), "*")
+    ; level boxes: a popup's (and the button it gives), or a node's at several zooms
+    for t in [[1440, 140, 112, 27], [1492, 367, 112, 26], [1457, 95, 112, 26], [1372, 482, 48, 15], [1386, 446, 54, 17], [1415, 608, 69, 22], [1372, 475, 48, 22]] {
+        b := ButtonFromLevelBox(t[1], t[2], t[3])
+        FileAppend(Format("level box {}x{}: {}`n", t[3], t[4], IsPopupLevelBox(t[3], t[4]) ? "a popup's, button " b.x "," b.y : "a node's"), "*")
+    }
     ; Roblox's chat icon, as captured on the 11/29 debug shots (four points in the bubble, the top bar)
     for t in [["11:39 closed", 0x161517, 0x84A8FF, 0x383739, 0x19181A, 0x171517]
             , ["11:41 closed", 0x161518, 0x84A8FF, 0x38373A, 0x19181B, 0x161517]
@@ -6181,7 +6585,9 @@ RunSelfTest() {
         FileAppend(Format("chat icon {}: {}`n", t[1], ChatOpenFrom(px := [t[2], t[3], t[4], t[5], t[6]]) ? "open"
             : ChatClosedFrom(px) ? "closed" : "can't tell"), "*")
     ; night types as read after "NIGHT -": known ones, slips, a clean new word, scraps
-    for s in ["- BLITZKRIEG", "- MILD • DAWN", "- NIGHTM", "- Nc", "- BRUTAL NOOf", "ARtvlAGEDDON", "- DARKEST NIGHT - FOURTH", "- WEIRDO", "- 7x"]
+    for s in ["- BLITZKRIEG", "- MILD • DAWN", "- NIGHTM", "- Nc", "- BRUTAL NOOf", "ARtvlAGEDDON", "- DARKEST NIGHT - FOURTH", "- WEIRDO", "- 7x"
+            , "• • NOON AMBER", "• • MIDNIGHT VIOLET", "• • DAWN VIOLET", "• NOON INDIGO", "• DAWI", "- NIGHn.dARE DUSK VIOLET", "- NIGHT/ARE DUSK AMBER"
+            , "ARIVIAGEDDC)N", "• ARLIAGEDDON • DAWN VIOLET", "- ARMAGEDDON NOON INDIGO", "- EASY MIDNIGHT INDIGO", "- BRUTAL•DUSK AMBER"]
         FileAppend(Format("night type '{}': '{}'`n", s, NightType(s)), "*")
     global phase, phaseNote, phaseDay, phaseSince, phaseSeen
     keep := [phase, phaseNote, phaseDay, phaseSince, phaseSeen]
