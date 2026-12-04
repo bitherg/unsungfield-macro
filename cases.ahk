@@ -766,6 +766,20 @@ CaseShowPrice() {
     ui.casePrice.Value := n ? str : "Nothing picked: no cases are opened."
 }
 
+; The "Ascending" card on the Title cases page: what its interval is for with your switches.
+CaseShowCheck() {
+    if !ui.HasProp("caseCheckHint")
+        return
+    used := CaseTreeUsed()
+    ui.caseCheckLbl.Value := cfg.autoAscend || !used ? "Check if I can ascend every (minutes)" : "Check for upgrades every (minutes)"
+    ui.caseCheckLbl.SetFont("c" (used ? TH.text : TH.dim))
+    ui.caseCheck.Enabled := used
+    ui.caseCheckHint.Value := !used ? "Not used: auto ascend and auto upgrade are off" (cfg.autoUpgrade ? " (auto upgrade has no buy order)" : "")
+        . ", so it opens cases without a break."
+        : "The tech tree is closed while cases are opened. It also looks sooner when your rebirth rate says "
+        . (cfg.autoAscend ? "an ascension or the next upgrade is due." : "the next upgrade is affordable.")
+}
+
 ; ---- the positions page
 
 CaseShowSpots() {

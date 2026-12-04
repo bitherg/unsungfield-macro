@@ -35,7 +35,7 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "2.0.0"
+VERSION    := "2.0.1"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
@@ -474,6 +474,8 @@ SaveSettings(*) {
             HideOverlay()
         if k = "showCraft"
             HudShow()
+        if k = "autoAscend" || k = "autoUpgrade"
+            CaseShowCheck()
     }
     ShowWebhookStatus()
 }
@@ -849,8 +851,9 @@ BuildGui() {
         L.bg := TH.bg, L.y += 18
     }
     Hint(text, lines := 1) {
-        Txt(Format("x{} y{} w{} h{}", CX + 16, L.y - 6, CW - 32, 17 * lines), text, "s8 c" TH.dim)
+        h := Txt(Format("x{} y{} w{} h{}", CX + 16, L.y - 6, CW - 32, 17 * lines), text, "s8 c" TH.dim)
         L.y += 17 * lines
+        return h
     }
     Toggle(label, value, note := "", noteLines := 1) {
         t := UiToggle(win, CX + 16, L.y, CW - 32, label, value, L.bg)
@@ -869,7 +872,7 @@ BuildGui() {
         return e
     }
     NumRow(label, value, note := "", opts := "Number Right") {
-        Txt(Format("x{} y{} w{} h32 0x200", CX + 16, L.y, CW - 140), label)
+        L.lbl := Txt(Format("x{} y{} w{} h32 0x200", CX + 16, L.y, CW - 140), label)
         e := Field(CX + CW - 112, L.y + 1, 96, value, opts)
         L.y += 36
         if note != ""
@@ -1018,7 +1021,8 @@ BuildGui() {
     CardEnd()
     Card("Ascending")
     ui.caseCheck := NumRow("Check if I can ascend every (minutes)", cfg.caseCheckMin)
-    Hint("The tech tree is closed while cases are opened. It also looks sooner when your rebirth rate says an ascension or the next upgrade is due.", 2)
+    ui.caseCheckLbl := L.lbl
+    ui.caseCheckHint := Hint("", 2)                ; (CaseShowCheck: the words follow auto ascend / upgrade)
     CardEnd()
     Card("Where it clicks")
     ui.caseCalSum := PosRow(["Set by hand", ShowPage.Bind("CasePos")])
@@ -1220,6 +1224,7 @@ BuildGui() {
     ShowWebhookStatus()
     ShowPositions()
     ShowOrder()
+    CaseShowCheck()
     CraftShow()
     UpdateButtons()
     win.Show("w" CX + CW + 28 " h" H " Hide")
@@ -7401,6 +7406,7 @@ ShowPreset() {
 
 ShowOrder() {
     ShowPreset()
+    CaseShowCheck()                      ; (an empty order: no upgrades)
     if !order.Length {
         ui.orderText.Value := "Nothing picked yet. Press 'Edit order on the tree' and click the skills in the order you want them."
         return
