@@ -1,0 +1,387 @@
+# Unsungfield's crafting recipes, for the planner (crafting.ahk). From the game's Codex, December 2, 2026 update.
+# One recipe per line:  machine | makes | how many | price $ | seconds | energy | tech that unlocks it ("" = none or not known) | ingredients
+# All ingredient names were read off the game's tooltips on December 3, 2026. "? 15, 8, 5" in a recipe = only the amounts are
+# known (say, after a game update): name them in the planner (kept in data\unsungfield_crafting.ini, not here).
+# An item with several recipes uses the first one (or, with "Crush ore first", the one made from dust).
+# "raw | item | where it's found" = what you gather. "drops: ..." = creatures and their chance, from the same tooltips
+# ("and 2 more": the tooltip shows only the first few).
+raw | Aegis Driver Core | drops: every boss 100% (everyone who damaged it)
+raw | Aluminium Ore | ground piles, Mine Drill 7%
+raw | Anomaly Alloy | drops: Block Amalgam, Flying Wheels, Mimi Cry, Red War Drone and 1 more 5%
+raw | Armored Tread | drops: Red War Behemoth 30%; Red War Flak Tank, Red War Offense Tank, Red War Rocket Tank 12%; other Elite Reinforced creatures 5%
+raw | Blue Crystal Shard | drops: Blade Crystal, Blue Crystal Golem, Flying Blue Tesseract, Prism Strider and 1 more 5%
+raw | Blue Fragmentum | loot orb from creatures, or 4 Green in the Fragment Fuser Furnace
+raw | Cancerous Clump | drops: Claw Figure, Figure A, Figure B, Figure C and 6 more 5%
+raw | Cancerous Clump With Lilac Scent | drops: Flying Hand, Purple Brute, Purple Worm, other Purple creatures 5%
+raw | Charged Coil | drops: Floating Green Lightning 5%
+raw | Chitin Plate | drops: Centipede, Purple Spider, Purple Thornback, Shield Breaker 5%
+raw | Coal | rocks, Mine Drill 13%
+raw | Cobalt Ore | Mine Drill 1%, Advanced Drill 8%
+raw | Coolant Cell | drops: Blue Walker 1%
+raw | Copper Ore | rocks (Iron Pickaxe), Mine Drill 11%, Advanced Drill 5%
+raw | Darksteel Plating | drops: Doom Ball, Quadro Leg Revenant, Red War Howitzer, Shielded Mini Boss Steel Revenant 1%
+raw | Eclipse Shard | drops: Choir, Eyepopper, Umbra 15%
+raw | Elite Circuit | drops: Red Spider Sniper, Red War Behemoth, Red War Flak Tank, Red War Offense Tank and 4 more 1%
+raw | Elsewhere Core | drops: Elsewhere 10%
+raw | Evil | chop the Orchard tree (Darkest Night, from the 2nd one on)
+raw | Evil Green Biomass | drops: Flying Green Laser, Flying Green Tank, Flying Green Thing, Flying Mob 2 and 1 more 5%
+raw | Ferrite Ore | rocks, Mine Drill 15%, Advanced Drill 5%
+raw | Gas Canister | drops: Red War Orbilaterator, Red War Rocket Tank 12%
+raw | Golden Glyphs | drops: Golden Obelisk 1%
+raw | Golden Mucus | drops: Golden Golem, Golden Obelisk, Golden Scrab, Golden Slug and 2 more 5%
+raw | Golden Ore | Mine Drill 5%, Advanced Drill 6%
+raw | Golden Shield Module | drops: Golden Flying Shield Cube, Golden Flying Shield Cube Variant 2, Golden Strike Flying Drone 5%
+raw | Golem Core | drops: Golem 1%
+raw | Grasping Sinew | drops: Dragger, Headstack, Hush, Jgbaurmur and 1 more 15%
+raw | Green Fragmentum | loot orb from creatures, or 4 Red in the Fragment Fuser Furnace
+raw | Green Scale | drops: Green Hound, Green Serpent 5%
+raw | Heavy Ballistic Shield | drops: Red War Behemoth 30%; Red War Offense Tank 12%
+raw | Hydraulic Piston | drops: Red War Mobile Factory 35%; Red Spider Sniper, Red War Orbilaterator, Red War Walker 12%; Red War Howitzer 10%
+raw | Jelly Gel | drops: Flying Purple Jelly 5%
+raw | Lead Ore | Mine Drill 5%, Advanced Drill 7%
+raw | Lithium Ore | Advanced Drill 8%
+raw | Living Heart | drops: every boss 25% (everyone who damaged it)
+raw | Manganese Ore | Mine Drill 2.5%, Advanced Drill 7%
+raw | Military Circuit | drops: Red War Mobile Factory 35%; Red UAV, Red War Drone Mob 5%
+raw | Mini Reactor | drops: Red War Behemoth, Red War Mobile Factory, Red War Orbilaterator 1%
+raw | Mithril Ore | Advanced Drill 4%
+raw | Monolith Fragment | drops: Monolith, True Monolith 5%
+raw | Nickel Ore | Mine Drill 5%, Advanced Drill 8%
+raw | Plasma Cell | drops: Purple Blade Laser Drone Fly, Purple Sentinel 5%
+raw | Platinum Ore | Advanced Drill 5%
+raw | Pure Fragmentum | not known (its tooltip doesn't say)
+raw | Pyrite Ore | Mine Drill 2.5%
+raw | Radiated Muscle | drops: Green Hulk 5%
+raw | Raw Crystal | rocks (Iron Pickaxe), Mine Drill 6%, Advanced Drill 7%
+raw | Raw Leather | drops: Crawler, Hound, Red Archer, Red Brute and 1 more 5%
+raw | Red Optic Lens | drops: Floating Laser, Redorb, Tank B 5%
+raw | Remnant of the Past and Tomorrow | drops: Former Self 10%
+raw | Rocket Warhead | drops: Red War Rocket Tank 12%
+raw | Rolling Head Optic | drops: Rolling Head 5%
+raw | Scrap Metal | drops: Doom Ball, Quadro Leg Revenant, Red UAV, Red War Drone Mob and 4 more 5%
+raw | Seismic Core | relic of The Reinforced Devourer (night 65)
+raw | Servo Motor | drops: Blue Saw Wheel, Blue Spider Bot, Blue Walker, Flying Blue Cube Ring and 1 more 5%
+raw | Shadow Cloth | drops: Hooded Figure 5%
+raw | Shadow Tendril | drops: Flying Column, Flying Figure, Flying Figure A, Flying Figure B and 1 more 5%
+raw | Silver Ore | Advanced Drill 8%
+raw | Spent Shell Casing | drops: Red War Mobile Factory 35%; Red War Behemoth 30%; Red War Flak Tank 12%; Red War Howitzer 10%; other Elite Reinforced creatures 5%
+raw | Spore Sac | drops: Flying Spore Bloater 5%
+raw | Stalker Eye | drops: Eyepentice 5%
+raw | Stone | ground piles, Mine Drill 13%
+raw | Super Battery | drops: Red War Mobile Factory 35%; Red War Offense Tank, Red War Orbilaterator 12%
+raw | Tank Tread | drops: Red War Main Tank 5%
+raw | Targeting Optic | drops: Red Spider Sniper, Red War Flak Tank 12%; Red War Howitzer 10%
+raw | Tesseract Fragment | drops: Flying Blue Tesseract 1%
+raw | Tin Ore | rocks (Iron Pickaxe), Mine Drill 7%
+raw | Titanium Ore | Advanced Drill 8%
+raw | Tungsten Ore | Mine Drill 1%, Advanced Drill 8%
+raw | Uber Upsilon | relic of Dark Steel Revenant MK2 (night 50)
+raw | Uranium Ore | Advanced Drill 6%
+raw | Venom Gland | drops: Purple Spider, Purple Stalker 5%
+raw | Void Staff | relic of The Void Devourer (night 25)
+raw | Walker Brain | drops: Red War Walker 1%
+raw | Walker Foot | drops: Red War Walker 12%
+raw | Wood | trees
+raw | Zinc Ore | rocks (Iron Pickaxe), Mine Drill 6%
+Crafting Station | Iron Pickaxe | 1 | 500 | 0 | 0 |  | 5 Stone, 3 Ferrite Ingot, 3 Wood
+Crafting Station | Iron Axe | 1 | 400 | 0 | 0 |  | 4 Wood, 3 Ferrite Ingot, 3 Stone
+Crafting Station | Memory Token | 1 | 2500 | 0 | 0 |  | 3 Copper Ingot, 3 Raw Crystal, 2 Glass, 1 Blue Fragmentum
+Crafting Station | Schematic Core | 1 | 20000 | 0 | 0 |  | 4 Copper Ingot, 4 Steel Ingot, 2 Raw Crystal, 1 Military Circuit
+Crafting Station | Wood Block | 4 | 0 | 0 | 0 |  | 1 Wood
+Crafting Station | Wood Slab | 6 | 0 | 0 | 0 |  | 1 Wood
+Crafting Station | Wood Pillar | 10 | 0 | 0 | 0 |  | 1 Wood
+Crafting Station | Small Wood Block | 16 | 0 | 0 | 0 |  | 1 Wood
+Crafting Station | Wood Plate | 24 | 0 | 0 | 0 |  | 1 Wood
+Crafting Station | Wood Wedge | 8 | 0 | 0 | 0 |  | 1 Wood
+Crafting Station | Brick Block | 4 | 0 | 0 | 0 |  | 1 Coal, 1 Stone
+Crafting Station | Brick Slab | 6 | 0 | 0 | 0 |  | 1 Coal, 1 Stone
+Crafting Station | Brick Pillar | 10 | 0 | 0 | 0 |  | 1 Coal, 1 Stone
+Crafting Station | Small Brick Block | 16 | 0 | 0 | 0 |  | 1 Coal, 1 Stone
+Crafting Station | Brick Plate | 24 | 0 | 0 | 0 |  | 1 Coal, 1 Stone
+Crafting Station | Brick Wedge | 8 | 0 | 0 | 0 |  | 1 Coal, 1 Stone
+Crafting Station | Concrete Block | 4 | 0 | 0 | 0 |  | 1 Stone
+Crafting Station | Concrete Slab | 6 | 0 | 0 | 0 |  | 1 Stone
+Crafting Station | Concrete Pillar | 10 | 0 | 0 | 0 |  | 1 Stone
+Crafting Station | Small Concrete Block | 16 | 0 | 0 | 0 |  | 1 Stone
+Crafting Station | Concrete Plate | 24 | 0 | 0 | 0 |  | 1 Stone
+Crafting Station | Concrete Wedge | 8 | 0 | 0 | 0 |  | 1 Stone
+Crafting Station | Steel Block | 4 | 0 | 0 | 0 |  | 1 Ferrite Ingot
+Crafting Station | Steel Slab | 6 | 0 | 0 | 0 |  | 1 Ferrite Ingot
+Crafting Station | Steel Pillar | 10 | 0 | 0 | 0 |  | 1 Ferrite Ingot
+Crafting Station | Small Steel Block | 16 | 0 | 0 | 0 |  | 1 Ferrite Ingot
+Crafting Station | Steel Plate | 24 | 0 | 0 | 0 |  | 1 Ferrite Ingot
+Crafting Station | Steel Wedge | 8 | 0 | 0 | 0 |  | 1 Ferrite Ingot
+Crafting Station | Light Block | 4 | 0 | 0 | 0 |  | 1 Raw Crystal, 1 Stone
+Crafting Station | Light Slab | 6 | 0 | 0 | 0 |  | 1 Raw Crystal, 1 Stone
+Crafting Station | Light Pillar | 10 | 0 | 0 | 0 |  | 1 Raw Crystal, 1 Stone
+Crafting Station | Small Light Block | 16 | 0 | 0 | 0 |  | 1 Raw Crystal, 1 Stone
+Crafting Station | Light Wedge | 8 | 0 | 0 | 0 |  | 1 Raw Crystal, 1 Stone
+Crafting Station | Mine Drill | 1 | 5000 | 0 | 0 | Basic Machinery | 8 Ferrite Ingot, 4 Copper Ingot, 3 Raw Crystal
+Crafting Station | Small Safe | 1 | 3000 | 0 | 0 | Basic Machinery | 5 Ferrite Ingot, 3 Copper Ingot
+Crafting Station | Fragmentum Purifier | 1 | 8000 | 0 | 0 | Advanced Engineering | 8 Ferrite Ingot, 5 Copper Ingot, 5 Raw Crystal, 3 Blue Fragmentum
+Crafting Station | Carrier Drone | 1 | 4000 | 0 | 0 | Advanced Machinery | 6 Ferrite Ingot, 4 Copper Ingot, 2 Raw Crystal, 1 Green Fragmentum
+Crafting Station | Furnace | 1 | 3500 | 0 | 0 |  | 15 Stone, 8 Ferrite Ore, 5 Coal
+Crafting Station | Solar Panel | 1 | 1200 | 0 | 0 | Solar Panel | 5 Glass, 4 Copper Ingot, 4 Ferrite Ingot, 1 Raw Crystal
+Crafting Station | Advanced Energy Battery | 1 | 6000 | 0 | 0 | Advanced Battery | 6 Copper Plate, 6 Steel Sheet, 4 Graphite, 3 Basic Battery, 3 Nickel Ingot
+Crafting Station | Advanced Energy Dispenser | 1 | 8000 | 0 | 0 | Advanced Dispenser | 8 Copper Cable, 6 Steel Sheet, 3 Gold Cable, 2 Magnet, 1 Crystal Lens
+Crafting Station | Advanced Drill | 1 | 9000 | 0 | 0 | Advanced Drill | 8 Steel Sheet, 4 Steel Gear, 3 Steel Pipe, 3 Tungsten Ingot, 2 Cobalt Ingot, 1 Diamond Drill Bit
+Crafting Station | Fragment Fuser Furnace | 1 | 6000 | 0 | 0 | Fragment Fuser | 20 Stone, 8 Steel Ingot, 6 Copper Ingot, 4 Glass, 2 Green Fragmentum
+Crafting Station | Water Pump | 1 | 5000 | 0 | 0 | Hydraulics | 5 Steel Sheet, 4 Glass Pipe, 4 Steel Pipe, 1 Pressure Valve, 1 Pump Unit
+Crafting Station | Water Tank | 1 | 4000 | 0 | 0 | Hydraulics | 8 Steel Sheet, 4 Steel Bolts, 3 Glass Pipe, 1 Pressure Valve
+Crafting Station | Compact Fission Reactor | 1 | 25000 | 0 | 0 | Fission Reactor | 10 Stainless Steel Ingot, 6 Lead Shielding, 6 Steel Pipe, 4 Control Rod, 4 Tungsten Carbide Ingot, 3 Heat Sink, 3 Mithril Ingot, 2 Advanced Circuit
+Crafting Station | Steam Turbine | 1 | 18000 | 0 | 0 | Steam Turbine | 12 Steel Sheet, 10 Copper Cable, 6 Steel Pipe, 3 Electric Motor, 3 Magnet, 2 Mithril Ingot, 1 Steel Turbine
+Crafting Station | Recycler | 1 | 8000 | 0 | 0 | Advanced Machinery | 10 Steel Sheet, 6 Steel Bolts, 6 Steel Gear, 4 Manganese Steel Ingot, 2 Electric Motor, 2 Mithril Ingot
+Crafting Station | Crusher | 1 | 5000 | 0 | 0 | Basic Machinery | 20 Stone, 6 Ferrite Ingot, 3 Copper Ingot, 1 Steel Ingot
+Crafting Station | Refinery Machine | 1 | 7000 | 0 | 0 | Advanced Machinery | 8 Ferrite Ingot, 5 Copper Ingot, 4 Steel Ingot, 3 Aluminium Ingot
+Crafting Station | Metallurgic Infuser | 1 | 7500 | 0 | 0 | Advanced Machinery | 6 Copper Ingot, 6 Ferrite Ingot, 5 Steel Ingot, 3 Aluminium Ingot, 1 Gold Ingot
+Crafting Station | Turret Workbench | 1 | 4000 | 0 | 0 | Turret Workbench | 6 Ferrite Ingot, 5 Wood, 3 Copper Ingot, 2 Steel Ingot
+Crafting Station | Weaponsmithing Workbench | 1 | 3500 | 0 | 0 | Weaponsmithing Workbench | 6 Ferrite Ingot, 6 Wood, 3 Steel Ingot, 2 Copper Ingot
+Crafting Station | Attachment Station | 1 | 4000 | 0 | 0 |  | 5 Ferrite Ingot, 4 Steel Ingot, 3 Copper Ingot, 2 Glass
+Crafting Station | PT-FMK1 Power Frame | 1 | 128000 | 0 | 0 | Power Frame | 10 Titanium Alloy Ingot, 6 Darksteel Plating, 4 Heavy Ballistic Shield, 4 Hydraulic Piston, 4 Mithril Ingot, 3 Elite Circuit, 3 Gas Canister, 2 Super Battery, 2 Walker Foot, 1 Mini Reactor, 1 Walker Brain
+Crafting Station | Frame Module Core | 1 | 4800 | 0 | 0 | Power Frame | 3 Titanium Alloy Ingot, 2 Elite Circuit, 2 Microchip, 2 Mithril Ingot, 1 Crystal Power Cell
+Crafting Station | Advanced Plating Module | 1 | 38400 | 0 | 0 | Advanced Plating | 6 Darksteel Plating, 5 Titanium Alloy Ingot, 3 Heavy Ballistic Shield, 3 Mithril Ingot, 3 Stellite Ingot
+Crafting Station | Advanced Rockets Module | 1 | 38400 | 0 | 0 | Advanced Rockets | 5 Rocket Warhead, 4 Gas Canister, 3 Mithril Ingot, 3 Targeting Optic, 2 Elite Circuit
+Crafting Station | Aegis Shield Module | 1 | 38400 | 0 | 0 | Aegis Shield | 5 Plasma Cell, 4 Golden Shield Module, 3 Mithril Ingot, 2 Crystal Power Cell, 1 Aegis Driver Core
+Crafting Station | Advanced Thrusters Module | 1 | 38400 | 0 | 0 | Advanced Thrusters | 5 Gas Canister, 5 Turbine Blade, 4 Superalloy Ingot, 3 Mithril Ingot, 1 Mini Reactor
+Crafting Station | Servo Overdrive Module | 1 | 38400 | 0 | 0 | Servo Overdrive | 6 Servo Motor, 5 Hydraulic Piston, 3 Mithril Ingot, 2 Electric Motor, 2 Walker Foot
+Crafting Station | Nano Repair Module | 1 | 38400 | 0 | 0 | Nano Repair | 5 Coolant Cell, 4 Microchip, 3 Mithril Ingot, 1 Living Heart, 1 Walker Brain
+Turret Workbench | Scout Turret | 1 | 32 | 0 | 0 | Common Turrets | 2 Ferrite Ingot, 1 Copper Ingot, 1 Wood
+Turret Workbench | Mine | 1 | 48 | 0 | 0 | Common Turrets | 2 Coal, 1 Ferrite Ingot, 1 Stone
+Turret Workbench | Auto Turret | 1 | 112 | 0 | 0 | Common Turrets | 4 Ferrite Ingot, 2 Copper Ingot, 1 Steel Ingot
+Turret Workbench | Ionic Tesla Turret | 1 | 150 | 0 | 0 | Common Turrets | 3 Copper Ingot, 3 Ferrite Ingot, 2 Stone
+Turret Workbench | Spike Trap | 1 | 288 | 0 | 0 | Unique Turrets | 4 Ferrite Ingot, 1 Steel Ingot
+Turret Workbench | Heavy Turret | 1 | 480 | 0 | 0 | Unique Turrets | 4 Ferrite Plate, 3 Steel Ingot, 2 Copper Ingot
+Turret Workbench | Flamethrower Turret | 1 | 1152 | 0 | 0 | Rare Turrets | 6 Coal, 5 Steel Sheet, 4 Copper Pipe, 2 Steel Pipe, 1 Steel Gear
+Turret Workbench | Cram Turret | 1 | 1280 | 0 | 0 | Rare Turrets | 4 Steel Sheet, 3 Steel Gear, 1 Electric Motor, 1 Steel Rod
+Turret Workbench | Rocket Launcher Turret | 1 | 1600 | 0 | 0 | Rare Turrets | 6 Steel Sheet, 4 Steel Bolts, 3 Pyrite Ingot, 3 Steel Pipe, 1 Steel Gear
+Turret Workbench | Purple Death Ray Turret | 1 | 3200 | 0 | 0 | Epic Turrets | 5 Steel Sheet, 4 Raw Crystal, 3 Copper Cable, 1 Basic Circuit, 1 Crystal Lens
+Turret Workbench | Raygun Turret | 1 | 3840 | 0 | 0 | Epic Turrets | 6 Duralumin Plate, 3 Steel Pipe, 2 Crystal Lens, 1 Advanced Circuit, 1 Lithium Battery
+Turret Workbench | Gatling Laser Turret | 1 | 16000 | 0 | 0 | Legendary Turrets | 5 Duralumin Plate, 2 Crystal Lens, 2 Steel Pipe, 1 Advanced Circuit, 1 Electric Motor
+Turret Workbench | Big Canon Turret | 1 | 17920 | 0 | 0 | Legendary Turrets | 7 Steel Sheet, 5 Steel Bolts, 4 Manganese Steel Ingot, 3 Manganese Steel Gear, 3 Steel Pipe
+Turret Workbench | High Caliber Turret | 1 | 80000 | 0 | 0 | Deal Breaker Turrets | 8 Heavy Alloy Ingot, 4 Tungsten Carbide Ingot, 3 Mithril Ingot, 3 Steel Pipe, 2 Darksteel Plating, 1 Electric Motor
+Turret Workbench | Masterwork Seal | 1 | 50000 | 0 | 0 |  | 3 Eclipse Shard, 3 Evil, 3 Grasping Sinew, 2 Remnant of the Past and Tomorrow, 1 Elsewhere Core
+Turret Workbench | Strakanrkonutor | 1 | 1600000 | 0 | 0 | Masterwork Turrets | 12 Heavy Alloy Ingot, 10 Eclipse Shard, 10 Pure Fragmentum, 8 Tungsten Carbide Ingot, 5 Crystal Lens, 5 Darksteel Plating, 3 Military Circuit, 2 Elsewhere Core
+Weaponsmithing Workbench | Sword | 1 | 19 | 0 | 0 | Common Weapons | 2 Ferrite Ingot, 1 Wood
+Weaponsmithing Workbench | Longsword | 1 | 29 | 0 | 0 | Common Weapons | 3 Ferrite Ingot, 1 Wood
+Weaponsmithing Workbench | Steel Sword | 1 | 48 | 0 | 0 | Common Weapons | 3 Steel Ingot, 1 Wood
+Weaponsmithing Workbench | Steel Urmang | 1 | 80 | 0 | 0 | Common Weapons | 4 Steel Ingot, 1 Ferrite Ingot, 1 Wood
+Weaponsmithing Workbench | Spear | 1 | 32 | 0 | 0 | Unique Weapons | 4 Wood, 1 Ferrite Plate, 1 Steel Ingot
+Weaponsmithing Workbench | Maximized Steel Sword | 1 | 128 | 0 | 0 | Unique Weapons | 4 Steel Sheet, 1 Steel Ingot, 1 Wood
+Weaponsmithing Workbench | Steel Imperfected Katana | 1 | 384 | 0 | 0 | Unique Weapons | 5 Steel Sheet, 1 Copper Ingot, 1 Wood
+Weaponsmithing Workbench | Ion | 1 | 5440 | 0 | 0 |  | 5 Steel Sheet, 3 Copper Cable, 2 Charged Coil, 1 Basic Battery, 1 Steel Rod
+Weaponsmithing Workbench | True Golden Sword | 1 | 6080 | 0 | 0 |  | 5 Gold Ingot, 3 Steel Sheet, 2 Golden Mucus, 1 Gold Cable, 1 Steel Rod
+Weaponsmithing Workbench | After The Midnight | 1 | 6720 | 0 | 0 |  | 6 Steel Sheet, 4 Manganese Steel Ingot, 3 Graphite, 1 Steel Rod
+Weaponsmithing Workbench | Oumoua | 1 | 7360 | 0 | 0 | Epic Weapons | 10 Ferrite Plate, 6 Stone, 1 Steel Rod
+Weaponsmithing Workbench | Bolblood | 1 | 7680 | 0 | 0 |  | 7 Coal, 7 Steel Sheet, 2 Steel Rod
+Weaponsmithing Workbench | Baiblon | 1 | 8320 | 0 | 0 |  | 6 Steel Sheet, 3 Manganese Steel Ingot, 3 Shadow Tendril, 2 Steel Rod
+Weaponsmithing Workbench | Ubergan | 1 | 8640 | 0 | 0 |  | 9 Steel Sheet, 3 Steel Rod
+Weaponsmithing Workbench | Crimson Dawn | 1 | 19840 | 0 | 0 |  | 5 Steel Sheet, 4 Raw Leather, 3 Manganese Steel Ingot, 3 Steel Rod
+Weaponsmithing Workbench | Darksteel Blade | 1 | 20800 | 0 | 0 |  | 4 Steel Sheet, 3 Darksteel Plating, 3 Raw Leather, 2 Charged Coil, 1 Red Optic Lens
+Weaponsmithing Workbench | Anubis | 1 | 21760 | 0 | 0 |  | 3 Gold Ingot, 3 Raw Leather, 3 Steel Sheet, 2 Crystal Dust, 2 Steel Rod
+Weaponsmithing Workbench | Flesh Great Sword | 1 | 22400 | 0 | 0 |  | 5 Radiated Muscle, 4 Cancerous Clump, 4 Steel Sheet, 2 Stalker Eye
+Weaponsmithing Workbench | Krigsgaldr | 1 | 24320 | 0 | 0 |  | 6 Stainless Steel Ingot, 3 Monolith Fragment, 3 Tungsten Carbide Ingot, 2 Steel Rod
+Weaponsmithing Workbench | Void Dagger | 1 | 25600 | 0 | 0 | Legendary Weapons | 4 Titanium Alloy Ingot, 3 Crystal Lens, 1 Electric Motor, 1 Lithium Battery, 1 Tesseract Fragment
+Weaponsmithing Workbench | Terra Lord | 1 | 27520 | 0 | 0 |  | 12 Stone, 6 Tungsten Carbide Ingot, 4 Stainless Steel Ingot, 2 Steel Rod, 1 Golem Core
+Weaponsmithing Workbench | Tonitrus | 1 | 31680 | 0 | 0 |  | 5 Stainless Steel Ingot, 4 Charged Coil, 4 Gold Cable, 3 Steel Rod, 1 Advanced Battery
+Weaponsmithing Workbench | Justitica | 1 | 48000 | 0 | 0 |  | 6 Stainless Steel Ingot, 4 Gold Ingot, 4 Shadow Cloth, 2 Steel Rod, 1 Golden Glyphs
+Weaponsmithing Workbench | Culvebreaker | 1 | 48000 | 0 | 0 |  | 6 Stainless Steel Ingot, 4 Tungsten Carbide Ingot, 3 Steel Rod, 1 Long Hilt
+Weaponsmithing Workbench | Frostbound | 1 | 48000 | 0 | 0 |  | 6 Stainless Steel Ingot, 5 Crystal Dust, 4 Blue Crystal Shard, 2 Coolant Cell, 1 Long Hilt
+Weaponsmithing Workbench | Wrathfull | 1 | 48000 | 0 | 0 |  | 4 Darksteel Plating, 3 Gold Ingot, 3 Grasping Sinew, 3 Steel Rod, 1 Red Optic Lens
+Weaponsmithing Workbench | Zahi Hamre | 1 | 48000 | 0 | 0 |  | 6 Stainless Steel Ingot, 4 Crystal Dust, 3 Blue Crystal Shard, 2 Charged Coil, 1 Crystal Lens
+Weaponsmithing Workbench | Saw Blade | 1 | 1120 | 0 | 0 |  | 3 Steel Sheet, 2 Steel Rod, 1 Steel Pipe
+Weaponsmithing Workbench | Blood Harrow | 1 | 14400 | 0 | 0 |  | 3 Steel Rod, 2 Darksteel Plating, 2 Grasping Sinew, 1 Red Optic Lens
+Weaponsmithing Workbench | Uber Chroma | 1 | 144000 | 0 | 0 |  | 6 Tungsten Carbide Ingot, 4 Platinum Ingot, 3 Crystal Lens, 3 Mithril Ingot, 1 Crystal Power Cell, 1 Uber Upsilon
+Weaponsmithing Workbench | True Terralord | 1 | 153600 | 0 | 0 |  | 8 Tungsten Carbide Ingot, 4 Mithril Ingot, 4 Stellite Ingot, 2 Golem Core, 1 Terra Lord
+Weaponsmithing Workbench | Chainsaw Blade | 1 | 144000 | 0 | 0 |  | 6 Tungsten Carbide Ingot, 2 Mithril Ingot, 2 Stellite Ingot, 1 Electric Motor
+Weaponsmithing Workbench | Trifold Locus | 1 | 640 | 0 | 0 |  | 3 Steel Sheet, 2 Raw Leather, 2 Steel Rod, 1 Steel Pipe
+Weaponsmithing Workbench | Twinblade | 1 | 704 | 0 | 0 |  | 4 Steel Sheet, 2 Raw Leather, 1 Ferrite Gear, 1 Steel Rod
+Weaponsmithing Workbench | Darksteel Zweisapra | 1 | 20800 | 0 | 0 |  | 4 Darksteel Plating, 3 Steel Rod, 2 Manganese Steel Ingot, 2 Raw Leather, 1 Charged Coil
+Weaponsmithing Workbench | Pistol | 1 | 48 | 0 | 0 | Unique Weapons | 2 Steel Sheet, 1 Copper Plate, 1 Steel Spring
+Weaponsmithing Workbench | Rifle | 1 | 96 | 0 | 0 | Unique Weapons | 3 Steel Sheet, 3 Wood, 1 Copper Ingot, 1 Ferrite Plate
+Weaponsmithing Workbench | Sniper Rifle | 1 | 320 | 0 | 0 | Rare Weapons | 4 Steel Sheet, 3 Wood, 1 Glass, 1 Steel Pipe, 1 Steel Spring
+Weaponsmithing Workbench | Horus | 1 | 512 | 0 | 0 |  | 4 Steel Sheet, 2 Wood, 1 Steel Pipe
+Weaponsmithing Workbench | Dual Machine | 1 | 1920 | 0 | 0 |  | 5 Steel Sheet, 2 Steel Pipe, 2 Steel Spring, 2 Wood
+Weaponsmithing Workbench | Crossbow | 1 | 768 | 0 | 0 | Rare Weapons | 8 Wood, 3 Steel Sheet, 1 Steel Rod
+Weaponsmithing Workbench | Midas Prime | 1 | 768 | 0 | 0 |  | 4 Gold Ingot, 3 Ferrite Screws, 3 Steel Sheet, 1 Steel Spring
+Weaponsmithing Workbench | Sten Gun | 1 | 3200 | 0 | 0 | Epic Weapons | 5 Steel Sheet, 4 Ferrite Screws, 2 Steel Spring, 1 Steel Gear, 1 Steel Pipe
+Weaponsmithing Workbench | Rocket Launcher | 1 | 3840 | 0 | 0 | Epic Weapons | 6 Steel Sheet, 4 Pyrite Ingot, 4 Steel Bolts, 3 Steel Pipe, 1 Basic Circuit
+Weaponsmithing Workbench | Quatro Magnom | 1 | 5120 | 0 | 0 |  | 5 Steel Sheet, 2 Red Optic Lens, 1 Basic Battery, 1 Basic Circuit, 1 Steel Pipe
+Weaponsmithing Workbench | U1 Grand | 1 | 6720 | 0 | 0 |  | 5 Steel Sheet, 4 Steel Bolts, 4 Wood, 2 Steel Pipe, 2 Steel Spring
+Weaponsmithing Workbench | Verdant Blade Gun | 1 | 8640 | 0 | 0 |  | 5 Steel Sheet, 3 Green Scale, 3 Steel Gear, 1 Electric Motor, 1 Steel Spring
+Weaponsmithing Workbench | Submini | 1 | 14400 | 0 | 0 |  | 6 Steel Sheet, 4 Steel Pipe, 3 Steel Gear
+Weaponsmithing Workbench | Block Launcher 6700 | 1 | 19840 | 0 | 0 |  | 12 Stone, 7 Steel Sheet, 3 Steel Pipe, 3 Steel Spring, 1 Electric Motor
+Weaponsmithing Workbench | Submega | 1 | 24000 | 0 | 0 |  | 7 Stainless Steel Ingot, 5 Steel Pipe, 3 Manganese Steel Gear, 2 Heat Sink, 1 Electric Motor
+Weaponsmithing Workbench | Urnyx Blaster | 1 | 24960 | 0 | 0 |  | 6 Duralumin Plate, 4 Plasma Cell, 1 Advanced Circuit, 1 Crystal Lens, 1 Lithium Battery
+Weaponsmithing Workbench | Railgun | 1 | 35200 | 0 | 0 | Legendary Weapons | 7 Duralumin Plate, 4 Magnet, 3 Copper Rod, 1 Advanced Battery, 1 Advanced Circuit
+Weaponsmithing Workbench | Soma | 1 | 57600 | 0 | 0 | Legendary Weapons | 6 Titanium Alloy Ingot, 2 Crystal Lens, 2 Rolling Head Optic, 1 Advanced Battery, 1 Crystal Circuit
+Weaponsmithing Workbench | Fragmentum Charged Particle Accelerator | 1 | 64000 | 0 | 0 |  | 7 Titanium Alloy Ingot, 4 Magnet, 3 Pure Fragmentum, 1 Crystal Circuit, 1 Crystal Power Cell
+Weaponsmithing Workbench | Shredder | 1 | 64000 | 0 | 0 |  | 6 Titanium Alloy Ingot, 4 Steel Spring, 3 Magnet, 2 Electric Motor, 1 Crystal Circuit
+Weaponsmithing Workbench | Flammenwerfer | 1 | 19840 | 0 | 0 |  | 7 Steel Sheet, 5 Scrap Metal, 4 Steel Pipe, 2 Steel Spring, 1 Electric Motor
+Weaponsmithing Workbench | Aurum Death Ray | 1 | 20800 | 0 | 0 |  | 4 Gold Ingot, 3 Steel Sheet, 2 Basic Circuit, 2 Charged Coil, 1 Crystal Lens
+Weaponsmithing Workbench | Old Bertha | 1 | 17600 | 0 | 0 |  | 4 Steel Sheet, 3 Wood, 2 Steel Pipe, 1 Charged Coil
+Weaponsmithing Workbench | A-CTR | 1 | 9600 | 0 | 0 |  | 4 Steel Sheet, 2 Steel Pipe, 1 Basic Circuit, 1 Crystal Lens
+Weaponsmithing Workbench | Fritteuse | 1 | 160000 | 0 | 0 |  | 6 Tungsten Carbide Ingot, 4 Gold Ingot, 4 Platinum Ingot, 3 Crystal Lens, 3 Mithril Ingot, 1 Crystal Power Cell
+Weaponsmithing Workbench | Inconsistency | 1 | 128000 | 0 | 0 |  | 7 Tungsten Carbide Ingot, 5 Platinum Ingot, 3 Darksteel Plating, 3 Mithril Ingot, 1 Long Barrel, 1 Rapid Cycler
+Weaponsmithing Workbench | Zaul | 1 | 64000 | 0 | 0 |  | 6 Titanium Alloy Ingot, 3 Rocket Warhead, 3 Steel Pipe, 2 Military Circuit, 1 Crystal Circuit
+Weaponsmithing Workbench | Olympion | 1 | 144000 | 0 | 0 |  | 6 Tungsten Carbide Ingot, 4 Rocket Warhead, 3 Darksteel Plating, 3 Mithril Ingot, 3 Steel Pipe, 2 Crystal Lens, 2 Military Circuit
+Weaponsmithing Workbench | Case O | 1 | 160000 | 0 | 0 |  | 6 Tungsten Carbide Ingot, 3 Darksteel Plating, 3 Mithril Ingot, 2 Electric Motor, 2 Heat Sink, 1 Long Barrel, 1 Rapid Cycler
+Weaponsmithing Workbench | Urflow | 1 | 30400 | 0 | 0 |  | 5 Titanium Alloy Ingot, 2 Crystal Lens, 2 Steel Pipe, 1 Advanced Battery, 1 Crystal Circuit
+Weaponsmithing Workbench | Emington | 1 | 19200 | 0 | 0 |  | 4 Steel Sheet, 3 Steel Pipe, 1 Charged Coil, 1 Long Barrel, 1 Targeting Optic
+Weaponsmithing Workbench | Artelliar | 1 | 160000 | 0 | 0 |  | 6 Tungsten Carbide Ingot, 4 Darksteel Plating, 4 Steel Pipe, 3 Mithril Ingot, 3 Rocket Warhead, 2 Military Circuit
+Weaponsmithing Workbench | Rotten Unknown Fruit | 1 | 8000 | 0 | 0 |  | 4 Wood, 3 Evil Green Biomass, 1 Spore Sac
+Weaponsmithing Workbench | Meat of a Beast | 1 | 19200 | 0 | 0 |  | 5 Cancerous Clump With Lilac Scent, 4 Chitin Plate, 3 Jelly Gel, 1 Venom Gland
+Weaponsmithing Workbench | War Trax | 1 | 19840 | 0 | 0 |  | 7 Steel Sheet, 4 Scrap Metal, 3 Steel Gear, 1 Electric Motor, 1 Tank Tread
+Weaponsmithing Workbench | Staff of the fool | 1 | 144000 | 0 | 0 |  | 5 Tungsten Carbide Ingot, 4 Monolith Fragment, 4 Stalker Eye, 3 Darksteel Plating, 1 Crystal Power Cell
+Weaponsmithing Workbench | Enigmatic Crystallizer | 1 | 19840 | 0 | 0 |  | 6 Raw Crystal, 4 Blue Crystal Shard, 2 Crystal Lens, 2 Plasma Cell, 1 Basic Circuit
+Weaponsmithing Workbench | Golden Quboid Staff | 1 | 48000 | 0 | 0 |  | 7 Gold Ingot, 3 Electrum Ingot, 2 Golden Shield Module, 1 Advanced Circuit, 1 Golden Glyphs
+Weaponsmithing Workbench | RC Controller | 1 | 70400 | 0 | 0 |  | 5 Duralumin Plate, 3 Tank Tread, 2 Military Circuit, 1 Advanced Battery, 1 Microchip
+Weaponsmithing Workbench | Will Of The Damned | 1 | 128000 | 0 | 0 |  | 5 Tungsten Carbide Ingot, 4 Darksteel Plating, 4 Stalker Eye, 3 Steel Rod, 1 Crystal Power Cell
+Weaponsmithing Workbench | Crowned Core | 1 | 76800 | 0 | 0 |  | 6 Steel Sheet, 3 Basic Circuit, 3 Charged Coil, 1 Crystal Power Cell, 1 Red Optic Lens
+Weaponsmithing Workbench | Reinforced Ursifril Staff | 1 | 166400 | 0 | 0 |  | 6 Ursifril Alloy, 4 Plasma Cell, 2 Crystal Power Cell, 1 Seismic Core, 1 Void Staff
+Weaponsmithing Workbench | Little Spark | 1 | 960 | 0 | 0 |  | 6 Coal, 3 Copper Ingot, 3 Wood, 2 Raw Crystal, 2 Steel Rod
+Weaponsmithing Workbench | Ghost Phalanx | 1 | 8000 | 0 | 0 |  | 10 Coal, 4 Steel Sheet, 3 Steel Pipe, 2 Ferrite Gear, 1 Darksteel Plating, 1 Tungsten Ingot
+Weaponsmithing Workbench | Cryogenesis | 1 | 64000 | 0 | 0 |  | 8 Raw Crystal, 3 Charged Coil, 2 Crystal Power Cell, 2 Mithril Ingot, 2 Steel Rod
+Weaponsmithing Workbench | Gadget | 1 | 144000 | 0 | 0 |  | 5 Darksteel Plating, 5 Tungsten Carbide Ingot, 4 Charged Coil, 4 Steel Rod, 2 Crystal Power Cell
+Weaponsmithing Workbench | The Legion | 1 | 35200 | 0 | 0 |  | 3 Shadow Cloth, 3 Steel Rod, 2 Gold Ingot, 2 Raw Leather, 1 Crystal Power Cell
+Weaponsmithing Workbench | Aloy | 1 | 144000 | 0 | 0 |  | 8 Raw Crystal, 4 Charged Coil, 4 Darksteel Plating, 4 Mithril Ingot, 2 Crystal Power Cell
+Weaponsmithing Workbench | Zumwalt's Hand | 1 | 38400 | 0 | 0 |  | 5 Steel Rod, 4 Raw Crystal, 2 Charged Coil, 2 Mithril Ingot, 1 Crystal Power Cell
+Attachment Station | Fragmentum Barrel | 1 | 1500 | 0 | 0 |  | 2 Pure Fragmentum, 1 Crystal Lens, 1 Steel Pipe
+Attachment Station | Long Barrel | 1 | 900 | 0 | 0 |  | 2 Steel Bolts, 2 Steel Pipe
+Attachment Station | Rapid Cycler | 1 | 1200 | 0 | 0 |  | 2 Steel Spring, 1 Copper Pipe, 1 Heat Sink
+Attachment Station | Precision Choke | 1 | 1400 | 0 | 0 |  | 1 Crystal Lens, 1 Duralumin Plate, 1 Steel Bolts
+Attachment Station | Heavy Bore | 1 | 1800 | 0 | 0 |  | 2 Steel Bolts, 2 Steel Pipe, 1 Tungsten Ingot
+Attachment Station | Sawed-Off Muzzle | 1 | 1100 | 0 | 0 |  | 2 Ferrite Screws, 1 Steel Pipe, 1 Steel Spring
+Attachment Station | Marksman Scope | 1 | 2000 | 0 | 0 |  | 2 Crystal Lens, 1 Gold Cable, 1 Steel Pipe
+Attachment Station | Accelerator Grip | 1 | 1500 | 0 | 0 |  | 2 Copper Cable, 1 Electric Motor, 1 Steel Rod
+Attachment Station | Weighted Pommel | 1 | 900 | 0 | 0 |  | 2 Lead Ingot, 1 Steel Ingot
+Attachment Station | Long Hilt | 1 | 600 | 0 | 0 |  | 3 Wood, 2 Ferrite Screws, 2 Steel Rod
+Attachment Station | Razor Pommel | 1 | 1300 | 0 | 0 |  | 1 Steel Sheet, 1 Tungsten Ingot
+Attachment Station | Berserker Wrap | 1 | 1400 | 0 | 0 |  | 3 Ferrite Screws, 2 Copper Cable, 1 Steel Spring
+Attachment Station | Executioner Weight | 1 | 1800 | 0 | 0 |  | 3 Lead Ingot, 1 Steel Sheet, 1 Tungsten Ingot
+Attachment Station | Duelist Guard | 1 | 1700 | 0 | 0 |  | 2 Brass Ingot, 1 Crystal Lens, 1 Steel Sheet
+Attachment Station | Fragmentum Focus | 1 | 1500 | 0 | 0 |  | 2 Pure Fragmentum, 1 Gold Cable, 1 Raw Crystal
+Attachment Station | Swift Crystal | 1 | 1200 | 0 | 0 |  | 2 Raw Crystal, 1 Crystal Lens, 1 Silver Ingot
+Attachment Station | Seeker Orb | 1 | 1000 | 0 | 0 |  | 1 Crystal Lens, 1 Magnet, 1 Optical Cable
+Attachment Station | Eclipse Crown | 1 | 3000 | 0 | 0 |  | 2 Evil, 1 Eclipse Shard, 1 Gold Ingot
+Attachment Station | Overload Prism | 1 | 2000 | 0 | 0 |  | 2 Pure Fragmentum, 1 Crystal Lens, 1 Gold Cable
+Attachment Station | Frenzy Shard | 1 | 1500 | 0 | 0 |  | 2 Raw Crystal, 1 Silver Ingot, 1 Steel Spring
+Attachment Station | Warden Eye | 1 | 1600 | 0 | 0 |  | 1 Crystal Lens, 1 Magnet, 1 Optical Cable
+Furnace | Ferrite Ingot | 1 | 0 | 5 | 0 |  | 2 Ferrite Ore
+Furnace | Copper Ingot | 1 | 0 | 5 | 0 |  | 2 Copper Ore
+Furnace | Aluminium Ingot | 1 | 0 | 5 | 0 |  | 2 Aluminium Ore
+Furnace | Pyrite Ingot | 1 | 0 | 5 | 0 |  | 2 Pyrite Ore
+Furnace | Gold Ingot | 1 | 0 | 5 | 0 |  | 2 Golden Ore
+Furnace | Tin Ingot | 1 | 0 | 5 | 0 |  | 2 Tin Ore
+Furnace | Ferrite Ingot | 1 | 0 | 5 | 0 |  | 1 Ferrite Dust
+Furnace | Copper Ingot | 1 | 0 | 5 | 0 |  | 1 Copper Dust
+Furnace | Aluminium Ingot | 1 | 0 | 5 | 0 |  | 1 Aluminium Dust
+Furnace | Tin Ingot | 1 | 0 | 5 | 0 |  | 1 Tin Dust
+Furnace | Pyrite Ingot | 1 | 0 | 5 | 0 |  | 1 Pyrite Dust
+Furnace | Gold Ingot | 1 | 0 | 5 | 0 |  | 1 Gold Dust
+Furnace | Glass | 1 | 0 | 5 | 0 |  | 2 Sand
+Furnace | Steel Ingot | 1 | 0 | 5 | 0 |  | 2 Ferrite Ingot, 1 Coal
+Furnace | Bronze Ingot | 1 | 0 | 5 | 0 |  | 2 Copper Ingot, 1 Tin Ingot
+Furnace | Manganese Steel Ingot | 1 | 0 | 5 | 0 | Hardened Steels | 2 Steel Ingot, 1 Manganese Dust
+Furnace | Duralumin Ingot | 1 | 0 | 5 | 0 | Duralumin | 2 Aluminium Ingot, 1 Copper Ingot, 1 Manganese Dust
+Furnace | Aluminium Bronze Ingot | 1 | 0 | 5 | 0 | Basic Machinery | 2 Copper Ingot, 1 Aluminium Ingot
+Furnace | Rose Gold Ingot | 1 | 0 | 5 | 0 | Basic Machinery | 2 Gold Ingot, 1 Copper Ingot
+Furnace | Brass Ingot | 1 | 0 | 5 | 0 | Basic Machinery | 2 Copper Ingot, 1 Zinc Ingot
+Furnace | Solder Ingot | 1 | 0 | 5 | 0 | Basic Machinery | 1 Lead Ingot, 1 Tin Ingot
+Furnace | Electrum Ingot | 1 | 0 | 5 | 0 | Basic Machinery | 1 Gold Ingot, 1 Silver Ingot
+Furnace | Stainless Steel Ingot | 1 | 0 | 5 | 0 | Hardened Steels | 2 Steel Ingot, 1 Nickel Dust
+Furnace | Tungsten Carbide Ingot | 1 | 0 | 5 | 0 | Tungsten Carbide | 2 Tungsten Dust, 1 Coal
+Crusher | Ferrite Dust | 1 | 0 | 4 | 30 | Ore Crushing | 1 Ferrite Ore
+Crusher | Copper Dust | 1 | 0 | 4 | 30 | Ore Crushing | 1 Copper Ore
+Crusher | Aluminium Dust | 1 | 0 | 4 | 30 | Ore Crushing | 1 Aluminium Ore
+Crusher | Tin Dust | 1 | 0 | 4 | 30 | Ore Crushing | 1 Tin Ore
+Crusher | Pyrite Dust | 1 | 0 | 4 | 30 | Ore Crushing | 1 Pyrite Ore
+Crusher | Gold Dust | 1 | 0 | 4 | 30 | Ore Crushing | 1 Golden Ore
+Crusher | Manganese Dust | 1 | 0 | 4 | 30 | Fine Grinding | 1 Manganese Ingot
+Crusher | Nickel Dust | 1 | 0 | 4 | 30 | Fine Grinding | 1 Nickel Ingot
+Crusher | Tungsten Dust | 1 | 0 | 4 | 30 | Fine Grinding | 1 Tungsten Ingot
+Crusher | Gravel | 1 | 0 | 4 | 30 |  | 1 Stone
+Crusher | Sand | 1 | 0 | 4 | 30 |  | 2 Gravel
+Crusher | Crystal Dust | 1 | 0 | 4 | 30 | Ore Crushing | 1 Raw Crystal
+Crusher | Coal Dust | 1 | 0 | 4 | 30 |  | 1 Coal
+Crusher | Ferrite Plate | 1 | 0 | 4 | 30 | Plate Press | 1 Ferrite Ingot
+Crusher | Copper Plate | 1 | 0 | 4 | 30 | Plate Press | 1 Copper Ingot
+Crusher | Aluminium Plate | 1 | 0 | 4 | 30 | Plate Press | 1 Aluminium Ingot
+Crusher | Steel Sheet | 1 | 0 | 4 | 30 | Heavy Plates | 1 Steel Ingot
+Crusher | Duralumin Plate | 1 | 0 | 4 | 30 | Heavy Plates | 1 Duralumin Ingot
+Crusher | Ferrite Plate | 1 | 0 | 4 | 30 |  | 2 Scrap Metal
+Refinery Machine | Manganese Ingot | 1 | 0 | 6 | 50 | Basic Refining | 2 Manganese Ore
+Refinery Machine | Zinc Ingot | 1 | 0 | 6 | 50 | Basic Refining | 2 Zinc Ore
+Refinery Machine | Lead Ingot | 1 | 0 | 6 | 50 | Basic Refining | 2 Lead Ore
+Refinery Machine | Nickel Ingot | 1 | 0 | 6 | 50 | Basic Refining | 2 Nickel Ore
+Refinery Machine | Silver Ingot | 1 | 0 | 6 | 50 | Rare Metals | 2 Silver Ore
+Refinery Machine | Lithium Ingot | 1 | 0 | 6 | 50 | Rare Metals | 2 Lithium Ore
+Refinery Machine | Cobalt Ingot | 1 | 0 | 6 | 50 | Rare Metals | 2 Cobalt Ore
+Refinery Machine | Tungsten Ingot | 1 | 0 | 6 | 50 | Exotic Metals | 2 Tungsten Ore
+Refinery Machine | Titanium Ingot | 1 | 0 | 6 | 50 | Exotic Metals | 2 Titanium Ore
+Refinery Machine | Uranium Ingot | 1 | 0 | 6 | 50 | Exotic Metals | 2 Uranium Ore
+Refinery Machine | Platinum Ingot | 1 | 0 | 6 | 50 | Exotic Metals | 2 Platinum Ore
+Refinery Machine | Mithril Ingot | 1 | 0 | 6 | 50 | Exotic Metals | 2 Mithril Ore
+Refinery Machine | Sand | 1 | 0 | 6 | 50 | Basic Refining | 2 Stone
+Refinery Machine | Silicon | 1 | 0 | 6 | 50 | Basic Refining | 3 Sand
+Refinery Machine | Graphite | 1 | 0 | 6 | 50 | Basic Refining | 3 Coal
+Refinery Machine | Ferrite Ingot | 1 | 0 | 6 | 50 | Basic Refining | 2 Scrap Metal
+Refinery Machine | Steel Ingot | 2 | 0 | 6 | 50 | Basic Refining | 1 Tank Tread
+Refinery Machine | Steel Ingot | 3 | 0 | 6 | 50 | Basic Refining | 1 Darksteel Plating
+Refinery Machine | Gold Ingot | 1 | 0 | 6 | 50 | Basic Refining | 1 Golden Shield Module
+Refinery Machine | Copper Ingot | 1 | 0 | 6 | 50 | Basic Refining | 1 Servo Motor
+Refinery Machine | Steel Ingot | 1 | 0 | 6 | 50 | Basic Refining | 1 Anomaly Alloy
+Refinery Machine | Brass Ingot | 1 | 0 | 6 | 50 | Basic Refining | 2 Spent Shell Casing
+Refinery Machine | Steel Ingot | 3 | 0 | 6 | 50 | Basic Refining | 1 Armored Tread
+Refinery Machine | Titanium Ingot | 2 | 0 | 6 | 50 | Basic Refining | 1 Heavy Ballistic Shield
+Refinery Machine | Steel Ingot | 2 | 0 | 6 | 50 | Basic Refining | 1 Walker Foot
+Metallurgic Infuser | Ferrite Gear | 2 | 0 | 6 | 60 | Gears and Rods | 1 Ferrite Ingot
+Metallurgic Infuser | Copper Gear | 2 | 0 | 6 | 60 | Gears and Rods | 1 Copper Ingot
+Metallurgic Infuser | Aluminium Gear | 2 | 0 | 6 | 60 | Gears and Rods | 1 Aluminium Ingot
+Metallurgic Infuser | Steel Gear | 2 | 0 | 6 | 60 | Gears and Rods | 1 Steel Ingot
+Metallurgic Infuser | Bronze Gear | 2 | 0 | 6 | 60 | Gears and Rods | 1 Bronze Ingot
+Metallurgic Infuser | Manganese Steel Gear | 2 | 0 | 9 | 90 | Gears and Rods | 1 Manganese Steel Ingot
+Metallurgic Infuser | Ferrite Rod | 2 | 0 | 6 | 60 | Gears and Rods | 1 Ferrite Ingot
+Metallurgic Infuser | Copper Rod | 2 | 0 | 6 | 60 | Gears and Rods | 1 Copper Ingot
+Metallurgic Infuser | Steel Rod | 2 | 0 | 6 | 60 | Gears and Rods | 1 Steel Ingot
+Metallurgic Infuser | Ferrite Screws | 3 | 0 | 3 | 30 | Fasteners and Pipes | 1 Ferrite Rod
+Metallurgic Infuser | Steel Bolts | 3 | 0 | 4 | 40 | Fasteners and Pipes | 1 Steel Rod
+Metallurgic Infuser | Steel Spring | 3 | 0 | 6 | 60 | Fasteners and Pipes | 2 Steel Rod
+Metallurgic Infuser | Copper Pipe | 1 | 0 | 6 | 60 | Fasteners and Pipes | 1 Copper Ingot
+Metallurgic Infuser | Steel Pipe | 1 | 0 | 6 | 60 | Fasteners and Pipes | 1 Steel Ingot
+Metallurgic Infuser | Magnet | 2 | 0 | 6 | 60 | Electric Motor | 1 Cobalt Ingot, 1 Ferrite Ingot
+Metallurgic Infuser | Heat Sink | 1 | 0 | 6 | 60 | Power Cells | 1 Aluminium Plate, 1 Copper Rod
+Metallurgic Infuser | Electric Motor | 1 | 0 | 15 | 150 | Electric Motor | 4 Copper Cable, 2 Ferrite Plate, 1 Magnet, 1 Steel Gear, 1 Steel Rod
+Metallurgic Infuser | Control Rod | 2 | 0 | 6 | 60 | Fission Reactor | 2 Graphite, 1 Steel Rod
+Metallurgic Infuser | Lead Shielding | 1 | 0 | 6 | 60 | Fission Reactor | 2 Lead Ingot, 1 Steel Sheet
+Metallurgic Infuser | Glass Pipe | 2 | 0 | 4 | 40 | Hydraulics | 2 Glass
+Metallurgic Infuser | Pressure Valve | 1 | 0 | 6 | 60 | Hydraulics | 1 Brass Ingot, 1 Steel Pipe, 1 Steel Spring
+Metallurgic Infuser | Pump Unit | 1 | 0 | 9 | 90 | Hydraulics | 2 Ferrite Gear, 2 Steel Pipe, 1 Electric Motor
+Metallurgic Infuser | Turbine Blade | 2 | 0 | 6 | 60 | Steam Turbine | 1 Steel Sheet
+Metallurgic Infuser | Steel Turbine | 1 | 0 | 15 | 150 | Steam Turbine | 8 Turbine Blade, 2 Steel Gear, 2 Steel Rod
+Metallurgic Infuser | Diamond Drill Bit | 1 | 0 | 12 | 120 | Advanced Drill | 2 Diamond, 2 Steel Rod, 1 Tungsten Carbide Ingot
+Metallurgic Infuser | Copper Cable | 3 | 0 | 6 | 60 | Electronics | 1 Copper Ingot
+Metallurgic Infuser | Aluminium Cable | 3 | 0 | 6 | 60 | Electronics | 1 Aluminium Ingot
+Metallurgic Infuser | Gold Cable | 3 | 0 | 6 | 60 | Microchips | 1 Copper Cable, 1 Gold Ingot
+Metallurgic Infuser | Optical Cable | 1 | 0 | 9 | 90 | Crystal Circuit | 3 Glass, 1 Aluminium Cable, 1 Silicon
+Metallurgic Infuser | Crystal Lens | 1 | 0 | 9 | 90 | Circuits and Lenses | 2 Glass, 1 Crystal Dust, 1 Silicon
+Metallurgic Infuser | Basic Circuit | 1 | 0 | 9 | 90 | Circuits and Lenses | 2 Copper Cable, 1 Ferrite Plate, 1 Silicon
+Metallurgic Infuser | Microchip | 1 | 0 | 12 | 120 | Microchips | 3 Silicon, 2 Gold Cable
+Metallurgic Infuser | Advanced Circuit | 1 | 0 | 15 | 150 | Microchips | 2 Basic Circuit, 1 Gold Cable
+Metallurgic Infuser | Crystal Circuit | 1 | 0 | 24 | 240 | Crystal Circuit | 1 Advanced Circuit, 1 Crystal Lens, 1 Optical Cable
+Metallurgic Infuser | Basic Battery | 1 | 0 | 6 | 60 | Batteries | 1 Copper Cable, 1 Lead Ingot, 1 Zinc Ingot
+Metallurgic Infuser | Lithium Battery | 1 | 0 | 12 | 120 | Batteries | 2 Lithium Ingot, 1 Aluminium Plate, 1 Copper Cable
+Metallurgic Infuser | Advanced Battery | 1 | 0 | 15 | 150 | Power Cells | 1 Cobalt Ingot, 1 Lithium Battery, 1 Nickel Ingot
+Metallurgic Infuser | Crystal Power Cell | 1 | 0 | 24 | 240 | Power Cells | 2 Crystal Lens, 1 Advanced Battery
+Metallurgic Infuser | Nuclear Battery | 1 | 0 | 30 | 300 | Power Cells | 3 Uranium Ingot, 2 Lead Ingot, 1 Advanced Battery, 1 Heat Sink, 1 Titanium Ingot
+Metallurgic Infuser | Titanium Alloy Ingot | 1 | 0 | 9 | 90 | Light Alloys | 2 Titanium Ingot, 1 Aluminium Ingot
+Metallurgic Infuser | Nitinol Ingot | 1 | 0 | 9 | 90 | Light Alloys | 1 Nickel Ingot, 1 Titanium Ingot
+Metallurgic Infuser | Al-Li Alloy Ingot | 1 | 0 | 9 | 90 | Light Alloys | 2 Aluminium Ingot, 1 Lithium Ingot
+Metallurgic Infuser | Stellite Ingot | 1 | 0 | 9 | 90 | Superalloys | 2 Cobalt Ingot, 1 Graphite, 1 Tungsten Ingot
+Metallurgic Infuser | Heavy Alloy Ingot | 1 | 0 | 9 | 90 | Superalloys | 2 Tungsten Ingot, 1 Ferrite Ingot, 1 Nickel Ingot
+Metallurgic Infuser | Ursifril Alloy | 1 | 0 | 18 | 180 |  | 3 Cancerous Clump With Lilac Scent, 2 Mithril Ingot, 2 Tungsten Ingot
+Metallurgic Infuser | Superalloy Ingot | 1 | 0 | 12 | 120 | Superalloys | 2 Nickel Ingot, 1 Cobalt Ingot, 1 Titanium Ingot
+Metallurgic Infuser | Staballoy Ingot | 1 | 0 | 15 | 150 | Staballoy | 3 Uranium Ingot, 1 Titanium Ingot
+Metallurgic Infuser | Uranium Pellet | 2 | 0 | 9 | 90 | Nuclear Fuel | 1 Uranium Ingot
+Metallurgic Infuser | Uranium Fuel Rod | 1 | 0 | 12 | 120 | Nuclear Fuel | 4 Uranium Pellet, 1 Lead Ingot, 1 Steel Pipe
+Metallurgic Infuser | Diamond Dust | 1 | 0 | 20 | 200 |  | 8 Coal Dust
+Metallurgic Infuser | Diamond | 1 | 0 | 20 | 200 |  | 4 Diamond Dust

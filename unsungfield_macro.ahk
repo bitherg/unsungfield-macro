@@ -17,6 +17,11 @@ CoordMode "ToolTip", "Screen"
 ;     holds the mouse down on the game, drags onto the Remote Shop button and
 ;     lets go there - the game never sees the release, so the weapon keeps
 ;     swinging. Redone every few minutes.
+;   - Title cases (cases.ahk): opens title cases with money while it waits for rebirths,
+;     and looks at the tech tree every few minutes whether you can ascend.
+;   - Crafting: a planner (what to gather, every job in order) and a machine layout
+;     designer, in their own window (crafting\crafting.ahk). Only calculates and
+;     draws: it has no part in the run.
 ;   - Discord webhook: sends a screenshot plus your rebirth and ascension counts
 ;     on a timer, every time you ascend, and when the macro starts / stops.
 ;
@@ -30,13 +35,15 @@ CoordMode "ToolTip", "Screen"
 ; built-in Windows OCR (unsungfield_helper.ps1 - keep it next to this script).
 ; Every setting saves itself to unsungfield_macro.ini as you change it.
 
-VERSION    := "1.14.2"
+VERSION    := "2.0.0"
 ROBLOX     := "ahk_exe RobloxPlayerBeta.exe"
 ; Unsungfield's page: https://www.roblox.com/games/94376490993311/Unsungfield
 ; Opening this link starts Roblox in a public server of the game (relaunching).
 GAME_LINK  := "roblox://experiences/start?placeId=94376490993311"
 GAME_PLACE := "94376490993311"
 RELAUNCH_TRIES := 5
+RETRY_SLOW := 600000         ; ...and then one every 10 minutes (an internet outage can last)
+STUCK_RESTART := 1200000     ; no rebirths for this long: Roblox is restarted (StuckRestart), once an hour at most
 COVER_MAX := 180000          ; how long upgrades and ascending wait while the hotbar can't be seen (TreeHeld)
 ROBLOX_LOGS := EnvGet("LOCALAPPDATA") "\Roblox\logs"
 HELPER_PS1 := A_ScriptDir "\unsungfield_helper.ps1"
@@ -84,6 +91,7 @@ POPUP_TEAL  := 0x61AFBF   ; a skill popup's title bar
 ; skill popup's Upgrade button green 2F9E4F: ButtonKind judges both by colour family.)
 
 ; Where to look, as fractions of the Roblox window: [x, y, w, h].
+DAILY_AREA := [0.004, 0.514, 0.144, 0.229]   ; the Rewards panel: DAILY (CLICK TO CLAIM / Next in 5h 46m) and PLAYTIME
 PANEL_AREA := [0.55, 0.00, 0.45, 0.16]   ; "REBIRTHS 304/2500  ASCENSIONS 32/100"
 TABS_AREA  := [0.30, 0.90, 0.40, 0.10]   ; SKILLS / TECH / ASCENSION
 TREE_AREA  := [0.16, 0.08, 0.66, 0.78]   ; where the Ascension node can be
@@ -165,6 +173,7 @@ SETTINGS := [
     ["ascOverdue",      "Alerts",   "AlertAscensionOverdue",   1,     0, 1,     "overdue"],
     ["alertDc",         "Alerts",   "AlertDisconnected",       1,     0, 1,     "alDc"],
     ["alertClosed",     "Alerts",   "AlertRobloxClosed",       1,     0, 1,     "alClosed"],
+    ["dailyRemind",     "Alerts",   "RemindDailyReward",       1,     0, 1,     "dailyRemind"],
     ["pingAlerts",      "Alerts",   "PingOnAlerts",            1,     0, 1,     "pingAlerts"],
     ["autoRejoin",      "Alerts",   "ClickReconnect",          1,     0, 1,     "rejoin"],
     ["rejoinDay",       "Alerts",   "RejoinStartDay",          15,    1, 65,    "rejoinDay"],   ; (65: the lobby's last start day)
@@ -175,10 +184,14 @@ SETTINGS := [
     ["readSec",         "Settings", "ReadCountsEverySeconds",  10,    2, 600,   "readSec"],
     ["showBar",         "Settings", "ShowBarOverRoblox",       1,     0, 1,     "showBar"],
     ["showRates",       "Settings", "ShowRatesPopup",          1,     0, 1,     "rates"],
+    ["showCraft",       "Settings", "ShowCraftingCard",        1,     0, 1,     "craftHud"],
     ["trace",           "Settings", "DetailedLog",             1,     0, 1,     "trace"],
     ["autoUpgrade",     "Upgrades", "AutoUpgrade",             1,     0, 1,     "autoUpg"],
     ["upgradeSec",      "Upgrades", "CheckEverySeconds",       30,    5, 3600,  "upgSec"],
     ["skipBroke",       "Upgrades", "SkipUnaffordable",        0,     0, 1,     "skipBroke"],
+    ["autoCases",       "Cases",    "OpenTitleCases",          0,     0, 1,     "autoCases"],
+    ["caseSizes",       "Cases",    "Batches",                 "5",   "", "",   "caseSizes"],   ; which of CASE_BATCHES (1 = x1 ... 8 = x50K); "5,8" = both, in turn
+    ["caseCheckMin",    "Cases",    "CheckAscendEveryMinutes", 3,     1, 60,    "caseCheck"],
     ["autoAttack",      "Attack",   "AutoAttack",              0,     0, 1,     "autoAtk"],
     ["weapons",         "Attack",   "Weapons",                 "Ascended Lilac, Shattered Sun", "", "", "weapons"],
     ["equipOnStart",    "Attack",   "EquipOnStart",            1,     0, 1,     "equipStart"],
@@ -186,7 +199,10 @@ SETTINGS := [
     ["weaponCheckMin",  "Attack",   "CheckWeaponEveryMinutes", 3,     0, 60,    "wpnMin"]
 ]
 ; Positions set with F6, as fractions of the Roblox window: [cfg name, ini key prefix].
-POSITIONS := [["btn", "Button"], ["node", "Node"], ["shop", "Shop"]]
+; (From cMenu on they're title cases': CASE_POS in cases.ahk.)
+POSITIONS := [["btn", "Button"], ["node", "Node"], ["shop", "Shop"]
+            , ["cMenu", "CaseMenu"], ["cCos", "CaseCosmetics"], ["cTitles", "CaseTitles"], ["cCase", "CaseCase"], ["cSkip", "CaseSkip"]
+            , ["cX1", "CaseX1"], ["cX50K", "CaseX50K"], ["cOk", "CaseOk"], ["cClose", "CaseClose"]]
 
 DllCall("winmm\timeBeginPeriod", "uint", 1)
 
@@ -237,6 +253,7 @@ nextAttack := 0       ; when to redo the auto attack trick
 overlay    := ""      ; the bar over Roblox
 ratesPop   := ""      ; the rates card in Roblox's bottom-right corner
 posts      := []      ; Discord messages still uploading: [{pid, res, kind, files, start}]
+unsent     := []      ; alerts that couldn't be sent, oldest first: [{kind, extra, at, time}] (ResendStep)
 noted      := Map()   ; last thing logged per topic, so repeats aren't logged again
 lastShot   := Map()   ; reason -> when a debug screenshot was last saved
 helperPid  := 0
@@ -284,7 +301,7 @@ pauseStart := 0           ; when F3 paused the run
 nextWeaponCheck := 0      ; when to look at the hotbar between auto attack redos
 nextChatCheck := 0        ; when to look whether Roblox's chat is open (and close it)
 botPid     := 0           ; the helper's Discord bot process (-Bot), while a bot is set
-pendingNewRoom := false   ; "New room" asked from Discord: done in the main loop (in the day)
+newRoomAsk := NewAsk()  ; "New room" asked from Discord: done in the main loop (in the day)
 popupSeen := ""           ; the button of an open popup, from its level box (FindNode's last look), "" = none seen
 pendingWeapon := false    ; "Weapon trick" asked from Discord: done in the main loop, then reported
 attackNote := ""          ; how the last auto attack went, in words (for the weapon report)
@@ -295,6 +312,9 @@ weaponBefore := ""        ; rebirths in the 2 minutes before that weapon trick
 nextReconnect := 0        ; no clicking Reconnect again before this
 rj         := NewRejoin()  ; the walk through the game's menus after a reconnect (rj.on while it runs)
 dcSeen     := ""          ; what the last look for Roblox's "Disconnected" box found ("" = not looked since)
+dayDoubt   := false       ; the day panel's last read may have lost a digit: look again soon
+diedAt     := 0           ; when the game's Revive window last came up (DeathCheck)
+capRun     := {peak: 0, low: 0}   ; at 100/100: the rebirths seen near the cap, and reads in a row near 0 since (CapStep)
 menuCheckNow := false     ; look for the game's menus on the next tick (set on F1: you may start on the title screen)
 coverSince := 0           ; since when the hotbar can't be seen (something covers the game), 0 = it was seen last time
 treeHold   := 0           ; the tech tree stays closed until then (a box under it was just clicked)
@@ -305,15 +325,31 @@ userHold   := false       ; holding off: you're using the mouse / keyboard
 rl         := NewRelaunch() ; Roblox gone (closed, crashed, frozen, server shut down) and relaunching it
 rlog       := NewRobloxLog() ; what Roblox's own log says: on the app's Home page, or in which game
 
+; The crafting planner, the machine layout designer and the crafter (stations, Furnace,
+; Crusher): their own window, nothing to do with the run. Only the crafter clicks, and only on F5.
+#Include "crafting\crafting.ahk"
+; Opening title cases between looks at the tech tree: part of the run.
+#Include "cases.ahk"
+
 ; `AutoHotkey.exe unsungfield_macro.ahk /test` checks the parsing and exits.
 if A_Args.Length && A_Args[1] = "/test" {
-    RunSelfTest()
+    try RunSelfTest()
+    catch as e                           ; (printed, not a dialog nobody may be there to close)
+        FileAppend(Format("ERROR {}: {} (line {}, {})`n{}`n", Type(e), e.Message, e.Line, e.What, e.Stack), "*")
     ExitApp()
 }
 ; `/menutest a.png b.png ...` prints what the rejoin would click on each screenshot, in order.
 if A_Args.Length && A_Args[1] = "/menutest" {
     try RunMenuTest()
     catch as e                           ; (printed, not a dialog nobody may be there to close)
+        FileAppend(Format("ERROR {}: {} (line {}, {})`n{}`n", Type(e), e.Message, e.Line, e.What, e.Stack), "*")
+    ExitApp()
+}
+
+; `/casetest a.png b.png ...` prints what the title case opener sees on each screenshot.
+if A_Args.Length && A_Args[1] = "/casetest" {
+    try RunCaseTest()
+    catch as e
         FileAppend(Format("ERROR {}: {} (line {}, {})`n{}`n", Type(e), e.Message, e.Line, e.What, e.Stack), "*")
     ExitApp()
 }
@@ -348,11 +384,30 @@ if A_Args.Length >= 3 && A_Args[1] = "/graphtest" {
     Sleep 20000
     ExitApp()
 }
+; `/crafttest <a tab: plan, layout, ... (CRAFT_TABS) / hud / hudedit> <file>`: the same for the crafting window
+; and the card over Roblox (from a copy).
+if A_Args.Length >= 3 && A_Args[1] = "/crafttest" {
+    if InStr(A_Args[2], "hud") {
+        hud.mode := "test", hud.edit := A_Args[2] = "hudedit"
+        HudShow(), HudShow()
+        FileAppend(hud.g.Hwnd, A_Args[3])
+    } else {
+        BuildCraft()
+        CraftTab(A_Args[2])
+        craft.win.Show("x-4000 y0 NoActivate")
+        FileAppend(craft.win.Hwnd, A_Args[3])
+    }
+    Sleep 10000
+    ExitApp()
+}
 ui.win.Show(WinActive(ROBLOX) ? "NoActivate" : "")
 StartHelper()                       ; loading Windows OCR takes a few seconds
 OnExit(OnQuit)
 SetTimer(BotTick, 1000)              ; the Discord bot (buttons from your phone), when one is set
 SetTimer(UpdateRuntime, 1000)
+hud.mode := "live"
+SetTimer(StTick, 5000)
+SetTimer(HudShow, 400)               ; the crafting card over Roblox (crafting\hud.ahk)
 SetTimer(WatchUserInput, 250)
 A_TrayMenu.Insert("1&", "Show the window", ShowMainWindow)
 A_TrayMenu.Insert("2&")
@@ -370,6 +425,8 @@ F6::CapturePos()
 #HotIf WinActive(ROBLOX) || WinActive("ahk_pid " ProcessExist())
 F2::ExitApp()
 F8::ToggleRatesPop()
+F10::HudSwitch()
+F5::StToggle("craft")                ; crafting at a station or machine (crafting\station.ahk): start / stop
 #HotIf
 
 ; ================================================================ settings
@@ -415,6 +472,8 @@ SaveSettings(*) {
         IniWrite(v, INI, s[2], s[3])
         if k = "showBar" && !v
             HideOverlay()
+        if k = "showCraft"
+            HudShow()
     }
     ShowWebhookStatus()
 }
@@ -439,6 +498,8 @@ SavePositions() {
 ConvertOldPositions(c) {
     done := false
     for p in POSITIONS {
+        if p[1] = "cMenu"                    ; (the title cases' came later, never as pixels)
+            break
         x := Trim(IniRead(INI, "Positions", p[2] "X", "")), y := Trim(IniRead(INI, "Positions", p[2] "Y", ""))
         if x = "" && y = "" {                ; never set: just tidy the old keys away
             IniDelete(INI, "Positions", p[2] "X")
@@ -653,7 +714,7 @@ BotTick() {
 ; One command from your phone: start it (in the main loop, between clicks, where
 ; it can't trip over a step in progress) and say what's happening.
 BotCommand(cmd, app, tok, note := "") {
-    global pendingReport, pendingNewRoom, pendingWeapon
+    global pendingReport, newRoomAsk, pendingWeapon
     Log("discord: '" cmd "' from your phone")
     ; Mark problem: the same as F7, whatever the macro is doing (stopped and paused too).
     if cmd = "mark" {
@@ -671,6 +732,8 @@ BotCommand(cmd, app, tok, note := "") {
             pendingWeapon := true
             return BotReply(app, tok, "Redoing the weapon trick now: a screenshot and what it found follow, and 2 minutes later the rebirths since.")
         }
+        if station.on
+            return BotReply(app, tok, "It's crafting at a station right now: try again once that's done.")
         SetTimer(WeaponFromDiscord, -50)
         return BotReply(app, tok, "The macro is stopped, but doing the weapon trick once now: a screenshot and what it found follow.")
     }
@@ -710,7 +773,7 @@ BotCommand(cmd, app, tok, note := "") {
     if cmd = "newroom" {
         if !cfg.autoRejoin
             return BotReply(app, tok, "'Reconnect, relaunch and rejoin' is switched off in the macro's Alerts page, so it can't walk the menus.")
-        pendingNewRoom := true
+        newRoomAsk := NewAsk(), newRoomAsk.on := true
         return BotReply(app, tok, phase = "Night" ? "It's night (MAIN MENU only works in the day): I'll go to a new room as soon as it's day."
             : "Going to a new room now: MAIN MENU, then the walk to a new room at day " cfg.rejoinDay ". Watch for the 'Rejoined' message.")
     }
@@ -860,19 +923,26 @@ BuildGui() {
     win.Add("Text", "x24 y24 w150 h28 Background" TH.side, "UNSUNGFIELD").SetFont("s14 bold cFFFFFF")
     win.Add("Text", "x24 y52 w150 h18 Background" TH.side, "macro v" VERSION).SetFont("s8 c" TH.dim)
     ui.state := win.Add("Text", "x24 y78 w150 h20 Background" TH.side)
-    ny := 120
-    for nd in [["Ascend", 0xE80F], ["Upgrades", 0xE74A], ["Attack", 0xE945], ["Discord", 0xE715]
-             , ["Updates", 0xE9D9], ["Alerts", 0xE7BA], ["Advanced", 0xE713]] {
+    ny := 108                            ; two halves: the AFK run's pages, and crafting's
+    for nd in [["ASCENSION"], ["Ascend", 0xE80F], ["Upgrades", 0xE74A], ["Attack", 0xE945], ["Cases", 0xE7B8, "Title cases"], ["Updates", 0xE9D9, "Status updates"], ["Alerts", 0xE7BA]
+             , ["Discord", 0xE715], ["Advanced", 0xE713]
+             , ["CRAFTING"], ["Crafting", 0xE8FD, "Planner"], ["Base", 0xE80A, "My base"], ["InGame", 0xE7FC, "In the game"]] {
         name := nd[1]
+        if nd.Length = 1 {
+            win.Add("Text", Format("x24 y{} w150 h18 Background{}", ny + 6, TH.side), name).SetFont("s8 bold c" TH.dim)
+            win.Add("Text", Format("x24 y{} w142 h1 Background{}", ny + 26, TH.line))
+            ny += 32
+            continue
+        }
         bg := win.Add("Text", Format("x0 y{} w190 h40 Background{}", ny, TH.side))
         bar := win.Add("Text", Format("x0 y{} w3 h40 Background{}", ny, TH.accent))
         ic := win.Add("Text", Format("x24 y{} w24 h40 0x200 Background{}", ny, TH.side), Chr(nd[2]))
         ic.SetFont("s11 c" TH.dim, "Segoe MDL2 Assets")
-        lb := win.Add("Text", Format("x56 y{} w120 h40 0x200 Background{}", ny, TH.side), name == "Updates" ? "Status updates" : name)
+        lb := win.Add("Text", Format("x56 y{} w120 h40 0x200 Background{}", ny, TH.side), nd.Length > 2 ? nd[3] : name)
         for c in [bg, ic, lb]
             c.OnEvent("Click", ShowPage.Bind(name))
         ui.navItems[name] := {bar: bar, ic: ic, lb: lb, grp: Hoverable([bg, ic, lb], TH.side, TH.navHi)}
-        ny += 42
+        ny += name = "Advanced" ? 48 : 40
     }
     ui.startBtn := win.Add("Text", "x16 y604 w158 h46 Center 0x200 Background" TH.accent)
     ui.startBtn.OnEvent("Click", (*) => ToggleRun())
@@ -928,6 +998,114 @@ BuildGui() {
     Hint("Press Set, hover over Remote Shop in Roblox, then press F6.")
     CardEnd()
     Buttons(["Try it now", (*) => TryAttack()])
+
+    ; ---- Title cases (cases.ahk)
+    Page("Cases", "Title cases", "Opens title cases with your money while it waits for rebirths.")
+    Card("Title cases")
+    ui.autoCases := Toggle("Open title cases", cfg.autoCases, "MENU > Cosmetics > TITLES > CASE, with Skip animation ticked. Never with Robux. Not needed with the Auto Title Case pass.", 2)
+    CardEnd()
+    Card("How many at a time")
+    L.y += 4
+    sizes := []
+    for b in CASE_BATCHES
+        sizes.Push(b[1])
+    ui.caseSizes := UiPicks(win, CX + 16, L.y, CW - 32, sizes, cfg.caseSizes, Reg)
+    L.y += 44
+    ui.casePrice := Txt(Format("x{} y{} w{} h17", CX + 16, L.y - 6, CW - 32), "", "s8 c" TH.dim)
+    L.y += 17
+    Hint("Pick one or more: they're opened in turn. One you can't afford rests a few minutes.")
+    CaseShowPrice()
+    CardEnd()
+    Card("Ascending")
+    ui.caseCheck := NumRow("Check if I can ascend every (minutes)", cfg.caseCheckMin)
+    Hint("The tech tree is closed while cases are opened. It also looks sooner when your rebirth rate says an ascension or the next upgrade is due.", 2)
+    CardEnd()
+    Card("Where it clicks")
+    ui.caseCalSum := PosRow(["Set by hand", ShowPage.Bind("CasePos")])
+    Hint("Set them by hand only if it keeps missing on your screen.")
+    CardEnd()
+    Buttons(["Open one now", (*) => TryCases()])
+
+    ; ---- where they click (no sidebar item: opened from the Title cases page)
+    Page("CasePos", "Title cases: positions", "Only if it keeps missing on your screen. Used once all nine are set.")
+    Card("Where it clicks")
+    ui.caseCalNow := Txt(Format("x{} y{} w{} h24", CX + 16, L.y, CW - 32), "", "s9 c" TH.dim)
+    L.y += 26
+    ui.casePos := {}
+    for d in CASE_POS
+        ui.casePos.%d[1]% := PosRow(["Set", ((w, *) => ArmCapture(w)).Bind(d[1])])
+    Hint("Press Set, hover over it in Roblox, press F6. The sizes between x1 and x50K follow from those two. Set them again if you change the size of Roblox's window.", 2)
+    CardEnd()
+    Buttons(["Set them one by one", (*) => CaseSetAll(), true], ["Forget them", (*) => CaseForgetPos()], ["Back", ShowPage.Bind("Cases")])
+
+    ; ---- crafting's pages (crafting\pages.ahk; the planner and the rest are a window of their own)
+    ui.copt := Map()
+    CToggle(name, label, note := "", noteLines := 1) {
+        t := CraftToggle(win, CX + 16, L.y, CW - 32, label, CraftOptGet(name), L.bg)
+        t.fn := (on) => CraftOptSet(name, on)
+        Reg(t.lbl), Reg(t.pill)
+        L.y += 36, ui.copt[name] := t
+        if note != ""
+            Hint(note, noteLines)
+    }
+    CNum(name, label, note := "") {
+        e := NumRow(label, CraftOptGet(name), note)
+        e.OnEvent("Change", (*) => CraftOptSet(name, e.Value))
+        e.OnEvent("LoseFocus", (*) => e.Value = String(CraftOptGet(name)) ? 0 : e.Value := CraftOptGet(name))
+        ui.copt[name] := e
+    }
+    Page("Crafting", "Planner", "What to make, and everything it takes. Separate from the AFK run.")
+    Card("Your plan")
+    ui.craftText := Txt(Format("x{} y{} w{} h112", CX + 16, L.y, CW - 32))
+    L.y += 112
+    CardEnd()
+    Buttons(["Planner", OpenCraft.Bind("plan"), true], ["Gather", OpenCraft.Bind("gather")])
+    Buttons(["Where to find", OpenCraft.Bind("find")], ["Techs", OpenCraft.Bind("techs")])
+    Card("How it plans")
+    CToggle("dust", "Crush ore first", "Ore to dust to ingots: half the ore, but one more job each.")
+    CToggle("scrap", "Use up Scrap Metal first", "Makes Ferrite Plates from your scrap as far as it goes, then from ingots.")
+    CToggle("cables", "My Crusher runs on cables", "Then it needs energy instead of Coal.")
+    CardEnd()
+    Card("What's in there")
+    Txt(Format("x{} y{} w{} h104", CX + 16, L.y, CW - 32), "Gather: how long your drills need for the missing ores, and how many creatures to kill for the drops, from which night.`n`n"
+        . "Techs: click the ones you have. The planner then marks what's locked and says what to get first.", "s9 c" TH.dim)
+    L.y += 104
+    CardEnd()
+
+    Page("Base", "My base", "Draw your base from above, and see what it makes.")
+    Card("The layout")
+    ui.baseText := Txt(Format("x{} y{} w{} h112", CX + 16, L.y, CW - 32))
+    L.y += 112
+    CardEnd()
+    Buttons(["Machine layout", OpenCraft.Bind("layout"), true], ["Output an hour", OpenCraft.Bind("output")], ["Build order", OpenCraft.Bind("build")])
+    Buttons(["Share this layout", ShareLayout], ["Paste a friend's code", SharePaste])
+    Card("What you have")
+    CNum("extra", "Extra placements", "What your skills and passes add to every machine's limit.")
+    CNum("mine", "Mine Drills", "For Gather. Empty: as many as the layout has.")
+    CNum("adv", "Advanced Drills")
+    CardEnd()
+    Card("Day and night, for solar power")
+    CNum("day", "A day lasts (seconds)", "90. With AUTO SKIP it's more like 20.")
+    CNum("night", "A night lasts (seconds)", "They get longer, up to 180.")
+    CardEnd()
+
+    Page("InGame", "In the game", "The part that clicks, only on F5, and the card over Roblox.")
+    Card("Crafting for you")
+    Txt(Format("x{} y{} w{} h74", CX + 16, L.y, CW - 32), "Stand next to a station, Furnace or Crusher and press F5. It makes the queue's steps there, or collects what's ready and loads the next one. F5 again stops it. It only burns Coal, never Wood.", "s9 c" TH.dim)
+    L.y += 74
+    CNum("most", "Most jobs to load at once (0 = all)", "To spread a step over several Furnaces: press F5 at each of them.")
+    CardEnd()
+    Buttons(["Craft in the game", OpenCraft.Bind("station"), true], ["Read my bag", (*) => StToggle("bag")])
+    Card("Card over Roblox")
+    ui.craftHud := Toggle("Show the card  ·  F10", cfg.showCraft, "While something is queued. Hidden during the AFK run.")
+    CToggle("steps", "Next steps on it")
+    CNum("stepsN", "How many steps (1-6)")
+    CToggle("gather", "What's still to gather on it")
+    CNum("gatherN", "How many of those (1-8)")
+    CNum("size", "Size (80-175 %)")
+    CNum("see", "How solid (35-100 %)")
+    CardEnd()
+    Buttons(["Move the card", HudEdit])
 
     ; ---- Discord
     Page("Discord", "Discord", "Messages to a channel, through a bot (with buttons for your phone) or a webhook.")
@@ -985,6 +1163,7 @@ BuildGui() {
     ui.overdue    := Toggle("Ascension long overdue", cfg.ascOverdue)
     ui.alDc       := Toggle("Roblox's 'Disconnected' box (and rejoin results)", cfg.alertDc)
     ui.alClosed   := Toggle("Roblox closed or frozen", cfg.alertClosed)
+    ui.dailyRemind := Toggle("Daily reward ready to claim (once a day)", cfg.dailyRemind)
     ui.pingAlerts := Toggle("Ping me in alerts", cfg.pingAlerts)
     CardEnd()
     Card("Recovery")
@@ -1041,6 +1220,7 @@ BuildGui() {
     ShowWebhookStatus()
     ShowPositions()
     ShowOrder()
+    CraftShow()
     UpdateButtons()
     win.Show("w" CX + CW + 28 " h" H " Hide")
 }
@@ -1122,11 +1302,14 @@ ShowStopped() {
 ShowMainWindow(*) => running ? ui.dash.Show() : ui.win.Show()
 
 ShowPage(name, *) {
+    ui.page := name
+    if name = "Crafting" || name = "Base" || name = "InGame"
+        CraftOptsShow()
     for page, list in ui.pages
         for c in list
             c.Visible := page = name
     for page, n in ui.navItems {
-        on := page = name
+        on := page = (name = "CasePos" ? "Cases" : name)
         n.bar.Visible := on
         n.lb.SetFont(on ? "bold cFFFFFF" : "norm c" TH.dim)
         n.ic.SetFont("c" (on ? TH.accent : TH.dim))
@@ -1243,6 +1426,7 @@ ShowPositions() {
     ui.btnPos.Value  := "Popup button:  " W("btn", "auto")
     ui.nodePos.Value := "Ascension node:  " W("node", "auto")
     ui.shopPos.Value := W("shop", "Not set yet")
+    CaseShowSpots()
 }
 
 ShowCounts() {
@@ -1514,7 +1698,7 @@ Problem(msg) {
 ; opened with TraceScope closes with "< Name -> result (N ms)".
 ; force: write even with the detailed log off (to say it was switched off).
 Trace(msg, force := false) {
-    static lines := 0, lastT := 0, f := "", openPath := ""
+    static lines := 0, lastT := 0, f := "", openPath := "", day := ""
     if !(force || IsSet(cfg) && IsObject(cfg) && cfg.trace)
         return
     now := MsNow()
@@ -1539,10 +1723,15 @@ Trace(msg, force := false) {
     if openPath != TRACE_FILE {
         f := "", openPath := ""
         try f := FileOpen(TRACE_FILE, "a", "UTF-8"), openPath := TRACE_FILE
+        day := ""
     }
     if !IsObject(f)
         return
     try {
+        if day != A_YDay {               ; (the lines only have the time: the date on top of a file and at midnight)
+            day := A_YDay
+            f.Write(Format("{}:{}:{}.{} +0     ################ {} ################`n", A_Hour, A_Min, A_Sec, A_MSec, FormatTime(, "yyyy-MM-dd")))
+        }
         f.Write(Format("{}:{}:{}.{} +{:-5} {}{}`n", A_Hour, A_Min, A_Sec, A_MSec, gap, pad, msg))
         f.Handle                          ; flushes it to disk, so a crash loses nothing
     }
@@ -1823,6 +2012,10 @@ ProblemList(m, most := 6) {
 ArmCapture(what) {
     global armed
     armed := what
+    if (help := CasePosHelp(what)) != "" {
+        ToolTip(help, 20, 20)
+        return
+    }
     names := Map("btn", "'Max every other skill first' button", "node", "Ascension node",
         "shop", "Remote Shop button")
     ToolTip("Hover over the " names[what] " in Roblox and press F6", 20, 20)
@@ -1837,8 +2030,10 @@ CapturePos() {
         return                           ; (still armed: try again)
     }
     cfg.%armed "X"% := Round((x - cx) / cw, 6), cfg.%armed "Y"% := Round((y - cy) / ch, 6)
-    armed := ""
+    what := armed, armed := ""
     SavePositions()
+    if CasePosNext(what)                 ; (title cases' positions, one after another)
+        return
     ToolTip("Saved", 20, 20)
     SetTimer(() => ToolTip(), -1200)
 }
@@ -1855,7 +2050,9 @@ ResetPos(what) {
 ; ================================================================ start / stop
 
 ToggleRun() {
-    if running
+    if station.on                         ; (F1 ends a crafting run too, and starts nothing)
+        station.stop := "you stopped it"
+    else if running
         Stop()
     else
         Start()
@@ -1869,10 +2066,14 @@ Start() {
     global lowReads, lowDayNext, lowDayFloor, lowDayCheck, phase, phaseNote, phaseDetail, phaseDay, phaseSince, phaseSeen
     global lastGainAt, lastReadOk, lastBuyAt, activeSince, alertOn, nextDcCheck, problems, sessionProblems
     global weaponState, lastAttackAt, liveMsgId, liveStale, liveBroken, waitCost, nextWeaponCheck, nextReconnect
-    global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck, pendingWeapon, weaponFollowAt, coverSince, treeHold
-    global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold, rl
+    global rj, dcSeen, menuCheckNow, lockCheckNow, nextChatCheck, pendingWeapon, weaponFollowAt, coverSince, treeHold, newRoomAsk, dayDoubt, diedAt, capRun
+    global counts, hotbarAt, lastPassAt, passTried, brokeCost, curNodes, revealTried, ignoreInputBefore, userHold, rl, cs
     if running
         return
+    if station.on {                       ; (crafting at a station has the mouse)
+        SetStatus("Crafting at a station is going on: stop it with F5 first")
+        return
+    }
     SaveSettings()
     if !FileExist(HELPER_PS1) {
         SetStatus("unsungfield_helper.ps1 is missing - keep it next to this script")
@@ -1890,8 +2091,8 @@ Start() {
     if ConvertOldPositions(cfg)          ; old screen-pixel positions, now that Roblox is open
         ShowPositions()
     statusOn := cfg.statusMin > 0 && CanPost()
-    if !cfg.autoAscend && !statusOn && !(cfg.autoUpgrade && order.Length) && !cfg.autoAttack {
-        SetStatus("Nothing to do: turn on auto ascend, upgrade or attack, or add a webhook with status updates")
+    if !cfg.autoAscend && !statusOn && !(cfg.autoUpgrade && order.Length) && !cfg.autoAttack && !CasesOn() {
+        SetStatus("Nothing to do: turn on auto ascend, upgrade, attack or title cases, or add a webhook with status updates")
         return
     }
     running := true, paused := false, aborting := false
@@ -1916,6 +2117,9 @@ Start() {
     ignoreInputBefore := A_TickCount + 3000, userHold := false    ; (pressing F1, letting go and moving off isn't "using the PC")
     rl := NewRelaunch()
     pendingWeapon := false, weaponFollowAt := 0, coverSince := 0, treeHold := 0
+    diedAt := 0, capRun := {peak: 0, low: 0}
+    cs := NewCases()
+    newRoomAsk := NewAsk(), dayDoubt := false     ; (asked in the last run: not in this one)
     if opening    ; (no minute's wait, no "Roblox closed" alert: you asked for it to be opened)
         rl.gone := A_TickCount - 60000, rl.active := true, rl.fromStart := true
     KeepAwake(true)
@@ -2358,7 +2562,7 @@ Tick() {
     if running && !paused {
         if A_TickCount >= nextSave       ; so a restart can carry on with this session
             nextSave := A_TickCount + 60000, SaveSession(), SaveRunData()
-        SetTimer(Tick, -(upgradeState = "progress" ? 100 : cfg.autoAscend ? cfg.clickMs : 1000))
+        SetTimer(Tick, -(cs.going ? 50 : upgradeState = "progress" ? 100 : cfg.autoAscend ? cfg.clickMs : 1000))
     }
 }
 
@@ -2377,8 +2581,9 @@ WatchUserInput() {
 }
 
 TickBody() {
-    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase, nextChatCheck, pendingNewRoom, pendingWeapon
+    global nextRead, nextUpgrade, retries, nextWeaponCheck, rj, lockCheckNow, nextPhase, nextChatCheck, pendingWeapon
     static lastHold := "", lastSkip := ""
+    cs.going := false
     ; Started, rejoining or just back in the game: make sure the game's mouse lock is off.
     if lockCheckNow {
         lockCheckNow := false
@@ -2410,12 +2615,8 @@ TickBody() {
     if running && !paused && LowDayStep()     ; (it waits out an upgrade pass itself, and says so)
         return
     ; "New room" from Discord: in the day (MAIN MENU only works then), between upgrade passes.
-    if running && !paused && pendingNewRoom && upgradeState != "progress" && phase != "Night" {
-        pendingNewRoom := false
-        Log("new room: asked from Discord - MAIN MENU, then a new room")
-        if GoToNewRoom("asked from Discord")
-            return
-    }
+    if running && !paused && NewRoomStep()
+        return
     ; "Weapon trick" from Discord: redo it now (between upgrade buys), then report.
     if pendingWeapon && upgradeState != "progress" {
         pendingWeapon := false
@@ -2455,11 +2656,23 @@ TickBody() {
         SetStatus("Something covers the game (no hotbar) - the tech tree stays closed while I look for it")
         if running && !paused && A_TickCount >= nextPhase {
             ReadPhase()
-            nextPhase := A_TickCount + (lowReads = 1 ? 3000 : 15000)
+            nextPhase := A_TickCount + PhaseWait()
         }
         TickReports()
         return
     }
+    ; Title cases, between looks at the tech tree (CaseTurn says whose turn it is).
+    if running && !paused && CaseTurn() {
+        cs.going := CaseStep()
+        if running && !paused && A_TickCount >= nextPhase {
+            ReadPhase()
+            nextPhase := A_TickCount + PhaseWait()
+        }
+        TickReports()
+        return
+    }
+    if !running || paused || aborting    ; (stopped, or you took the mouse, while it looked at the tree)
+        return
     upgrading := cfg.autoUpgrade && order.Length
     ; Saving up for a known price: the rebirth count (read anyway) says when it's
     ; affordable, so the tree isn't opened before then. A pass still runs every
@@ -2489,7 +2702,7 @@ TickBody() {
     if cfg.autoAscend && (hold := buying ? "ascending held back: mid-upgrade (state '" upgradeState "', retries " retries ")" : "ascending allowed") != lastHold
         Trace(hold), lastHold := hold
     if cfg.autoAscend && running && !paused && !buying
-        AscendStep()
+        cs.ascTries++, AscendStep()
     ; The counts also tell when you ascended (the tree resets), which matters for upgrades too.
     if (cfg.autoAscend || cfg.autoUpgrade) && running && !paused && !buying && A_TickCount >= nextRead {
         CheckCounts()
@@ -2500,10 +2713,15 @@ TickBody() {
         ReadPhase()
         ; (a first read of a low day is checked again in 3 s, not 15: the restart waits
         ; for two reads agreeing, and on 11/29 16:55 the run was stopped before the second)
-        nextPhase := A_TickCount + (lowReads = 1 ? 3000 : 15000)
+        nextPhase := A_TickCount + PhaseWait()
     }
     TickReports()
 }
+
+; When to read the day panel again. Solo, dying at night puts the room back on day 1, and
+; with AUTO SKIP a day is over in about 20 s: look often from the death on.
+PhaseWait() => lowReads = 1 || dayDoubt || DiedLately() && phase != "Day" ? 3000 : 15000
+DiedLately() => diedAt && A_TickCount - diedAt < 240000
 
 ; The tech tree mustn't be opened now: something that needs a click is (or may be) under it.
 TreeHeld() => running && (A_TickCount < treeHold || cfg.autoAttack && coverSince && A_TickCount - coverSince < COVER_MAX)
@@ -2533,7 +2751,107 @@ TickReports() {
     }
     if running && !paused
         CheckAlerts()
+    if running && !paused
+        DailyStep()
+    if running && !paused
+        StuckRestart()
 }
+
+; The game's daily reward (Rewards panel, left): one Discord message when it can be
+; claimed, then one a day while it's still there. Nothing is clicked (user, 12/02). The
+; next one unlocks 18 hours after a claim, and after 48 without one the streak is lost.
+; Read through the dimmed tree too (dark mode: 71 of 76 saved shots, the other 5 "").
+DailyStep() {
+    global liveStale
+    static next := 0, last := "", n := 0
+    if !cfg.dailyRemind || !CanPost() || rj.on || A_TickCount < next
+        return
+    next := A_TickCount + 600000
+    if !Area(DAILY_AREA, &x, &y, &w, &h)
+        return
+    s := DailyState(Ocr(x, y, w, h, "dark", 2))
+    if s = "" {                          ; (a flash, or something over it)
+        next := A_TickCount + 60000
+        return
+    }
+    n := s = last ? n + 1 : 1, last := s
+    if n < 2 {                           ; (both states count from the second read that agrees)
+        next := A_TickCount + 20000
+        return
+    }
+    told := IniRead(INI, "Alerts", "DailyToldAt", "")
+    if s = "wait" {                      ; claimed since: the next one is told about at once
+        if told != ""
+            IniWrite("", INI, "Alerts", "DailyToldAt")
+        return
+    }
+    if !DailyDue(told, A_NowUTC)
+        return
+    Log("daily reward: ready to claim - telling you on Discord")
+    if SendReport("daily", {text: "Click it in the **Rewards** panel on the left. "
+        . (told = "" ? "It unlocked 18 hours after your last claim; after 48 hours the streak is lost."
+                     : "It was already waiting at my last reminder: after 48 hours without a claim the streak is lost.")}) {
+        liveStale := true
+        IniWrite(A_NowUTC, INI, "Alerts", "DailyToldAt")
+    }
+}
+
+; told: when the last reminder went out (UTC, "" = none since the last claim).
+DailyDue(told, now) => !IsTime(told) || (h := DateDiff(now, told, "Hours")) >= 24 || h < 0
+
+; The panel's OCR lines -> "ready" (DAILY says CLICK TO CLAIM), "wait" (Next in 5h 46m) or
+; "" (can't tell). PLAYTIME under it has a CLICK TO CLAIM of its own: only lines between the
+; two headings count.
+DailyState(lines) {
+    top := "", bot := ""
+    for l in lines {
+        if top = "" && RegExMatch(l.text, "i)^\W*DAILY\b")
+            top := l.y
+        else if bot = "" && RegExMatch(l.text, "i)^\W*PLAY\s*TIME\b")
+            bot := l.y
+    }
+    if top = "" || bot = ""
+        return ""
+    for l in lines
+        if l.y > top && l.y < bot {
+            if RegExMatch(l.text, "i)\bNEXT\s*IN\b")
+                return "wait"
+            if RegExMatch(l.text, "i)CLICK\s*TO|TO\s*CLAIM")
+                return "ready"
+        }
+    return ""
+}
+
+; No rebirths and no buys for 20 minutes, nothing seen that explains it, and nobody at
+; the PC: Roblox is closed, and the relaunch walks into a new room (user, 12/02: the
+; deploy screen stall would have lasted all night). Once an hour at most.
+StuckRestart() {
+    static last := 0, ranAt := 0, from := 0, bought := 0
+    now := A_TickCount
+    ; (after a minute or more away from here - paused, another window in front, you at the
+    ; PC, a rejoin - the 20 minutes start over: the counts may not have been read yet. And
+    ; a buy counts, whether or not there's a Discord to send alerts to.)
+    if now - ranAt > 60000 || upgrades != bought
+        from := now, bought := upgrades
+    ranAt := now
+    if !cfg.autoRejoin || !(cfg.autoAscend || cfg.autoUpgrade) || rj.on || rl.gone
+        return
+    quiet := now - Max(lastGainAt, lastBuyAt, activeSince, from)
+    if !StuckTooLong(quiet - Max(0, CaseQuiet() - STUCK_RESTART), A_TimeIdlePhysical, last ? A_TickCount - last : "", counts)
+        return
+    last := A_TickCount
+    m := Round(quiet / 60000)
+    DebugShot("stuck_restart")
+    if CanPost()
+        SendReport("alert", {title: "Stuck: restarting Roblox", text: "No new rebirths for " m " minutes and I can't tell why. "
+            . "Closing Roblox, relaunching it and going into a new room on day " cfg.rejoinDay ". (Once an hour at most.)"})
+    CloseRoblox("no rebirths for " m " minutes")
+}
+
+; quiet, idle, sinceLast: ms without a rebirth or buy, without your input, since the last
+; restart ("" = none). At the rebirth cap there's nothing to gain: not stuck.
+StuckTooLong(quiet, idle, sinceLast, c) => quiet >= STUCK_RESTART && idle >= 300000
+    && (sinceLast = "" || sinceLast >= 3600000) && !(IsObject(c) && c.reb >= c.rebMax)
 
 ; ================================================================ alerts
 
@@ -2565,7 +2883,7 @@ CheckAlerts(robloxGone := false) {
     since := Max(lastGainAt, lastBuyAt, activeSince)
     if reading && cfg.alertStuck {
         unread := now - Max(lastReadOk, activeSince) >= cfg.stallMin * 60000
-        stuck := now - since >= cfg.stallMin * 60000
+        stuck := now - since >= Max(cfg.stallMin * 60000, CaseQuiet())
         if stuck && !alertOn.Has("stuck") {
             m := Round((now - since) / 60000)
             SetAlert("stuck", true, unread ? "Can't read the counts" : "No new rebirths for " m " min"
@@ -2579,7 +2897,7 @@ CheckAlerts(robloxGone := false) {
     ; An ascension much later than usual (after at least one this run, to know "usual").
     if cfg.autoAscend && cfg.ascOverdue {
         r := Rates(), late := false
-        if r.perAsc != "" && ascLog.Length {
+        if r.perAsc != "" && ascLog.Length {    ; (at 100/100 too: CapStep sees those)
             waited := (now - Max(ascLog[ascLog.Length][1], activeSince)) / 1000
             late := waited > Max(r.perAsc * 2.5, r.perAsc + 1200)
         }
@@ -2793,8 +3111,8 @@ ClickLeave(l) {
 ; Roblox gone (closed, crashed, frozen and closed, or left after the server
 ; shut down): with "Reconnect, relaunch and rejoin" on, the game is opened again
 ; from its link a minute later, and the menu walk (RejoinStep) takes it into a
-; new room. Up to RELAUNCH_TRIES tries, 5 minutes apart; a rejoin that gets back
-; into the game starts the count over.
+; new room. RELAUNCH_TRIES tries, 5 minutes apart, then one every 10 minutes; a rejoin
+; that gets back into the game starts the count over.
 
 NewRelaunch() => ({gone: 0, home: 0, tries: 0, next: 0, launchedAt: 0, active: false, why: "", gaveUp: false, fromStart: false})
 
@@ -2808,8 +3126,8 @@ RelaunchStep() {
         rl.gone := now
         Log("Roblox is gone" (rl.why != "" ? " (" rl.why ")" : "") " - relaunching it in a minute")
     }
-    if rl.tries >= RELAUNCH_TRIES && now >= rl.next
-        return RelaunchGaveUp("Roblox is gone")
+    if rl.tries >= RELAUNCH_TRIES && !rl.gaveUp && now >= rl.next
+        return RelaunchSlowDown("Roblox is gone")
     ; Roblox running with no window: still starting from the link run here (or
     ; stuck that way after 5 minutes). One this macro didn't open is the Roblox
     ; app waiting in the tray (its log may not even have a stage line yet): the
@@ -2826,8 +3144,8 @@ RelaunchStep() {
         SetStatus(Format("Roblox isn't open - relaunching it in {} s", Ceil(wait / 1000)))
         return
     }
-    rl.tries++, rl.next := now + 300000, rl.launchedAt := now, rl.active := true
-    what := Format("{} (try {} of {})", rl.fromStart ? "opening Unsungfield" : "relaunching Roblox", rl.tries, RELAUNCH_TRIES)
+    rl.tries++, rl.next := now + (rl.gaveUp ? RETRY_SLOW : 300000), rl.launchedAt := now, rl.active := true
+    what := (rl.fromStart ? "opening Unsungfield" : "relaunching Roblox") " (" TryText() ")"
     if rl.fromStart && rl.tries = 1
         Log(what)                        ; (asked for, not a problem)
     else
@@ -2847,20 +3165,21 @@ RobloxBack() {
         StartRejoin("Roblox was relaunched", 20000)     ; the game takes a while to load
 }
 
-RelaunchGaveUp(what) {
+; The quick tries are used up: say so once, then one try every 10 minutes (user, 12/02:
+; an outage longer than that used to leave it idle for the rest of the night).
+RelaunchSlowDown(what) {
     global rl
-    SetStatus(what " - gave up opening the game after " RELAUNCH_TRIES " tries")
-    if !rl.gaveUp {
-        rl.gaveUp := true
-        Problem("relaunch: gave up after " RELAUNCH_TRIES " tries")
-        SetAlert("relaunch", true, "Couldn't relaunch Roblox"
-            , "Tried " RELAUNCH_TRIES " times and the game never got going again. Over to you.")
-    }
+    rl.gaveUp := true, rl.next := A_TickCount + RETRY_SLOW
+    SetStatus(what " - " RELAUNCH_TRIES " tries didn't get into the game, trying every 10 minutes now")
+    Problem("relaunch: " RELAUNCH_TRIES " tries didn't get into the game - trying every 10 minutes from now on")
+    SetAlert("relaunch", true, "Couldn't relaunch Roblox"
+        , "Tried " RELAUNCH_TRIES " times and the game never got going again. I keep trying every 10 minutes.")
 }
+TryText() => rl.gaveUp ? "try " rl.tries ", one every 10 min" : "try " rl.tries " of " RELAUNCH_TRIES
 
 ; On the Roblox app's Home page (or in another game): opens Unsungfield from its
 ; link (with "Reconnect, relaunch and rejoin" on), and again 90 s later if it
-; didn't take, up to RELAUNCH_TRIES times. Waits while you're using the PC.
+; didn't take, RELAUNCH_TRIES times, then every 10 minutes. Waits while you're using the PC.
 AwayStep(lg) {
     global rl, rj
     if rj.on
@@ -2883,15 +3202,15 @@ AwayStep(lg) {
         SetStatus("On the Roblox home page - opening Unsungfield once you stop using the mouse / keyboard")
         return
     }
-    if rl.tries >= RELAUNCH_TRIES && now >= rl.next
-        return RelaunchGaveUp("Still on the Roblox home page")
+    if rl.tries >= RELAUNCH_TRIES && !rl.gaveUp && now >= rl.next
+        return RelaunchSlowDown("Still on the Roblox home page")
     if now < rl.next {
         SetStatus(Format("On the Roblox home page - opening Unsungfield again in {} s", Ceil((rl.next - now) / 1000)))
         return
     }
-    rl.tries++, rl.next := now + 90000, rl.launchedAt := now, rl.active := true
-    Problem(Format("opening Unsungfield from the Roblox home page (try {} of {})", rl.tries, RELAUNCH_TRIES))
-    SetStatus(Format("On the Roblox home page - opening Unsungfield (try {} of {})", rl.tries, RELAUNCH_TRIES))
+    rl.tries++, rl.next := now + (rl.gaveUp ? RETRY_SLOW : 90000), rl.launchedAt := now, rl.active := true
+    Problem("opening Unsungfield from the Roblox home page (" TryText() ")")
+    SetStatus("On the Roblox home page - opening Unsungfield (" TryText() ")")
     try Run(GAME_LINK)
     catch as e
         Problem("couldn't open the game's link: " e.Message)
@@ -3125,6 +3444,7 @@ NewRejoin() => ({on: false, why: "", start: 0, next: 0, seen: 0, phase: "", phas
     , deployed: false, gone: 0            ; gone: looks in a row with no menu on screen after DEPLOY
     , dayClicks: 0, dayMiss: 0, blind: 0, dayDone: false, last: "", same: 0, target: cfg.rejoinDay, dcSince: 0
     , codeOk: false, newRoom: false       ; newRoom: leave the room we're in (low-day restart), even a private one
+    , ranAt: 0                            ; when RejoinStep last ran (WalkClock)
     , unsteady: 0, unsteadyKey: ""        ; (looks at a screen still moving, and at what: RejoinStep)
     , spotDone: false, spotNote: "", spotMiss: 0, spotClicks: 0})   ; picking the deploy spot (cfg.deploySpot)
 
@@ -3259,6 +3579,7 @@ StartRejoin(why, wait) {
     rj := NewRejoin()
     lockCheckNow := true
     rj.on := true, rj.why := why
+    cs.open := 0, cs.at := "", cs.checked := false, cs.visit := true, cs.visitAt := A_TickCount   ; (title cases: that window is gone)
     rj.start := rj.seen := A_TickCount
     rj.next := A_TickCount + wait
     Log("rejoin: " why " - going through the game's menus into a new Dawn room (day " cfg.rejoinDay ")")
@@ -3284,6 +3605,7 @@ EndRejoin(ok, msg) {
         ReportRejoin(false, msg)
         return
     }
+    newRoomAsk.on := false               ; (a New room still being waited for: this is one)
     SetStatus("Rejoined - back to playing")
     ReportRejoin(true, msg)
     RelaunchDone()
@@ -3309,10 +3631,24 @@ ReportRejoin(ok, msg) {
         liveStale := true
 }
 
+; The walk's clocks (10 minutes in the menus = close Roblox, 3 with no menu, 5 of a
+; failing Reconnect) only count time it was walking: a pause, another window in front
+; or you using the PC move them along, or it would close Roblox the moment you're done.
+WalkClock(r, now) {
+    if r.ranAt && (gap := now - r.ranAt) > 15000 {
+        r.start += gap, r.seen += gap
+        if r.dcSince
+            r.dcSince += gap
+        Trace("rejoin: the walk stood still for " gap // 1000 " s - that doesn't count")
+    }
+    r.ranAt := now
+}
+
 ; One step of the walk: read the screen, click what MenuPlan says.
 RejoinStep() {
     global nextReconnect, ascTab
     now := A_TickCount
+    WalkClock(rj, now)
     if now < rj.next
         return
     if now - rj.start > 600000 {
@@ -4161,10 +4497,13 @@ TryAttack() {
     } finally acting := false
 }
 
-; Closes the tech tree if it's open. False if it stays open.
-CloseTree() {
+; Closes the tech tree if it's open, and the title cases' window (unless cases = false).
+; False if one stays open.
+CloseTree(cases := true) {
     global ascTab
     sc := TraceScope("CloseTree")
+    if cases && !CloseCases()
+        return sc.Ret(false)
     if !FindAscTab() {
         Trace("the tree was already closed")
         return sc.Ret(true)
@@ -4321,7 +4660,7 @@ WeaponCheckStep() {
         return
     tsc := TraceScope("WeaponCheckStep")
     SetStatus("Checking the weapon")
-    if !CloseTree() || aborting
+    if !CloseTree(false) || aborting     ; (the title cases' window doesn't cover the hotbar)
         return tsc.Ret("tree wouldn't close / aborted")
     slots := ReadHotbar()
     if !slots.Length {
@@ -4590,6 +4929,8 @@ CheckCounts() {
     }
     if !IsObject(counts) || !IsInteger(ascTrusted)
         ascTrusted := c.asc               ; the first read
+    if CapStep(capRun, c)
+        return sc.Ret(AscendedAgain(c))
     TrackRebirths(c)
     counts := c
     ShowCounts()
@@ -4618,6 +4959,44 @@ Ascended(c, from) {
     return "ASCENSION seen: " Obj(c) " - tree memory cleared"
 }
 
+; At 100/100 you can still ascend for 2500 rebirths: rebirths, level and money go, the
+; money becomes Ascend Credits, the count stays at 100 and the Ascension tree is kept
+; (the game's manual, skills-and-progress.md; not seen live yet). So there it's the
+; rebirths that tell: near the cap, then near 0 in 3 reads in a row (buys cost far less,
+; and a misread doesn't last 3). st = capRun. True when an ascension shows.
+CapStep(st, c) {
+    if c.asc < c.ascMax {
+        st.peak := 0, st.low := 0
+        return false
+    }
+    if c.reb >= c.rebMax * 0.9
+        st.peak := c.reb, st.low := 0
+    else if !st.peak || c.reb > c.rebMax * 0.1
+        st.low := 0
+    else if ++st.low >= 3 {
+        st.peak := 0, st.low := 0
+        return true
+    }
+    return false
+}
+
+; Ascended at 100/100: counted and reported like any other, but the tree is kept, so
+; nothing is forgotten or bought again.
+AscendedAgain(c) {
+    global counts, ascGained, liveStale
+    ascGained++
+    TrackRebirths(c)                      ; (the drop itself was confirmed by the reads before)
+    counts := c
+    ShowCounts()
+    Log(Format("ascended -> {}/{} again (rebirths {}/{})", c.asc, c.ascMax, c.reb, c.rebMax))
+    if running
+        ascLog.Push([A_TickCount, ascGained])
+    if cfg.notifyAscend && CanPost() && SendReport("ascend", {text: "Ascended again at " c.asc "/" c.ascMax
+        . ": the count stays there, and your money became Ascend Credits."})
+        liveStale := true
+    return "ASCENSION seen at the cap: " Obj(c)
+}
+
 ; The day panel on the left, under TEAM / SOLO: "Day 75", the TIME LEFT / ALIVE
 ; timers, sometimes a progress bar, then the phase: "DAY" (no mob spawns, so the
 ; rates drop), "NIGHT - <difficulty> ..." (spawns) or "ECLIPSE - ..." (an event in the
@@ -4629,8 +5008,9 @@ Ascended(c, from) {
 ; the type that way, where dark mode got the "Day N" line the colour read missed on
 ; 3 red-tinted ones. Both reads together: day, phase and type on all of them.
 ReadPhase() {
-    global phase, phaseNote, phaseDetail, phaseDay, phaseSince, phaseSeen, lowReads, lowDayFloor, lowDayCheck
-    static panel := [0.008, 0.326], lastWide := 0
+    global phase, phaseNote, phaseDetail, phaseDay, phaseSince, phaseSeen, lowReads, lowDayFloor, lowDayCheck, dayDoubt
+    static panel := [0.008, 0.326], lastWide := 0, cutDay := "", cutN := 0     ; cut..: a day that may have lost its last digit, and its reads in a row
+    dayDoubt := false
     if !Client(&cx, &cy, &cw, &ch)
         return false
     res := PhaseAt(panel, cx, cy, cw, ch)
@@ -4656,6 +5036,18 @@ ReadPhase() {
         }
         return false
     }
+    ; "Day 7" right after day 70-79 is nearly always a lost digit (12/01 11:56, 12/02 09:44),
+    ; and two in a row would leave a good room: it takes 4 reads that agree (DayCutReads).
+    if DayCutShort(res.day, phaseDay) {
+        cutN := res.day = cutDay ? cutN + 1 : 1, cutDay := res.day
+        if cutN < (need := DayCutReads(res.day, phaseDay, DiedLately())) {
+            Trace(Format("day panel: Day {} right after Day {} - a lost digit? ({} of {} reads)", res.day, phaseDay, cutN, need))
+            dayDoubt := true, phaseSeen := A_TickCount
+            return true
+        }
+        lowReads := 1                    ; (confirmed: the next line makes it 2, enough for the low-day restart)
+    }
+    cutDay := "", cutN := 0
     ; What it sees, in the log: on the first read and whenever the day or phase changes
     ; (or the word after a Darkest Night: "Darkest Night - Fourth").
     if res.day != phaseDay || res.phase != phase || res.note != "" && res.note != phaseNote
@@ -4704,6 +5096,14 @@ ReadPhase() {
     return true
 }
 
+; day is prev with its last digits gone (7 after 75, 1 after 15).
+DayCutShort(day, prev) => prev != "" && StrLen(day) < StrLen(prev) && SubStr(prev, 1, StrLen(day)) = String(day)
+
+; How many reads such a day takes. Day 1 is what a reset gives (day 7 or 12 never is), and
+; a day with AUTO SKIP lasts about 20 s, too short for 4 reads: 2 do when the character
+; was just seen dead, or when it would have to be two lost digits at once (1 after 122).
+DayCutReads(day, prev, died) => day = 1 && (died || StrLen(prev) >= 3) ? 2 : 4
+
 ; You died: the game's "Revive?" window in the middle of the screen ("You died!
 ; Revive now, or stay a ghost until the night ends.", Revive R$ / Free Revive).
 ; Logged once per death, nothing clicked (user, 12/01: on 12/01 the character died
@@ -4711,6 +5111,7 @@ ReadPhase() {
 ; Looked for on each day panel read outside the day (nothing spawns then); both OCR
 ; modes read the window on the 08:07 shot, and nothing like it on the others.
 DeathCheck(cx, cy, cw, ch) {
+    global diedAt
     static dead := 0, missed := 0
     if phase = "Day" {
         dead := 0, missed := 0
@@ -4720,7 +5121,7 @@ DeathCheck(cx, cy, cw, ch) {
     if IsDeathText(text) {
         missed := 0
         if !dead {
-            dead := A_TickCount
+            dead := diedAt := A_TickCount
             Log(Format("died on Day {}  ·  {}{} - the game's Revive window is up (left alone)"
                 , phaseDay, phase, phaseNote != "" ? " (" phaseNote ")" : ""))
             Trace("death: revive window text: " StrReplace(Trim(text, "`n"), "`n", " | "))
@@ -4861,6 +5262,39 @@ LowDayStep() {
 ; MAIN MENU, then the rejoin walk into a new room at the start day, leaving even a
 ; private room (rj.newRoom). For the low-day restart and "New room" from Discord.
 ; Only works in the day (or an eclipse). True once the menus are up and the walk began.
+; "New room" asked from Discord (newRoomAsk): tried in the day; if the title screen
+; doesn't come up (12/02 11:36: a box was over the game, and nobody was told) it says
+; so and tries again in the next day, or after 10 minutes, 3 times in all.
+NewAsk() => {on: false, tries: 0, night: false, next: 0}
+
+NewRoomStep() {
+    global newRoomAsk
+    a := newRoomAsk
+    if !a.on || rj.on
+        return false
+    if phase = "Night" {
+        a.night := true
+        return false
+    }
+    if upgradeState = "progress" || a.tries && !a.night && A_TickCount < a.next
+        return false
+    Log("new room: asked from Discord - MAIN MENU, then a new room" (a.tries ? " (try " a.tries + 1 " of 3)" : ""))
+    if GoToNewRoom("asked from Discord") {
+        a.on := false
+        return true
+    }
+    if aborting || !running              ; (you took over: that wasn't a try)
+        return false
+    a.tries++, a.night := false, a.next := A_TickCount + 600000
+    a.on := a.tries < 3
+    Problem("new room (asked from Discord): try " a.tries " of 3 didn't get to the title screen")
+    SendReport("rejoin", {title: "New room didn't work", failed: true
+        , text: "I pressed MAIN MENU but the title screen didn't come up." (a.on
+            ? " I'll try again in the next day, or in 10 minutes (try " a.tries + 1 " of 3)."
+            : " That was the last of 3 tries. Reload Roblox gets into a new room another way.")})
+    return false
+}
+
 GoToNewRoom(why) {
     global lowReads, lowDayCheck, lowDayNext, rj
     SetStatus("New room: going to the title screen")
@@ -4872,6 +5306,9 @@ GoToNewRoom(why) {
         return false
     }
     ClickAt(b.x, b.y)
+    Sleep 150
+    if !aborting && CursorStuck(b.x, b.y) && FreeMouse("MAIN MENU") = "freed"
+        ClickAt(b.x, b.y)
     loop 12 {
         Sleep 1000
         if aborting || !running
@@ -4999,7 +5436,8 @@ Rates() {
 
 ; Rebirths the next ascension needs with n done: the popup's "Need N rebirths" was
 ; 25 for each one done every time (2100 at 84 ... 2200 at 88; 2475 at 99 fits the 2500 cap).
-AscCost(n) => 25 * n
+; At 100 it's 2500 each time (the game's manual), which this gives too. The very first: 10.
+AscCost(n) => n ? 25 * n : 10
 
 ; Seconds to the next ascension and to the last one, from the rebirths still needed
 ; and the rate (r = Rates()): the last 15 minutes' for the next, the whole run's for
@@ -5007,9 +5445,11 @@ AscCost(n) => 25 * n
 ; 20:40 it said 22 min with the button ready.)
 AscEta(c, r) {
     e := {next: "", all: ""}
-    if !IsObject(c) || c.asc >= c.ascMax || r.rebMin = "" || r.rebMin <= 0
+    if !IsObject(c) || r.rebMin = "" || r.rebMin <= 0
         return e
     e.next := Max(0, AscCost(c.asc) - c.reb) / (r.recentMin != "" && r.recentMin > 0 ? r.recentMin : r.rebMin) * 60
+    if c.asc >= c.ascMax                 ; (at 100/100 only the next one is left to tell)
+        return e
     after := 0
     loop c.ascMax - c.asc - 1
         after += AscCost(c.asc + A_Index)
@@ -5264,6 +5704,8 @@ EnsureAscTab() {
     if IsObject(ascTab) && TabGreen(ascTab)
         return true
     sc := TraceScope("EnsureAscTab", "remembered tab: " (IsObject(ascTab) ? Obj(ascTab) : "none"))
+    if !CloseCases()                     ; (the title cases' window)
+        return sc.Ret(false)
     loop 3 {
         if aborting
             return sc.Ret(false)
@@ -5585,7 +6027,8 @@ ParseCounts(text) {
     a := ParsePair(text, "ASC\w*")
     ; (never more ascensions than the max: 11/30 16:11 "ASCENSIONS 100 093)", the
     ; "75/" lost and a rebirth count's tail after it, passed for 100 of 93)
-    if !r || !a || a[1] > a[2]
+    ; (past the max only right at it: you may be able to ascend on after 100/100)
+    if !r || !a || a[1] > a[2] && !(a[2] = 100 && a[1] <= 200 && (!IsObject(counts) || counts.asc >= 99))
         return ""
     return {reb: r[1], rebMax: r[2], asc: a[1], ascMax: a[2]}
 }
@@ -5729,7 +6172,8 @@ SendReport(kind, extra := "") {
     shot := ""
     ; (only with Roblox in front: the capture is that patch of the screen, so another
     ; window covering it, a browser or a chat, would go to Discord instead)
-    wantShot := cfg.attachShot || kind = "shot" || kind = "weapon" || kind = "mark"
+    late := IsObject(extra) && extra.HasProp("late")     ; (a resent alert: a picture of now would be the wrong one)
+    wantShot := !late && cfg.attachShot || kind = "shot" || kind = "weapon" || kind = "mark"
     if wantShot && !WinActive(ROBLOX)
         Trace("screenshot left out: Roblox isn't the window in front (" ActiveWindowName() ")")
     else if wantShot && Client(&cx, &cy, &cw, &ch) {
@@ -5781,7 +6225,8 @@ SendReport(kind, extra := "") {
     Trace(Format("webhook {} queued: {}, screenshot {}, chart {}, curl pid {}", kind
         , edit ? "editing live message " liveMsgId : live ? "new live message" : "new message"
         , cfg.attachShot ? (shot != "" ? "ok" : "FAILED") : "off", cfg.attachChart ? (chart != "" ? "ok" : "none yet") : "off", pid))
-    posts.Push({pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body], start: A_TickCount
+    posts.Push({extra: extra, at: late ? extra.late : A_TickCount, time: late ? extra.time : FormatTime(, "HH:mm")
+        , pid: pid, res: res, kind: kind, files: [payload, shot, chart, data, body], start: A_TickCount
         , live: live, edit: edit, body: body, dest: DiscordDest()})
     SetTimer(CheckPosts, 300)
     lastSent := FormatTime(, "HH:mm:ss") " " kind " (sending)"
@@ -5818,6 +6263,8 @@ CheckPosts() {
                 Log("webhook " p.kind (p.edit ? " (edited)" : "") " sent")
             else
                 Problem("webhook " p.kind (p.edit ? " (edited)" : "") " failed: http " (code = "" ? "?" : code))
+            if !ok && ResendWorth(p.kind, code)
+                KeepUnsent(p)
             if p.kind = "test"
                 SetStatus(ok ? "Test message sent - check Discord" : "Test message failed - is the URL right?")
             if p.live && ok && !p.edit {
@@ -5853,6 +6300,49 @@ CheckPosts() {
         SetTimer(CheckPosts, 0)
 }
 
+; Alerts that didn't reach Discord (12/02 00:00: "Disconnected" with the internet down)
+; are sent again, one a minute until one gets through, then the rest. Not status updates
+; and the like: the next one says it all. Nor what Discord refused (4xx: it would again).
+ResendWorth(kind, code) => (kind = "alert" || kind = "recovered" || kind = "rejoin" || kind = "ascend" || kind = "daily")
+    && (code = "" || code = "000" || code = "429" || SubStr(code, 1, 1) = "5")
+
+KeepUnsent(p) {
+    i := 1                               ; (back in its place: oldest first)
+    while i <= unsent.Length && unsent[i].at <= p.at
+        i++
+    unsent.InsertAt(i, {kind: p.kind, extra: p.extra, at: p.at, time: p.time})
+    if unsent.Length > 20
+        unsent.RemoveAt(1)
+    SetTimer(ResendStep, -60000)
+}
+
+ResendStep() {
+    global liveStale
+    while unsent.Length && A_TickCount - unsent[1].at > 43200000     ; (12 hours old: never mind)
+        unsent.RemoveAt(1)
+    if !unsent.Length || !CanPost()
+        return
+    if posts.Length || busy              ; (something's on its way: see how that goes first)
+        return SetTimer(ResendStep, -5000)
+    u := unsent.RemoveAt(1)
+    Log("sending the " u.kind " message from " u.time " again")
+    if !SendReport(u.kind, LateExtra(u))
+        unsent.InsertAt(1, u)
+    else
+        liveStale := true
+    if unsent.Length
+        SetTimer(ResendStep, -5000)      ; (if this one fails too, KeepUnsent makes it a minute)
+}
+
+; The message's text with when it was from (the numbers under it are today's).
+LateExtra(u) {
+    e := IsObject(u.extra) ? u.extra.Clone() : {}
+    if !e.HasProp("late")
+        e.text := (e.HasProp("text") && e.text != "" ? e.text "`n" : "") "*(Sent late: this was at " u.time ". Discord couldn't be reached then.)*"
+    e.late := u.at, e.time := u.time
+    return e
+}
+
 ; The message id in Discord's answer: the top-level "id" (the attachments,
 ; embeds and author inside have ids of their own, so those are cut out first).
 MessageId(body) {
@@ -5882,16 +6372,16 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
                        , "stop", "Macro stopped  ·  session summary", "test", "Test message"
                        , "alert", "Alert", "recovered", "Back to normal", "resume", "Macro started again  ·  same session"
                        , "exit", "Macro exited", "rejoin", "Rejoin", "shot", "Screenshot", "weapon", "Weapon trick"
-                       , "mark", "Marked problem")
+                       , "mark", "Marked problem", "daily", "Daily reward: ready to claim")
     static colors := Map("status", 5793266, "ascend", 15844367, "start", 5763719, "resume", 5763719, "stop", 15548997
                        , "test", 5793266, "alert", 15548997, "recovered", 5763719, "exit", 15548997, "rejoin", 5763719, "shot", 5793266
-                       , "weapon", 5793266, "mark", 15105570)
+                       , "weapon", 5793266, "mark", 15105570, "daily", 15844367)
     c := counts
     fields := []                         ; [name, value, inline]
     F(name, value, inline := true) => fields.Push([name, value, inline])
     F("Rebirths",   IsObject(c) ? c.reb " / " c.rebMax : "?")
     F("Ascensions", IsObject(c) ? c.asc " / " c.ascMax : "?")
-    if kind = "alert" || kind = "recovered" || kind = "rejoin" {
+    if kind = "alert" || kind = "recovered" || kind = "rejoin" || kind = "daily" {
         F("Runtime", Runtime())
         if cfg.showDoing && activity != ""
             F("Doing now", activity, false)
@@ -5947,7 +6437,7 @@ BuildPayload(kind, hasShot, hasChart := false, extra := "", edit := false) {
     for x in fields
         fs .= (A_Index > 1 ? "," : "") '{"name":' Json(x[1]) ',"value":' Json(x[2] = "" ? "-" : x[2]) ',"inline":' (x[3] ? "true" : "false") '}'
     failed := IsObject(extra) && extra.HasProp("failed") && extra.failed
-    ping := ValidUserId(cfg.userId) && (kind = "ascend" && cfg.pingAscend || (kind = "alert" || failed) && cfg.pingAlerts)
+    ping := ValidUserId(cfg.userId) && (kind = "ascend" && cfg.pingAscend || (kind = "alert" || kind = "daily" || failed) && cfg.pingAlerts)
     title := kind = "alert" && IsObject(extra) ? "Alert: " extra.title
            : (kind = "rejoin" || kind = "weapon" || kind = "mark") && IsObject(extra) ? extra.title
            : kind = "stop" && !cfg.stopSummary ? "Macro stopped" : titles[kind]
@@ -6030,7 +6520,7 @@ SessionSummary() {
         s .= "  (avg " FmtDuration(sum / gaps.Length)
         s .= gaps.Length > 1 ? ", fastest " FmtDuration(lo) ", slowest " FmtDuration(hi) ")" : ")"
     }
-    s .= "`nRebirths earned: +" rebGained "`nUpgrades bought: " upgrades "`nRuntime: " Runtime()
+    s .= "`nRebirths earned: +" rebGained "`nUpgrades bought: " upgrades (cs.opened ? "`nTitle cases opened: " FmtInt(cs.opened) : "") "`nRuntime: " Runtime()
     if cfg.autoUpgrade && order.Length && (oh := OrderHistory()) != ""
         s .= "`n" oh
     pl := ProblemList(sessionProblems, 5)
@@ -6546,6 +7036,63 @@ RunSelfTest() {
             , pl.x = "" ? " (wait)" : " at " pl.x "," pl.y, st.deployed), "*")
     }
     cfg.deploySpot := keepSpot
+    ; the walk's clocks over a 20-minute pause, and over a normal step
+    for gap in [1200000, 2000] {
+        w := NewRejoin(), w.start := 1000, w.seen := 5000, w.dcSince := gap = 2000 ? 0 : 4000, w.ranAt := 6000
+        WalkClock(w, 6000 + gap)
+        FileAppend(Format("walk clock, {} s away: start {} seen {} reconnect {}`n", gap // 1000, w.start, w.seen, w.dcSince), "*")
+    }
+    ; a day that may have lost its last digit
+    for t in [[7, 75], [7, 70], [1, 71], [1, 15], [75, 7], [70, 71], [65, ""], [7, 7]]
+        FileAppend(Format("day {} after {}: {}`n", t[1], t[2] = "" ? "nothing" : t[2], DayCutShort(t*) ? "lost a digit?" : "fine"), "*")
+    for t in [[1, 122, false], [12, 122, false], [7, 75, true], [1, 15, true], [1, 15, false]]
+        FileAppend(Format("day {} after {}{}: {} reads`n", t[1], t[2], t[3] ? ", seen dead" : "", DayCutReads(t*)), "*")
+    ; ascending at 100/100: the rebirths of the reads, one after another
+    for t in [["ascended", 100, [2470, 2490, 2500, 2, 7, 12, 17]], ["one misread", 100, [2490, 24, 2495, 2500]], ["two misreads", 100, [2490, 24, 25, 2500]]
+            , ["unreadable while it happened", 100, [2300, 60, 65, 70]], ["just got to 100", 100, [0, 5, 10, 15]], ["a buy", 100, [2400, 2385, 2390]]
+            , ["not at 100 yet", 99, [2470, 3, 8, 13]], ["twice", 100, [2500, 1, 6, 11, 1200, 2500, 3, 8, 13]]] {
+        st := {peak: 0, low: 0}, at := ""
+        for v in t[3]
+            if CapStep(st, {reb: v, rebMax: 2500, asc: t[2], ascMax: 100})
+                at .= " read " A_Index
+        FileAppend(Format("cap, {}: {}`n", t[1], at = "" ? "no ascension" : "ascended at" at), "*")
+    }
+    ; the daily reward's panel (lines as OCR gives them, with their y), and when to say so
+    DL(a*) {
+        r := []
+        loop a.Length // 2
+            r.Push({text: a[A_Index * 2 - 1], x: 80, y: a[A_Index * 2], w: 100, h: 12})
+        return r
+    }
+    for set in [DL("Rewards", 757, "DAILY - WEEK 2 - x1.25", 813, "112.5K Money + 1 Air Strike", 836, "CLICK TO CLAIM", 860, "PLAYTIME", 928, "CLICK TO CLAIM", 1000)
+              , DL("Rewards", 757, "DAILY - WEEK 2 - x1.25", 813, "Next in 5h 46m", 860, "PLAYTIME", 928, "CLICK TO CLAIM", 1000)
+              , DL("DAILY REWARD", 813, "Next in 38m 38s", 860, "PLAYTIME", 928, "09:48 left", 1000)
+              , DL("DAILY REWARD", 813, "PLAYTIME", 928, "CLICK TO CLAIM", 1000), DL("PLAYTIME", 928, "CLICK TO CLAIM", 1000), []]
+        FileAppend("daily reward panel " A_Index ": " ((s := DailyState(set)) = "" ? "can't tell" : s) "`n", "*")
+    for t in [["", "20261202200000"], ["20261202190000", "20261202200000"], ["20261201200000", "20261202200000"], ["20261201200100", "20261202200000"], ["20261203200000", "20261202200000"]]
+        FileAppend(Format("daily reward, told {}: {}`n", t[1] = "" ? "never" : t[1], DailyDue(t*) ? "tell" : "not yet"), "*")
+    ; ascending on past 100/100 (only right at it)
+    keepCounts := counts
+    for t in [["", "REBIRTHS 5/2500 ASCENSIONS 101/100"], [99, "REBIRTHS 5/2500 ASCENSIONS 100/100"], [100, "REBIRTHS 5/2500 ASCENSIONS 101/100"]
+            , [75, "REBIRTHS 5/2500 ASCENSIONS 175/100"], [93, "REBIRTHS 5/2500 ASCENSIONS 100 093"], [100, "REBIRTHS 5/2500 ASCENSIONS 701/100"]] {
+        counts := t[1] = "" ? "" : {reb: 5, rebMax: 2500, asc: t[1], ascMax: 100}
+        pc := ParseCounts(t[2])
+        FileAppend(Format("counts at {}: '{}' -> {}`n", t[1] = "" ? "the start" : t[1], t[2], pc ? pc.asc "/" pc.ascMax : "no read"), "*")
+    }
+    counts := keepCounts
+    ; stuck long enough for a restart? (minutes quiet, idle, since the last restart, rebirths)
+    for t in [[21, 30, "", 900], [19, 30, "", 900], [21, 2, "", 900], [45, 30, 40, 900], [45, 30, 61, 900], [45, 30, "", 2500], [45, 30, "", ""]]
+        FileAppend(Format("stuck {} min, idle {}, last restart {}, rebirths {}: {}`n", t[1], t[2], t[3] = "" ? "none" : t[3] " min ago", t[4] = "" ? "unread" : t[4]
+            , StuckTooLong(t[1] * 60000, t[2] * 60000, t[3] = "" ? "" : t[3] * 60000, t[4] = "" ? "" : {reb: t[4], rebMax: 2500}) ? "restart" : "wait"), "*")
+    ; which messages are sent again, and how a late one looks
+    for t in [["alert", "000"], ["ascend", "502"], ["rejoin", ""], ["alert", "404"], ["status", "000"], ["recovered", "429"]]
+        FileAppend(Format("failed {} with http '{}': {}`n", t[1], t[2], ResendWorth(t*) ? "again later" : "dropped"), "*")
+    for ex in [{title: "Disconnected", text: "The box is up."}, ""] {
+        le := LateExtra({kind: "alert", extra: ex, at: 5, time: "00:00"})
+        FileAppend("late: " StrReplace(LateExtra({kind: "alert", extra: le, at: 5, time: "00:00"}).text, "`n", " | ") "`n", "*")    ; (said once, however often it's resent)
+    }
+    for t in ["MAXED", "Need 2 rebirths", "", "lVlAXED", "Nccd 2 rebirlhs"]
+        FileAppend(Format("grey button '{}', level box unreadable: {}`n", t, SaysMaxed(t) ? "maxed" : "not maxed"), "*")
     ; which debug screenshots go when one more is saved (oldest first in the list)
     shots(k, n, t := 0) {
         r := []
@@ -6688,6 +7235,8 @@ RunSelfTest() {
     ; "Need 15 rebirths" button text -> cost
     for t in ["Need 15 rebiråls", "Need 1 rebirål", "Need l,2OO rebirths"]
         FileAppend(t " -> " (RegExMatch(t, "i)need\W{0,3}([0-9OoIl|SsB,.]{1,8})", &m) ? FixDigits(RegExReplace(m[1], "[,.]")) : "?") "`n", "*")
+    CraftSelfTest()
+    CaseSelfTest()
     ; every Extras switch off: back to the plain messages
     cfg.showEta := cfg.showDoing := cfg.showWeapon := cfg.showProblems := cfg.stopSummary := 0
     FileAppend(BuildPayload("status", false) "`n", "*")
@@ -7918,7 +8467,7 @@ ReadSkillPopup(btn, quick := false) {
             info.maxed := info.lv >= info.max
         else {
             btnText := OcrText(btn.x - 150, btn.y - 22, 300, 44, "light", 2)
-            info.maxed := !RegExMatch(btnText, "i)need|rebirth")
+            info.maxed := SaysMaxed(btnText)
         }
         info.need := !info.maxed
         ; "Need 15 rebirths": what the next level costs, so the macro can wait for
@@ -7938,6 +8487,12 @@ ReadSkillPopup(btn, quick := false) {
             , kind, Hex(pc[1]), Trim(lvText, "`r`n "), InfoStr(info)))
     return info
 }
+
+; The grey button's own words, with the level box unreadable: MAXED only if they say so.
+; Nothing readable (a tint over it) used to count as MAXED: on 12/02 15:26 that left Aegis
+; at level 2 of 5 for the whole ascension. Now it waits, and the next pass (30 s) reads the
+; level off the tree.
+SaysMaxed(text) => RegExMatch(text, "i)max|axed") && !RegExMatch(text, "i)need|rebirth") ? true : false
 
 ; OCR'd title -> the skill's real name (OCR mangles some letters: "Forwne•s Favor").
 MatchSkill(text) {
