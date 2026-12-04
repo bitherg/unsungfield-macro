@@ -27,8 +27,9 @@ if (-not $files.Count) { Write-Host "no screenshots in $shots yet (the macro sav
 # the copy: the macro, the helper, and the settings (the walk reads "Deploy at" etc.)
 $copy = Join-Path $env:TEMP "unsungfield_menutest_copy"
 New-Item -ItemType Directory -Force (Join-Path $copy "data") | Out-Null
-Copy-Item (Join-Path $root "unsungfield_macro.ahk"), (Join-Path $root "unsungfield_helper.ps1") $copy -Force
+Copy-Item (Join-Path $root "unsungfield_macro.ahk"), (Join-Path $root "cases.ahk"), (Join-Path $root "unsungfield_helper.ps1") $copy -Force
 $ini = Join-Path $root "data\unsungfield_macro.ini"
+Copy-Item (Join-Path $root "crafting") $copy -Recurse -Force          # (#Included by the macro)
 if (Test-Path $ini) { Copy-Item $ini (Join-Path $copy "data") -Force }
 $macro = Join-Path $copy "unsungfield_macro.ahk"
 

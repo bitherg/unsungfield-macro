@@ -30,6 +30,11 @@
 #                                      (did an area change? without reading it)
 #   hotbar <x> <y> <w> <h> <row y>     hotbar slots right of the MENU button, along screen row y
 #        -> one line per slot: slot|x|y|state|name   (state 1 = equipped, 0 = not, -1 = unsure)
+#   station <x> <y> <w> <h>            an open crafting station's window in that Roblox client area:
+#                                      its tabs, recipe cards, the picked recipe's ingredients and
+#                                      buttons (the lines are listed at Read-Station), or nothing
+#   machine <x> <y> <w> <h>            an open Furnace / Crusher there (lines: Read-Machine), or nothing
+#   bag <x> <y> <w> <h>                the open inventory's MATERIALS tab there (lines: Read-Bag), or nothing
 #
 # One-shot test mode:
 #   -ImagePath file.png [-X -Y -W -H crop] -Mode dark|light [-Debug out.png]
@@ -38,6 +43,7 @@
 #   -ImagePath file.png -Big -X -Y -W -H            (the deploy screen's spot number)
 #   -ImagePath file.png -Popup -X -Y -W -H          (skill popup finder)
 #   -ImagePath file.png -Row <y> [-X -Y -W -H]      (hotbar slots along that row)
+#   -ImagePath file.png -Station | -Machine | -Bag  (an open crafting station / Furnace or Crusher / inventory; a full-screen shot)
 #   -ImagePath file.png -Counts -X -Y -W -H [-Scale] (rebirths / ascensions panel)
 #   -Graph asc|days|rebirths|history -Debug out.png [-Opt 7|30|yyyy-MM-dd] [-W -H] [-Scale]
 #                                                    (a Graphs window picture from data\)
@@ -67,6 +73,9 @@ param(
     [switch]$Popup,
     [int]$Row = -1,
     [switch]$Counts,
+    [switch]$Station,
+    [switch]$Machine,
+    [switch]$Bag,
     [switch]$Big,               # -ImagePath shot.png -Big -X -Y -W -H: the deploy screen's big orange spot number
     [switch]$All,               # -ImagePath shot.png -All: every detector on the macro's regions (dev\tests\screens.ps1)
     [string]$Graph = "",        # -Graph <kind> -Debug out.png [-Opt ...]: a Graphs window picture
@@ -842,6 +851,61 @@ public static class UfDigits {
         foreach (var g in glyphs) sb.Append(Best(Norm(on, g[0], 0, g[1] - g[0] + 1, H), allow));
         return sb.ToString();
     }
+    // A crafting station's "135/4" (white on black, see UfPanel.Count): digits are solid
+    // and a column apart; the thin "/" comes out as a few loose dots.
+    public static string ReadCount(Bitmap bmp) {
+        if (T == null) return "";
+        int W = bmp.Width, H = bmp.Height; var on = new bool[W, H]; var n = new int[W + 1];
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) if (bmp.GetPixel(x, y).R > 128) { on[x, y] = true; n[x]++; }
+        var sb = new StringBuilder(); int s = -1, sum = 0, dots = 0;
+        for (int x = 0; x <= W; x++) {
+            if (n[x] > 0) { if (s < 0) { s = x; sum = 0; } sum += n[x]; continue; }
+            if (s < 0) continue;
+            if (sum >= 11) {
+                if (dots >= 2) sb.Append('/');
+                dots = 0; sb.Append(Best(Norm(on, s, 0, x - s, H), "0123456789"));
+            } else dots += sum;
+            s = -1;
+        }
+        return sb.ToString();
+    }
+    // The glyphs of a line, column by column: {start, end, top, bottom, pixels}
+    static List<int[]> Glyphs(Bitmap bmp, out bool[,] on) {
+        int W = bmp.Width, H = bmp.Height; on = new bool[W, H]; var r = new List<int[]>(); int[] g = null;
+        for (int x = 0; x <= W; x++) {
+            int n = 0, t = H, b = -1;
+            if (x < W) for (int y = 0; y < H; y++) if (bmp.GetPixel(x, y).R > 128) { on[x, y] = true; n++; t = Math.Min(t, y); b = Math.Max(b, y); }
+            if (n == 0) { if (g != null) r.Add(g); g = null; continue; }
+            if (g == null) g = new int[] { x, x, H, -1, 0 };
+            g[1] = x; g[2] = Math.Min(g[2], t); g[3] = Math.Max(g[3], b); g[4] += n;
+        }
+        return r;
+    }
+    // "x22": the digits after the x (which is lower than a digit)
+    public static string ReadTimes(Bitmap bmp) {
+        if (T == null) return "";
+        bool[,] on; var gs = Glyphs(bmp, out on); int tall = 0;
+        foreach (var g in gs) if (g[4] >= 8) tall = Math.Max(tall, g[3] - g[2] + 1);
+        var sb = new StringBuilder();
+        foreach (var g in gs) {
+            if (g[4] < 8 || g[3] - g[2] + 1 < tall - 1) { sb.Length = 0; continue; }
+            sb.Append(Best(Norm(on, g[0], 0, g[1] - g[0] + 1, bmp.Height), "0123456789"));
+        }
+        return sb.ToString();
+    }
+    // "STORED 1 / 200", "NETWORK  0 / 0": the numbers round the / at the end
+    public static string ReadAfterWord(Bitmap bmp) {
+        if (T == null) return "";
+        bool[,] on; var gs = Glyphs(bmp, out on); var parts = new List<string>(); var sb = new StringBuilder(); int end = -99, wide = 0;
+        foreach (var g in gs) if (g[4] >= 11) wide = Math.Max(wide, g[1] - g[0] + 1);
+        foreach (var g in gs) {
+            if (g[4] < 11) continue;                               // (the thin "/" is a few dots)
+            if (end >= 0 && g[0] - end > wide * 0.8) { parts.Add(sb.ToString()); sb.Length = 0; }
+            sb.Append(Best(Norm(on, g[0], 0, g[1] - g[0] + 1, bmp.Height), "0123456789")); end = g[1];
+        }
+        parts.Add(sb.ToString());
+        return parts.Count >= 3 ? parts[parts.Count - 2] + "/" + parts[parts.Count - 1] : "";
+    }
     static char Best(double[] v, string allow) {
         char best = '?'; double bd = double.MaxValue;
         foreach (var kv in T) {
@@ -907,8 +971,9 @@ function New-AttrEven([double]$k, [double]$o) {
 }
 # dark:  gray >= 0.42 -> black text, gray <= 0.25 -> white page  (orange/white text on the dark panel)
 # light: plain high-contrast grayscale (dark text on the light popup)
+# white: only white text -> black, on anything up to the menus' grey
 # colour: like dark, by the channels' average: >= 0.31 -> black text, <= 0.19 -> white page
-$attrs = @{ dark = (New-Attr -6.0 2.5); light = (New-Attr 2.0 -0.6); colour = (New-AttrEven -8.0 2.0) }
+$attrs = @{ dark = (New-Attr -6.0 2.5); light = (New-Attr 2.0 -0.6); colour = (New-AttrEven -8.0 2.0); white = (New-Attr -10.0 9.2) }
 
 function Read-Lines($src, [int]$ox, [int]$oy, [string]$mode, [int]$SCALE, [string]$debugPng, [switch]$Words) {
     if ($SCALE -lt 1) { $SCALE = 1 }
@@ -2069,6 +2134,361 @@ public static class UfSum {
 }
 "@
 
+# A crafting station's open window (G next to a Crafting Station or a workbench): the
+# recipe list on the left, the picked recipe on the right. Everything is placed from the
+# window's own flat colours (page FBFAF6, cards C9C5BC, picture boxes 3A3840, the picked
+# tab EAA51F, CRAFT 2F9E4F), the names are OCR'd, and the "10/3" counts (have / need,
+# exactly green or red) are read with the game's pixel font.
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Imaging;
+public class UfPanel {
+    public int W, H; int[] px;
+    public UfPanel(Bitmap b) {
+        W = b.Width; H = b.Height; px = new int[W * H];
+        var d = b.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        System.Runtime.InteropServices.Marshal.Copy(d.Scan0, px, 0, px.Length); b.UnlockBits(d);
+    }
+    public bool Is(int x, int y, int rgb, int tol) {
+        if (x < 0 || y < 0 || x >= W || y >= H) return false;
+        int c = px[y * W + x];
+        return Math.Abs((c >> 16 & 255) - (rgb >> 16 & 255)) <= tol && Math.Abs((c >> 8 & 255) - (rgb >> 8 & 255)) <= tol && Math.Abs((c & 255) - (rgb & 255)) <= tol;
+    }
+    bool Light(int x, int y) { int c = px[y * W + x]; return (c >> 16 & 255) >= 0xF2 && (c >> 8 & 255) >= 0xF2 && (c & 255) >= 0xEC; }
+    // runs of one colour along a row, at least min long: {start, end}
+    public List<int[]> Runs(int y, int x0, int x1, int rgb, int tol, int min) {
+        var r = new List<int[]>(); int s = -1;
+        for (int x = x0; x <= x1; x++) {
+            bool on = x < x1 && Is(x, y, rgb, tol);
+            if (on && s < 0) s = x;
+            if (!on && s >= 0) { if (x - s >= min) r.Add(new int[] { s, x - 1 }); s = -1; }
+        }
+        return r;
+    }
+    // what lies between the light gaps of a column: {top, bottom}
+    public List<int[]> Cards(int x, int y0, int y1, int gap) {
+        var r = new List<int[]>(); int s = -1, light = gap;
+        for (int y = y0; y <= y1; y++) {
+            if (y < y1 && !Light(x, y)) { if (s < 0) s = y; light = 0; continue; }
+            light++;
+            if (s >= 0 && (light >= gap || y == y1)) { r.Add(new int[] { s, y - light }); s = -1; }
+        }
+        return r;
+    }
+    // the ingredients' picture boxes: {left, top, width, height}, left to right, top to bottom
+    public List<int[]> Boxes(int x0, int y0, int x1, int y1, int min) {
+        var r = new List<int[]>();
+        for (int y = y0; y < y1; y++) foreach (var run in Runs(y, x0, x1, 0x3A3840, 6, min)) {
+            bool known = false;
+            foreach (var b in r) if (run[0] <= b[0] + b[2] && run[1] >= b[0] && y < b[1] + b[3] + 4) known = true;
+            if (known) continue;
+            int w = run[1] - run[0] + 1, h = 0;
+            // (its left edge down to the white frame: the picture can cover parts of it)
+            for (int yy = y; yy < y1; yy++) { if (Light(run[0] + 1, yy)) break; h = yy - y + 1; }
+            if (h >= w * 3 / 4) r.Add(new int[] { run[0], y, w, Math.Min(h, w + 3) });
+        }
+        return r;
+    }
+    // the pixels of a count: exactly its green or its red (edges blend a little), as a picture for UfDigits
+    public Bitmap Count(int x0, int y0, int w, int h, out int green, out int red) {
+        green = 0; red = 0;
+        var b = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int px0 = x0 + x, py0 = y0 + y; bool g = Is(px0, py0, 0x5AFF78, 70) && G(px0, py0) >= 165, r = Is(px0, py0, 0xFF5A5A, 60) && R(px0, py0) >= 190;
+            if (g) green++; if (r) red++;
+            if (g || r) b.SetPixel(x, y, Color.White);
+        }
+        return b;
+    }
+    // white text as a picture for UfDigits; edge = only pieces with a black edge round them (it's drawn over a picture)
+    public Bitmap White(int x0, int y0, int w, int h, bool edge) {
+        var b = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+        var on = new bool[w, h]; var seen = new bool[w, h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) on[x, y] = Is(x0 + x, y0 + y, 0xFFFFFF, edge ? 60 : 90);
+        var st = new Stack<int>(); var pts = new List<int>();
+        for (int sy = 0; sy < h; sy++) for (int sx = 0; sx < w; sx++) {
+            if (!on[sx, sy] || seen[sx, sy]) continue;
+            pts.Clear(); seen[sx, sy] = true; st.Push(sy * w + sx); int ring = 0, dark = 0;
+            while (st.Count > 0) {
+                int c = st.Pop(), cx = c % w, cy = c / w; pts.Add(c);
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                    int nx = cx + dx, ny = cy + dy;
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    if (!on[nx, ny]) { if (dx == 0 || dy == 0) { ring++; if (Is(x0 + nx, y0 + ny, 0, 110)) dark++; } continue; }
+                    if (!seen[nx, ny]) { seen[nx, ny] = true; st.Push(ny * w + nx); }
+                }
+            }
+            if (!edge || dark * 10 >= ring * 6) foreach (int c in pts) b.SetPixel(c % w, c / w, Color.White);
+        }
+        return b;
+    }
+    // White letters with a black edge on a card, as black on white: the letters (soft edges
+    // too) are neutral grey, the card C9C5BC a little yellow.
+    public void Letters(Bitmap to, int tx, int ty, int x0, int y0, int w, int h) {
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            if (x0 + x >= W || y0 + y >= H) continue;
+            int c = px[(y0 + y) * W + x0 + x], r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+            int v = Math.Abs(r - b) <= 4 ? Math.Max(0, Math.Min(255, ((r + g + b) / 3 - 110) * 2)) : 0;
+            to.SetPixel(tx + x, ty + y, Color.FromArgb(255 - v, 255 - v, 255 - v));
+        }
+    }
+    // is there a picture in a slot, or only its flat background?
+    public bool Filled(int x0, int y0, int w, int h) {
+        int n = 0;
+        for (int y = y0 + h / 8; y < y0 + h * 7 / 8; y++) for (int x = x0 + w / 8; x < x0 + w * 7 / 8; x++) if (!Is(x, y, 0x3A3840, 10)) n++;
+        return n * 12 > w * h;
+    }
+    // how many pixels are plain white (a button's text when it can be pressed; dimmed otherwise)
+    public int Bright(int x0, int y0, int w, int h) {
+        int n = 0;
+        for (int y = y0; y < y0 + h; y++) for (int x = x0; x < x0 + w; x++) if (Is(x, y, 0xFFFFFF, 12)) n++;
+        return n;
+    }
+    int G(int x, int y) { return px[y * W + x] >> 8 & 255; }
+    int R(int x, int y) { return px[y * W + x] >> 16 & 255; }
+}
+"@
+
+# $src = the window (916 x 562 at 2560x1440), $k = its size compared with that. Lines:
+#   title|text   tab|name|x|y|picked   card|name|x|y|ready / missing / locked / ?|whole (1 = not cut off by the list's edge)
+#   list|x|y     (the middle of the list, for the wheel)
+#   pick|name    ing|name~name|have|need|ok|big  (the name read two ways; have / need -1 = not read;
+#                                              ok = 1 green, 0 red; big = 1: a name the game doesn't cut off)
+#   qty|n|minus x|y|plus x|y|max x|y          (only recipes you can make many of at once)
+#   btn|text|x|y|green
+# Nothing when no station's window is there.
+function Read-Station($src, [int]$ox, [int]$oy, [double]$k) {
+    $S = { param($v) [int][Math]::Round($v * $k) }
+    $p = New-Object UfPanel $src
+    $ocr = { param($x, $y, $w, $h, $mode, $sc, [switch]$Words)
+        $w = [Math]::Min($w, $src.Width - $x); $h = [Math]::Min($h, $src.Height - $y)
+        $c = $src.Clone((New-Object System.Drawing.Rectangle $x, $y, $w, $h), $src.PixelFormat)
+        try { @(Read-Lines $c $x $y $mode $sc "" -Words:$Words | ForEach-Object { $f = $_ -split '\|'; [pscustomobject]@{ t = $f[0]; x = [int]$f[1]; y = [int]$f[2]; w = [int]$f[3]; h = [int]$f[4] } }) }
+        finally { $c.Dispose() } }
+    $join = { param($ls) (@($ls | Sort-Object y, x | ForEach-Object { $_.t }) -join " ").Trim() }
+    # its frame: the recipe page's and the list's white, and the grey round them
+    $ok = 0
+    foreach ($q in @(@(340, 450, 0xFBFAF6), @(890, 450, 0xFBFAF6), @(300, 480, 0xFBFAF6), @(310, 300, 0xC9C5BC), @(500, 554, 0xC9C5BC), @(6, 300, 0xC9C5BC))) {
+        if ($p.Is((& $S $q[0]), (& $S $q[1]), $q[2], 14)) { $ok++ } }
+    if ($ok -lt 5) { return }
+    "title|" + (& $join (& $ocr (& $S 8) (& $S 6) (& $S 500) (& $S 30) "light" 2))
+
+    # tabs: the boxes along their top edge, the picked one orange
+    $words = & $ocr (& $S 10) (& $S 62) (& $S 298) (& $S 28) "light" 2 -Words
+    $ty = & $S 67
+    $tabs = @($p.Runs($ty, (& $S 8), (& $S 310), 0xC9C5BC, 12, (& $S 30)) | ForEach-Object { , @($_[0], $_[1], 0) }) +
+            @($p.Runs($ty, (& $S 8), (& $S 310), 0xEAA51F, 24, (& $S 30)) | ForEach-Object { , @($_[0], $_[1], 1) })
+    foreach ($t in ($tabs | Sort-Object { $_[0] })) {
+        $name = & $join ($words | Where-Object { $m = $_.x + $_.w / 2; $m -ge $t[0] -and $m -le $t[1] })
+        "tab|{0}|{1}|{2}|{3}" -f $name, ($ox + [int](($t[0] + $t[1]) / 2)), ($oy + (& $S 77)), $t[2]
+    }
+
+    # the list's cards
+    $lt = & $S 96; $lb = & $S 547; $cx = & $S 278
+    $text = & $ocr (& $S 104) $lt (& $S 170) ($lb - $lt) "light" 2
+    foreach ($c in $p.Cards($cx, $lt, $lb, (& $S 6))) {
+        $h = $c[1] - $c[0] + 1
+        if ($h -lt (& $S 14) -or $p.Is($cx, $c[0] + 2 + [int]($h / 3), 0xFF6432, 40)) { continue }     # a sliver, or a heading (DEAL BREAKER)
+        $in = @($text | Where-Object { $m = $_.y + $_.h / 2; $m -ge $c[0] -and $m -le $c[1] })
+        $name = & $join ($in | Where-Object { $_.y -lt $c[0] + (& $S 47) -and $_.t -notmatch '^\W*(LOCKED|READY|M.SS.NG)' })
+        $all = & $join $in
+        $locked = $p.Is($cx, $c[0] + 2, 0x807D78, 20) -or $p.Is($cx, $c[1] - 2, 0x807D78, 20) -or $all -match 'LOCKED'
+        $state = if ($locked) { "locked" } elseif ($all -match 'READY') { "ready" } elseif ($all -match 'M.?.?SS?.?.?NG') { "missing" } else { "?" }
+        "card|{0}|{1}|{2}|{3}|{4}" -f $name, ($ox + (& $S 190)), ($oy + [int](($c[0] + $c[1]) / 2)), $state, [int]($h -ge (& $S 78))
+    }
+    "list|{0}|{1}" -f ($ox + (& $S 160)), ($oy + (& $S 330))
+
+    # the picked recipe
+    "pick|" + ((& $join (& $ocr (& $S 564) (& $S 58) (& $S 336) (& $S 26) "light" 2)) -replace '\s*[\[\(\|].*$', '')
+    $boxes = @($p.Boxes((& $S 326), (& $S 304), (& $S 896), (& $S 447), (& $S 40)))
+    if ($boxes.Count) {
+        # the names under the pictures, one above the other in one picture, so they can't run together
+        $step = & $S 40
+        $strip = New-Object System.Drawing.Bitmap (& $S 260), ($step * $boxes.Count + $step)
+        $g = [System.Drawing.Graphics]::FromImage($strip); $g.Clear([System.Drawing.Color]::FromArgb(0xFB, 0xFA, 0xF6))
+        $same = @($boxes | Where-Object { $_[1] -eq $boxes[0][1] })
+        $pitch = if ($same.Count -gt 1) { $same[1][0] - $same[0][0] } else { [int]($boxes[0][2] * 1.75) }
+        for ($i = 0; $i -lt $boxes.Count; $i++) {
+            $b = $boxes[$i]
+            $nx = [Math]::Max(0, $b[0] + [int]($b[2] / 2) - [int]($pitch / 2) + 1); $ny = $b[1] + $b[2] + (& $S 4); $nh = & $S 8
+            while ($nh -lt (& $S 24) -and -not ($p.Is(($b[0] + 3), ($ny + $nh), 0x5A5751, 6) -and $p.Is(($b[0] + 9), ($ny + $nh), 0x5A5751, 6) -and $p.Is(($b[0] + 15), ($ny + $nh), 0x5A5751, 6))) { $nh++ }   # (down to the bar's frame)
+            $r = New-Object System.Drawing.Rectangle $nx, $ny, ([Math]::Min($pitch - 2, $src.Width - $nx)), ([Math]::Min($nh, (& $S 447) - $ny))
+            $g.DrawImage($src, (& $S 20), ($step * $i + (& $S 16)), $r, [System.Drawing.GraphicsUnit]::Pixel)
+        }
+        $g.Dispose()
+        # (read twice: the game cuts off the bottom of small names, and the macro takes the reading nearest to an item it knows)
+        try { $reads = @("light", "dark" | ForEach-Object { $mode = $_; , @(Read-Lines $strip 0 0 $mode 3 "" | ForEach-Object { $f = $_ -split '\|'; [pscustomobject]@{ t = $f[0]; x = [int]$f[1]; y = [int]$f[2] + [int]$f[4] / 2 } }) }) } finally { $strip.Dispose() }
+        for ($i = 0; $i -lt $boxes.Count; $i++) {
+            $b = $boxes[$i]; $gr = 0; $rd = 0; $have = -1; $need = -1
+            $n = @($reads | ForEach-Object { & $join ($_ | Where-Object { [int][Math]::Floor(($_.y - (& $S 4)) / $step) -eq $i }) }) -join "~"
+            $cw = $b[2] + (& $S 10)
+            $num = $p.Count(($b[0] - (& $S 6)), ($b[1] + $b[2] - (& $S 13)), $cw, (& $S 11), [ref]$gr, [ref]$rd)
+            try { $read = [UfDigits]::ReadCount($num) } finally { $num.Dispose() }
+            if ($read -match '^(\d+)/(\d+)$') { $have = [int]$matches[1]; $need = [int]$matches[2] }
+            $good = [int]($gr -gt $rd)
+            if ($have -ge 0 -and ($have -ge $need) -ne [bool]$good) { $have = -1; $need = -1 }           # (its colour says otherwise)
+            "ing|{0}|{1}|{2}|{3}|{4}" -f ($n -replace '\|', '/'), $have, $need, $good, [int]($b[2] -ge (& $S 66))
+        }
+    }
+
+    # the buttons along the bottom
+    $by = & $S 463; $mid = & $S 482
+    $dark = @($p.Runs($by, (& $S 326), (& $S 600), 0x1E1E22, 10, (& $S 40)))
+    if ($dark.Count) {
+        $gr = 0; $rd = 0
+        $num = $p.Count($dark[0][0], (& $S 465), ($dark[0][1] - $dark[0][0]), (& $S 38), [ref]$gr, [ref]$rd)
+        try { $read = [UfDigits]::ReadCount($num) -replace '/', '' } finally { $num.Dispose() }
+        $keys = @($p.Runs($by, (& $S 326), (& $S 566), 0xC9C5BC, 12, (& $S 30)))
+        if ($keys.Count -ge 3) {
+            $m = @($keys | ForEach-Object { $ox + [int](($_[0] + $_[1]) / 2) })
+            "qty|{0}|{1}|{4}|{2}|{4}|{3}|{4}" -f $(if ($read) { $read } else { -1 }), $m[0], $m[1], $m[2], ($oy + $mid)
+        }
+    }
+    $green = @($p.Runs($by, (& $S 326), (& $S 896), 0x2F9E4F, 24, (& $S 120)))
+    $grey = @($p.Runs($by, (& $S 326), (& $S 896), 0xC9C5BC, 14, (& $S 120)))
+    $b = if ($green.Count) { $green[0] } elseif ($grey.Count) { $grey[0] } else { $null }
+    if ($b) { "btn|{0}|{1}|{2}|{3}" -f (& $join (& $ocr $b[0] (& $S 464) ($b[1] - $b[0]) (& $S 40) "light" 2)), ($ox + [int](($b[0] + $b[1]) / 2)), ($oy + $mid), [int]($green.Count -gt 0) }
+}
+
+# Where a station's window is in the Roblox client area $x $y $w $h (it's in the middle).
+function Get-StationRect([int]$x, [int]$y, [int]$w, [int]$h) {
+    $k = $h / 1440.0
+    $pw = [int](916 * $k); $ph = [int](562 * $k)
+    , @(($x + [int]($w / 2 - 458 * $k)), ($y + [int]($h / 2 - 281 * $k)), $pw, $ph, $k)
+}
+
+# The counts drawn over pictures ("x22": white pixel-font with a black edge) in a rectangle.
+# -1 = none there.
+function Read-Times($p, [int]$x, [int]$y, [int]$w, [int]$h, [bool]$edge = $true) {
+    $num = $p.White($x, $y, $w, $h, $edge)
+    try { $t = [UfDigits]::ReadTimes($num) } finally { $num.Dispose() }
+    if ($t -match '^\d{1,7}$') { [int]$t } else { -1 }
+}
+
+# An open Furnace / Crusher. $src = the middle of the Roblox window (1040 x 1140 at 2560x1440),
+# $k = its size compared with that. Lines:
+#   mach|title|close x|close y      auto|text          job|text      state|busy / idle
+#   in|count|...  out|count|...     (4 and 3 slots: 0 = empty, -1 = something, its number not read)
+#   fuel|coal|wood|which tab is picked: coal / wood|coal tab x|y|+1 x|y|+10 x|y      (pieces in the machine)
+#   coal|n                          "IN BAG: Coal x5" (only with the coal tab picked; -1 = not read)
+#   stored|n|most                   collect|x|y|on
+#   mode|crush / flatten|crush x|y|flatten x|y|energy|most       (a Crusher)
+#   item|name|description|count|+1 x|y|+10 x|y   (YOUR BAG's cards)      list|x|y
+# Nothing when no such window is there.
+function Read-Machine($src, [int]$ox, [int]$oy, [double]$k) {
+    $S = { param($v) [int][Math]::Round($v * $k) }
+    $p = New-Object UfPanel $src
+    # (numbers below: pixels in a 2560x1440 window, minus this picture's corner 760,150)
+    $atX = { param($v) [int][Math]::Round(($v - 760) * $k) }
+    $top = -1
+    for ($y = 0; $y -lt (& $S 300); $y++) {
+        if ($p.Is((& $atX 1090), $y, 0x25316F, 30) -and $p.Is((& $atX 1090), ($y + (& $S 5)), 0x25316F, 30) -and $p.Is((& $atX 1090), ($y - (& $S 4)), 0xC9C5BC, 30)) { $top = $y; break }
+    }
+    if ($top -lt 0) { return }
+    $atY = { param($v) $top + [int][Math]::Round($v * $k) }            # (from the title bar's top)
+    if (-not ($p.Is((& $atX 1090), (& $atY 45), 0xFBFAF6, 14) -and $p.Is((& $atX 1766), (& $atY 60), 0xFBFAF6, 14) -and $p.Is((& $atX 1690), (& $atY 160), 0x2F9E4F, 30))) { return }
+    $ocr = { param($x, $y, $w, $h, $mode, $sc, [switch]$Words)
+        $w = [Math]::Min($w, $src.Width - $x); $h = [Math]::Min($h, $src.Height - $y)
+        $c = $src.Clone((New-Object System.Drawing.Rectangle $x, $y, $w, $h), $src.PixelFormat)
+        try { @(Read-Lines $c $x $y $mode $sc "" -Words:$Words | ForEach-Object { $f = $_ -split '\|'; [pscustomobject]@{ t = $f[0]; x = [int]$f[1]; y = [int]$f[2]; w = [int]$f[3]; h = [int]$f[4] } }) }
+        finally { $c.Dispose() } }
+    $join = { param($ls) (@($ls | Sort-Object y, x | ForEach-Object { $_.t }) -join " ").Trim() }
+    $sx = { param($v) $ox + (& $atX $v) }; $sy = { param($v) $oy + (& $atY $v) }       # screen positions
+
+    "mach|{0}|{1}|{2}" -f (& $join (& $ocr (& $atX 1080) (& $atY 0) (& $S 320) (& $S 30) "white" 2)), (& $sx 1766), (& $sy 15)
+    "auto|" + (& $join (& $ocr (& $atX 785) (& $atY 37) (& $S 196) (& $S 26) "dark" 3))
+    "job|" + (& $join (& $ocr (& $atX 1380) (& $atY 70) (& $S 162) (& $S 24) "white" 3))
+    $g = 0; $r = 0
+    $p.Count((& $atX 1380), (& $atY 98), (& $S 162), (& $S 24), [ref]$g, [ref]$r).Dispose()
+    "state|" + $(if ($g -gt $r) { "busy" } elseif ($r -gt $g) { "idle" } else { "?" })
+    $slot = { param($x, $y)                                                       # a slot's picture box: 63 x 63
+        if (-not $p.Filled((& $atX $x), (& $atY $y), (& $S 63), (& $S 63))) { 0 }
+        else { Read-Times $p (& $atX ($x + 6)) (& $atY ($y + 48)) (& $S 57) (& $S 14) } }
+    "in|" + (@(1098, 1166, 1234, 1303 | ForEach-Object { & $slot $_ 66 }) -join "|")
+    "out|" + (@(1554, 1622, 1690 | ForEach-Object { & $slot $_ 66 }) -join "|")
+    # (an empty fuel slot shows the piece dark, without a number)
+    $fuel = @(1098, 1166 | ForEach-Object { [Math]::Max(0, (Read-Times $p (& $atX ($_ + 6)) (& $atY 210) (& $S 57) (& $S 14))) })
+    $coal = $p.Is((& $atX 1152), (& $atY 142), 0xEAA51F, 24)
+    "fuel|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{6}" -f $fuel[0], $fuel[1], $(if ($coal) { "coal" } elseif ($p.Is((& $atX 1265), (& $atY 142), 0xEAA51F, 24)) { "wood" } else { "?" }),
+        (& $sx 1202), (& $sy 142), (& $sx 1259), (& $sy 205), (& $sx 1304)
+    $bag = & $join (& $ocr (& $atX 1378) (& $atY 138) (& $S 230) (& $S 28) "light" 3)
+    "coal|" + $(if ($bag -match 'C.{1,3}[l1I]\W*[xX]\s*([\dOoIlSB,]+)\s*$') { $matches[1] -replace '[Oo]', '0' -replace '[Il]', '1' -replace 'S', '5' -replace 'B', '8' -replace ',', '' } else { -1 })
+    $st = $p.White((& $atX 1382), (& $atY 172), (& $S 222), (& $S 18), $false)
+    try { $t = [UfDigits]::ReadAfterWord($st) } finally { $st.Dispose() }
+    "stored|" + $(if ($t -match '^(\d+)/(\d+)$') { $matches[1] + "|" + $matches[2] } else { "-1|-1" })
+    "collect|{0}|{1}|{2}" -f (& $sx 1690), (& $sy 181), [int]($p.Bright((& $atX 1640), (& $atY 165), (& $S 100), (& $S 34)) -gt 20)
+
+    # a Crusher has a row more: MODE, and its cable network
+    $bt = 270
+    if ($p.Is((& $atX 1380), (& $atY 268), 0xFBFAF6, 14) -and $p.Is((& $atX 1090), (& $atY 250), 0xFBFAF6, 14)) {
+        $bt = 330
+        $mode = if ($p.Is((& $atX 1153), (& $atY 237), 0xEAA51F, 30)) { "crush" } elseif ($p.Is((& $atX 1264), (& $atY 237), 0xEAA51F, 30)) { "flatten" } else { "?" }
+        $nw = $p.White((& $atX 1384), (& $atY 232), (& $S 372), (& $S 15), $false)
+        try { $t = [UfDigits]::ReadAfterWord($nw) } finally { $nw.Dispose() }
+        "mode|{0}|{1}|{2}|{3}|{2}|{4}" -f $mode, (& $sx 1202), (& $sy 244), (& $sx 1315), $(if ($t -match '^(\d+)/(\d+)$') { $matches[1] + "|" + $matches[2] } else { "-1|-1" })
+    }
+
+    # YOUR BAG: a card per item, found by its picture box
+    $b0 = & $atY $bt; $b1 = [int]((1440 - 150 - 10) * $k) - ($top + [int](150 * $k)) ; if ($b1 -gt $src.Height) { $b1 = $src.Height }
+    $words = & $ocr (& $atX 1088) $b0 (& $S 668) ($b1 - $b0) "light" 2 -Words
+    $words = @($words | Sort-Object x); $half = & $S 82; $line1 = & $S 20; $line2 = & $S 52
+    foreach ($b in $p.Boxes((& $atX 1088), $b0, (& $atX 1756), $b1, (& $S 45))) {
+        if ($b[1] + (& $S 134) -gt $b1) { continue }                              # (its buttons are cut off)
+        $mid = $b[0] + $b[2] / 2; $bot = $b[1] + $b[2]
+        $name = ""; $desc = ""                                                   # (one plain loop: a pipeline per card took half a second)
+        foreach ($w in $words) {
+            $wx = $w.x + $w.w / 2; $wy = $w.y + $w.h / 2
+            if ($wx -le $mid - $half -or $wx -ge $mid + $half -or $wy -lt $bot -or $wy -ge $bot + $line2) { continue }
+            if ($wy -lt $bot + $line1) { $name += " " + $w.t } else { $desc += " " + $w.t }
+        }
+        $name = $name.Trim(); $desc = $desc.Trim()
+        $n = Read-Times $p ($b[0] + (& $S 2)) ($bot - (& $S 14)) ($b[2] - (& $S 2)) (& $S 13)
+        "item|{0}|{1}|{2}|{3}|{4}|{5}|{4}" -f $name, $desc, $n, ($ox + [int]($mid - 52 * $k)), ($oy + $b[1] + (& $S 121)), ($ox + [int]($mid - 4 * $k))
+    }
+    "list|{0}|{1}" -f (& $sx 1420), ($oy + [int](($b0 + $b1) / 2))
+}
+
+# The inventory (F) on its MATERIALS tab. $src = the same middle of the window. Lines:
+#   bag|on MATERIALS 1 / 0|tab x|y      item|name~name|count|y      list|x|y      Nothing = it isn't open.
+function Read-Bag($src, [int]$ox, [int]$oy, [double]$k) {
+    $S = { param($v) [int][Math]::Round($v * $k) }
+    $atX = { param($v) [int][Math]::Round(($v - 760) * $k) }; $atY = { param($v) [int][Math]::Round(($v - 150) * $k) }
+    $p = New-Object UfPanel $src
+    $ok = 0
+    foreach ($q in @(@(866, 559, 0xFBFAF6), @(1000, 559, 0xFBFAF6), @(1390, 530, 0xC9C5BC), @(858, 600, 0xC9C5BC), @(1696, 700, 0xFBFAF6))) {
+        if ($p.Is((& $atX $q[0]), (& $atY $q[1]), $q[2], 14)) { $ok++ } }
+    if ($ok -lt 4) { return }
+    $on = [int]$p.Is((& $atX 1076), (& $atY 530), 0x23306E, 20)
+    "bag|{0}|{1}|{2}" -f $on, ($ox + (& $atX 1124)), ($oy + (& $atY 540))
+    "list|{0}|{1}" -f ($ox + (& $atX 1280)), ($oy + (& $atY 700))
+    if (-not $on) { return }
+    $rows = @($p.Cards((& $atX 875), (& $atY 557), (& $atY 845), (& $S 4)))
+    foreach ($row in $rows) {
+        if ($row[1] - $row[0] + 1 -lt (& $S 120)) { continue }                    # (cut off by the list's edge)
+        $step = & $S 60
+        $strip = New-Object System.Drawing.Bitmap (& $S 170), ($step * 7)
+        $g = [System.Drawing.Graphics]::FromImage($strip); $g.Clear([System.Drawing.Color]::White); $g.Dispose()
+        for ($i = 0; $i -lt 6; $i++) {
+            $p.Letters($strip, (& $S 20), ($step * $i + (& $S 10)), (& $atX (872 + 136 * $i)), ($row[0] + (& $S 82)), (& $S 124), (& $S 42))
+        }
+        try { $reads = @("light 3", "dark 2" | ForEach-Object { $how = $_ -split ' '; , @(Read-Lines $strip 0 0 $how[0] ([int]$how[1]) "" | ForEach-Object { $f = $_ -split '\|'; [pscustomobject]@{ t = $f[0]; x = [int]$f[1]; y = [int]$f[2] + [int]$f[4] / 2 } }) }) } finally { $strip.Dispose() }
+        for ($i = 0; $i -lt 6; $i++) {
+            $x0 = & $atX (872 + 136 * $i)
+            $n = @($reads | ForEach-Object { (@($_ | Where-Object { [int][Math]::Floor($_.y / $step) -eq $i } | Sort-Object y, x | ForEach-Object { $_.t }) -join " ").Trim() }) -join "~"
+            if ($n -eq "~") { continue }                                           # (an empty place)
+            # its number, white on a black label in the corner; no label = one
+            $lab = $p.Is(($x0 + (& $S 118)), ($row[0] + (& $S 6)), 0x161513, 24)
+            $c = if ($lab) { Read-Times $p ($x0 + (& $S 50)) ($row[0] + (& $S 7)) (& $S 73) (& $S 13) } else { 1 }
+            "item|{0}|{1}|{2}" -f $n, $c, ($oy + $row[0])
+        }
+    }
+}
+
+# The middle of the Roblox client area $x $y $w $h: 1040 x 1140 pixels of a 2560x1440 window.
+function Get-MiddleRect([int]$x, [int]$y, [int]$w, [int]$h) {
+    $k = $h / 1440.0
+    , @(($x + [int]($w / 2 - 520 * $k)), ($y + [int]($h / 2 - 570 * $k)), [int](1040 * $k), [int](1140 * $k), $k)
+}
+
 function Handle([string]$text) {
     $p = $text.Trim() -split "`t"
     switch ($p[0]) {
@@ -2135,6 +2555,21 @@ function Handle([string]$text) {
         "hotbar" {
             $src = Grab ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
             try { @(Read-Hotbar $src ([int]$p[1]) ([int]$p[2]) ([int]$p[5] - [int]$p[2])) } finally { $src.Dispose() }
+        }
+        "machine" {
+            $r = Get-MiddleRect ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
+            $src = Grab $r[0] $r[1] $r[2] $r[3]
+            try { @(Read-Machine $src $r[0] $r[1] $r[4]) } finally { $src.Dispose() }
+        }
+        "bag" {
+            $r = Get-MiddleRect ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
+            $src = Grab $r[0] $r[1] $r[2] $r[3]
+            try { @(Read-Bag $src $r[0] $r[1] $r[4]) } finally { $src.Dispose() }
+        }
+        "station" {
+            $r = Get-StationRect ([int]$p[1]) ([int]$p[2]) ([int]$p[3]) ([int]$p[4])
+            $src = Grab $r[0] $r[1] $r[2] $r[3]
+            try { @(Read-Station $src $r[0] $r[1] $r[4]) } finally { $src.Dispose() }
         }
         default { "ERROR unknown request" }
     }
@@ -2222,6 +2657,16 @@ if ($ImagePath) {
         $full.Dispose()
     } else { $src = $full; $X = 0; $Y = 0 }
     if ($Nodes) { Find-Nodes $src $X $Y }
+    elseif ($Machine -or $Bag) {
+        $r = Get-MiddleRect $X $Y $src.Width $src.Height
+        $c = $src.Clone((New-Object System.Drawing.Rectangle ($r[0] - $X), ($r[1] - $Y), $r[2], $r[3]), $src.PixelFormat)
+        try { if ($Machine) { Read-Machine $c $r[0] $r[1] $r[4] } else { Read-Bag $c $r[0] $r[1] $r[4] } } finally { $c.Dispose() }
+    }
+    elseif ($Station) {
+        $r = Get-StationRect $X $Y $src.Width $src.Height
+        $c = $src.Clone((New-Object System.Drawing.Rectangle ($r[0] - $X), ($r[1] - $Y), $r[2], $r[3]), $src.PixelFormat)
+        try { Read-Station $c $r[0] $r[1] $r[4] } finally { $c.Dispose() }
+    }
     elseif ($Pixel) { [UfDigits]::Read($src, 110) }
     elseif ($Big) { [UfDigits]::ReadOrange($src, "0123456789") }
     elseif ($Popup) { Format-Popup ([UfPopup]::Find($src)) $X $Y }

@@ -17,8 +17,8 @@ skill 'Memory Expansion' -> 'Memory Expansion'
 skill 'Godly Precislon' -> 'Godly Precision'
 skill 'Ascension' -> ''
 skill 'UNIQUE' -> ''
-{"username":"Unsungfield Macro","content":"<@123456789012345678>","allowed_mentions":{"users":["123456789012345678"]},"embeds":[{"title":"Ascended!","color":15844367,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+0 ascensions","inline":true},{"name":"Runtime","value":"-","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
-{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+0 ascensions","inline":true},{"name":"Runtime","value":"-","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"-\nBuy order: 0 / 12 steps done  ·  next: Transcendence Lv 1","inline":false},{"name":"Weapon","value":"not checked yet","inline":false},{"name":"Problems since the last update","value":"None","inline":false}],"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
+{"username":"Unsungfield Macro","content":"<@123456789012345678>","allowed_mentions":{"users":["123456789012345678"]},"embeds":[{"title":"Ascended!","color":15844367,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+0 ascensions","inline":true},{"name":"Runtime","value":"-","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
+{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+0 ascensions","inline":true},{"name":"Runtime","value":"-","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"-\nBuy order: 0 / 12 steps done  ·  next: Transcendence Lv 1","inline":false},{"name":"Weapon","value":"not checked yet","inline":false},{"name":"Problems since the last update","value":"None","inline":false}],"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
 noted problem: logged (no error)
 problems:
 • upgrade Mobile Bank: not found  ×2
@@ -37,21 +37,21 @@ roblox log: new room (teleport)                -> game 94376490993311
 roblox log: Leave                              -> app 
 roblox log: another game                       -> game 1234567
 roblox log: (read from the end)                -> game 1234567
-{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX\nBuy order: 0 / 12 steps done  ·  next: Transcendence Lv 1","inline":false},{"name":"Weapon","value":"Ascended Lilac already equipped (slot 5)","inline":false},{"name":"Problems since the last update","value":"• upgrade Mobile Bank: not found  ×2\n• auto attack: couldn't find the hotbar\nNewest debug screenshot: debug\\1128_130534_missing_MobileBank.png","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2  ·  updates every 5 min"},"timestamp":"-"},{"title":"Rates this run","color":5793266,"image":{"url":"attachment://chart.png"}}],"attachments":[{"id":0,"filename":"status.jpg"},{"id":1,"filename":"chart.png"}]}
-{"username":"Unsungfield Macro","content":"<@123456789012345678>","allowed_mentions":{"users":["123456789012345678"]},"embeds":[{"title":"Alert: No new rebirths for 10 min","color":15548997,"description":"stuck at 52","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
-{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Back to normal","color":5763719,"description":"Roblox closed - over","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
-{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Macro stopped  ·  session summary","color":15548997,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true},{"name":"Session summary","value":"Ascensions: +3  (avg 20m 00s, fastest 15m 00s, slowest 25m 00s)\nRebirths earned: +4200\nUpgrades bought: 0\nRuntime: 1h 00m 00s\nProblems:\n• upgrade Mobile Bank: not found  ×5","inline":false}],"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"},{"title":"Rates this run","color":15548997,"image":{"url":"attachment://chart.png"}}]}
-{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Macro exited","color":15548997,"description":"The macro closed because it was quit.","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true}],"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
-{"username":"Unsungfield Macro","content":"<@123456789012345678>","allowed_mentions":{"users":["123456789012345678"]},"embeds":[{"title":"Rejoin gave up","color":15548997,"description":"Stopped in the lobby","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
+{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX\nBuy order: 0 / 12 steps done  ·  next: Transcendence Lv 1","inline":false},{"name":"Weapon","value":"Ascended Lilac already equipped (slot 5)","inline":false},{"name":"Problems since the last update","value":"• upgrade Mobile Bank: not found  ×2\n• auto attack: couldn't find the hotbar\nNewest debug screenshot: debug\\1128_130534_missing_MobileBank.png","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0  ·  updates every 5 min"},"timestamp":"-"},{"title":"Rates this run","color":5793266,"image":{"url":"attachment://chart.png"}}],"attachments":[{"id":0,"filename":"status.jpg"},{"id":1,"filename":"chart.png"}]}
+{"username":"Unsungfield Macro","content":"<@123456789012345678>","allowed_mentions":{"users":["123456789012345678"]},"embeds":[{"title":"Alert: No new rebirths for 10 min","color":15548997,"description":"stuck at 52","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
+{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Back to normal","color":5763719,"description":"Roblox closed - over","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
+{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Macro stopped  ·  session summary","color":15548997,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true},{"name":"Session summary","value":"Ascensions: +3  (avg 20m 00s, fastest 15m 00s, slowest 25m 00s)\nRebirths earned: +4200\nUpgrades bought: 0\nRuntime: 1h 00m 00s\nProblems:\n• upgrade Mobile Bank: not found  ×5","inline":false}],"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"},{"title":"Rates this run","color":15548997,"image":{"url":"attachment://chart.png"}}]}
+{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Macro exited","color":15548997,"description":"The macro closed because it was quit.","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true}],"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
+{"username":"Unsungfield Macro","content":"<@123456789012345678>","allowed_mentions":{"users":["123456789012345678"]},"embeds":[{"title":"Rejoin gave up","color":15548997,"description":"Stopped in the lobby","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
 webhook 1: valid 1  post https://discord.com/api/webhooks/111/AbC-1  edit https://discord.com/api/webhooks/111/AbC-1/messages/5  live https://discord.com/api/webhooks/111/AbC-1?wait=true
 webhook 2: valid 1  post https://discord.com/api/webhooks/111/AbC-1?thread_id=222  edit https://discord.com/api/webhooks/111/AbC-1/messages/5?thread_id=222  live https://discord.com/api/webhooks/111/AbC-1?thread_id=222&wait=true
 webhook 3: valid 0  post https://discord.com/api/webhooks/111/AbC-1?wait=true  edit https://discord.com/api/webhooks/111/AbC-1/messages/5?wait=true  live https://discord.com/api/webhooks/111/AbC-1?wait=true&wait=true
 bot: on 1  app id 123456789012345678  post https://discord.com/api/v10/channels/987654321098765432/messages  edit https://discord.com/api/v10/channels/987654321098765432/messages/5  auth file yes
-{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX\nBuy order: 0 / 12 steps done  ·  next: Transcendence Lv 1","inline":false},{"name":"Weapon","value":"Ascended Lilac already equipped (slot 5)","inline":false},{"name":"Problems since the last update","value":"• upgrade Mobile Bank: not found  ×2\n• auto attack: couldn't find the hotbar\nNewest debug screenshot: debug\\1128_130534_missing_MobileBank.png","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2  ·  updates every 5 min"},"timestamp":"-"},{"title":"Rates this run","color":5793266,"image":{"url":"attachment://chart.png"}}],"attachments":[{"id":0,"filename":"status.jpg"},{"id":1,"filename":"chart.png"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
-{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Screenshot","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
-{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Weapon trick","color":5793266,"description":"**Weapon:** Ascended Lilac already equipped (slot 4)","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
-{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Marked problem 2","color":15105570,"description":"stuck on the \"box\"","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
-{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Marked problem 3","color":15105570,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
+{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"To 100 ascensions","value":"68 left  ·  ~26h 26m","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"0","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX\nBuy order: 0 / 12 steps done  ·  next: Transcendence Lv 1","inline":false},{"name":"Weapon","value":"Ascended Lilac already equipped (slot 5)","inline":false},{"name":"Problems since the last update","value":"• upgrade Mobile Bank: not found  ×2\n• auto attack: couldn't find the hotbar\nNewest debug screenshot: debug\\1128_130534_missing_MobileBank.png","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0  ·  updates every 5 min"},"timestamp":"-"},{"title":"Rates this run","color":5793266,"image":{"url":"attachment://chart.png"}}],"attachments":[{"id":0,"filename":"status.jpg"},{"id":1,"filename":"chart.png"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
+{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Screenshot","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
+{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Weapon trick","color":5793266,"description":"**Weapon:** Ascended Lilac already equipped (slot 4)","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
+{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Marked problem 2","color":15105570,"description":"stuck on the \"box\"","fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
+{"content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Marked problem 3","color":15105570,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"Day / night","value":"not read yet","inline":false},{"name":"Doing now","value":"Clicking Ascend  ·  saving up for Phoenix MAX","inline":false}],"image":{"url":"attachment://status.jpg"},"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}],"components":[{"type":1,"components":[{"type":2,"style":3,"label":"Start / Resume","custom_id":"uf:start"},{"type":2,"style":2,"label":"Status","custom_id":"uf:status"},{"type":2,"style":2,"label":"Screenshot","custom_id":"uf:shot"},{"type":2,"style":1,"label":"New room","custom_id":"uf:newroom"},{"type":2,"style":4,"label":"Reload Roblox","custom_id":"uf:reload"}]},{"type":1,"components":[{"type":2,"style":2,"label":"Weapon trick","custom_id":"uf:attack"},{"type":2,"style":2,"label":"Mark problem","custom_id":"uf:mark"}]}]}
 bot token in the log: token <botToken>
 bot on webhook on: posts through the bot
 bot off webhook on: posts through the webhook
@@ -75,6 +75,66 @@ deploy, save loading: deploy -> the save is still loading (wait)  deployed 0
 deploy, save loading, not our server: deploy -> the save is still loading (wait)  deployed 0
 deploy, only the map loading: deploy -> DEPLOY (above BACK / RANDOM) at 1281,1260  deployed 1
 deploy, 'OF 9' read as '9': deploy -> DEPLOY (above BACK / RANDOM) at 1281,1260  deployed 1
+walk clock, 1200 s away: start 1201000 seen 1205000 reconnect 1204000
+walk clock, 2 s away: start 1000 seen 5000 reconnect 0
+day 7 after 75: lost a digit?
+day 7 after 70: lost a digit?
+day 1 after 71: fine
+day 1 after 15: lost a digit?
+day 75 after 7: fine
+day 70 after 71: fine
+day 65 after nothing: fine
+day 7 after 7: fine
+day 1 after 122: 2 reads
+day 12 after 122: 4 reads
+day 7 after 75, seen dead: 4 reads
+day 1 after 15, seen dead: 2 reads
+day 1 after 15: 4 reads
+cap, ascended: ascended at read 6
+cap, one misread: no ascension
+cap, two misreads: no ascension
+cap, unreadable while it happened: ascended at read 4
+cap, just got to 100: no ascension
+cap, a buy: no ascension
+cap, not at 100 yet: no ascension
+cap, twice: ascended at read 4 read 9
+daily reward panel 1: ready
+daily reward panel 2: wait
+daily reward panel 3: wait
+daily reward panel 4: can't tell
+daily reward panel 5: can't tell
+daily reward panel 6: can't tell
+daily reward, told never: tell
+daily reward, told 20261202190000: not yet
+daily reward, told 20261201200000: tell
+daily reward, told 20261201200100: not yet
+daily reward, told 20261203200000: tell
+counts at the start: 'REBIRTHS 5/2500 ASCENSIONS 101/100' -> 101/100
+counts at 99: 'REBIRTHS 5/2500 ASCENSIONS 100/100' -> 100/100
+counts at 100: 'REBIRTHS 5/2500 ASCENSIONS 101/100' -> 101/100
+counts at 75: 'REBIRTHS 5/2500 ASCENSIONS 175/100' -> no read
+counts at 93: 'REBIRTHS 5/2500 ASCENSIONS 100 093' -> no read
+counts at 100: 'REBIRTHS 5/2500 ASCENSIONS 701/100' -> no read
+stuck 21 min, idle 30, last restart none, rebirths 900: restart
+stuck 19 min, idle 30, last restart none, rebirths 900: wait
+stuck 21 min, idle 2, last restart none, rebirths 900: wait
+stuck 45 min, idle 30, last restart 40 min ago, rebirths 900: wait
+stuck 45 min, idle 30, last restart 61 min ago, rebirths 900: restart
+stuck 45 min, idle 30, last restart none, rebirths 2500: wait
+stuck 45 min, idle 30, last restart none, rebirths unread: restart
+failed alert with http '000': again later
+failed ascend with http '502': again later
+failed rejoin with http '': again later
+failed alert with http '404': dropped
+failed status with http '000': dropped
+failed recovered with http '429': again later
+late: The box is up. | *(Sent late: this was at 00:00. Discord couldn't be reached then.)*
+late: *(Sent late: this was at 00:00. Discord couldn't be reached then.)*
+grey button 'MAXED', level box unreadable: maxed
+grey button 'Need 2 rebirths', level box unreadable: not maxed
+grey button '', level box unreadable: not maxed
+grey button 'lVlAXED', level box unreadable: maxed
+grey button 'Nccd 2 rebirlhs', level box unreadable: not maxed
 shots, 9 of a kind, one more: 0 deleted
 shots, 31 of a kind, one more: 22 deleted (1202_000001_no_hotbar.png .. 1202_000022_no_hotbar.png)
 shots, 10 numbered ones, one more: 1 deleted (1202_000001_box_1.png .. 1202_000001_box_1.png)
@@ -155,7 +215,7 @@ eta 2148 rebirths, 86 ascensions, 25.1/min: next 0m 05s, to 100 20h 04m
 eta 2150 rebirths, 86 ascensions, 25.1/min: next 0m 00s, to 100 20h 04m
 eta 0 rebirths, 88 ascensions, 24.4/min: next 1h 30m, to 100 19h 09m
 eta 100 rebirths, 99 ascensions, 25/min: next 1h 35m, to 100 1h 35m
-eta 0 rebirths, 100 ascensions, 25/min: next -, to 100 -
+eta 0 rebirths, 100 ascensions, 25/min: next 1h 40m, to 100 -
 eta 50 rebirths, 88 ascensions, -/min: next -, to 100 -
 eta 50 rebirths, 88 ascensions, 0/min: next -, to 100 -
 ascend button 19:11:15: red
@@ -207,6 +267,350 @@ history: This buy order: 14m 00s per ascension (1 run)  ·  the order before: 18
 Need 15 rebiråls -> 15
 Need 1 rebirål -> 1
 Need l,2OO rebirths -> 1200
-{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"7","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true},{"name":"Day / night","value":"not read yet","inline":false}],"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
-{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Macro stopped","color":15548997,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"7","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend on","inline":true}],"footer":{"text":"Unsungfield macro v1.14.2"},"timestamp":"-"}]}
+craft recipes: 302, items 284, raw 78
+craft Crusher: 20 Stone, 6 Copper Ore, 16 Ferrite Ore, 7 Coal, 8 Ferrite Ingot, 3 Copper Ingot, 1 Steel Ingot
+  8 Ferrite Ingot > 3 Copper Ingot > 1 Steel Ingot > 1 Crusher
+  $5,000   ·   6 Coal to burn (or twice as much Wood)   ·   slowest: Furnace, 1m 00s (one more: 0m 30s) / Techs it uses: Basic Machinery
+craft 2 motors: 2 Cobalt Ore, 6 Copper Ore, 18 Ferrite Ore, 11 Coal, 3 Copper Ingot, 8 Copper Cable, 9 Ferrite Ingot, 4 Ferrite Plate, 1 Cobalt Ingot, 2 Magnet, 2 Steel Ingot, 2 Steel Gear, 2 Steel Rod
+  3 Copper Ingot > 9 Copper Cable > 9 Ferrite Ingot > 4 Ferrite Plate > 1 Cobalt Ingot > 2 Magnet > 2 Steel Ingot > 2 Steel Gear > 2 Steel Rod > 2 Electric Motor
+  710 energy   ·   9 Coal to burn (or twice as much Wood)   ·   slowest: Furnace, 1m 10s (one more: 1m 06s) / Techs it uses: Electronics, Plate Press, Rare Metals, Electric Motor, Gears and Rods
+craft ...first step done: 2 Cobalt Ore, 18 Ferrite Ore, 10 Coal, 3 Copper Ingot (have 3), 8 Copper Cable, 9 Ferrite Ingot, 4 Ferrite Plate, 1 Cobalt Ingot, 2 Magnet, 2 Steel Ingot, 2 Steel Gear, 2 Steel Rod
+  9 Copper Cable > 9 Ferrite Ingot > 4 Ferrite Plate > 1 Cobalt Ingot > 2 Magnet > 2 Steel Ingot > 2 Steel Gear > 2 Steel Rod > 2 Electric Motor
+  710 energy   ·   8 Coal to burn (or twice as much Wood)   ·   slowest: Metallurgic Infuser, 1m 06s (one more: 0m 55s) / Techs it uses: Electronics, Plate Press, Rare Metals, Electric Motor, Gears and Rods
+craft 2 motors, dust + cables: 2 Cobalt Ore, 3 Copper Ore, 9 Coal, 9 Ferrite Ore, 3 Copper Dust, 3 Copper Ingot, 8 Copper Cable, 9 Ferrite Dust, 9 Ferrite Ingot, 4 Ferrite Plate, 1 Cobalt Ingot, 2 Magnet, 2 Steel Ingot, 2 Steel Gear, 2 Steel Rod
+  3 Copper Dust > 3 Copper Ingot > 9 Copper Cable > 9 Ferrite Dust > 9 Ferrite Ingot > 4 Ferrite Plate > 1 Cobalt Ingot > 2 Magnet > 2 Steel Ingot > 2 Steel Gear > 2 Steel Rod > 2 Electric Motor
+  1,190 energy   ·   7 Coal to burn (or twice as much Wood)   ·   slowest: Furnace, 1m 10s (one more: 1m 06s) / Techs it uses: Ore Crushing, Electronics, Plate Press, Rare Metals, Electric Motor, Gears and Rods
+craft steel in stock: 12 Ferrite Ore, 8 Coal (have 2), 6 Ferrite Ingot, 5 Steel Ingot (have 3)
+  6 Ferrite Ingot > 3 Steel Ingot > 5 Steel Sheet
+  150 energy   ·   5 Coal to burn (or twice as much Wood)   ·   slowest: Furnace, 0m 45s (one more: 0m 23s) / Techs it uses: Heavy Plates
+craft Furnace, icons only: 15 Furnace: ingredient 1, 8 Furnace: ingredient 2, 5 Furnace: ingredient 3
+  1 Furnace
+  $3,500   ·   incomplete: 3 ingredients have no name yet
+craft Furnace, two named: 15 Stone, 5 Coal, 8 Furnace: ingredient 2
+  1 Furnace
+  $3,500   ·   incomplete: 1 ingredient has no name yet
+craft plates, plenty of scrap: 200 Scrap Metal (have 1225)
+  100 Ferrite Plate
+  3,000 energy   ·   slowest: Crusher, 6m 40s (one more: 3m 20s)
+craft plates, scrap for 30: 140 Ferrite Ore, 35 Coal, 60 Scrap Metal (have 61), 70 Ferrite Ingot
+  70 Ferrite Ingot > 30 Ferrite Plate > 70 Ferrite Plate
+  3,000 energy   ·   35 Coal to burn (or twice as much Wood)   ·   slowest: Crusher, 6m 40s (one more: 5m 50s) / Techs it uses: Plate Press
+craft ...the first step done (Ferrite Ingot:70|Scrap Metal:61): 60 Scrap Metal (have 61), 70 Ferrite Ingot (have 70)
+  30 Ferrite Plate > 70 Ferrite Plate
+  3,000 energy   ·   slowest: Crusher, 6m 40s (one more: 3m 20s) / Techs it uses: Plate Press
+craft a part before its machine in the queue: 6 Aluminium Ore, 2 Golden Ore, 14 Copper Ore, 32 Ferrite Ore, 21 Coal, 7 Copper Ingot, 16 Ferrite Ingot, 5 Steel Ingot, 3 Aluminium Ingot, 1 Gold Ingot
+  7 Copper Ingot > 16 Ferrite Ingot > 5 Steel Ingot > 3 Aluminium Ingot > 1 Gold Ingot > 1 Metallurgic Infuser > 3 Copper Cable
+  $7,500   ·   60 energy   ·   16 Coal to burn (or twice as much Wood)   ·   slowest: Furnace, 2m 40s (one more: 1m 20s) / Techs it uses: Advanced Machinery, Electronics
+craft loop: Steel Sheet needs Ferrite Ore 1, Coal needs Steel Sheet 0
+craft saved: Electric Motor:3 / Coal:7
+layout empty: 
+  - Nothing placed yet. Pick a machine on the left, then click on the grid.
+layout from the plan (8 added, then 0): u,1;m,Small Safe,0,0,0,;m,Fragment Burner,12,0,0,;m,Energy Battery,32,0,0,;m,Furnace,0,20,0,;m,Crusher,14,20,0,Ferrite Plate;m,Refinery Machine,30,20,0,Cobalt Ingot;m,Metallurgic Infuser,46,20,0,;m,Carrier Drone,26,12,0,;w,2,3,c;w,3,6,c;w,3,7,c
+  - Power 1: 1 burner, needs up to 18.3 E/s (a burner's output isn't in the Codex)
+layout too little sun: u,1;m,Refinery Machine,0,0,0,Silicon;m,Solar Panel,16,0,0,;m,Metallurgic Infuser,120,0,0,Basic Circuit;m,Energy Dispenser,32,0,0,;m,Carrier Drone,36,0,0,;w,1,2,c;w,2,4,c;w,1,3,c
+  ! Power 1: 3 E/s by day, needs up to 18.3 E/s. Short by 15.3: the machines will run slower.
+  ! Cable Refinery - Infuser: 124 studs, 60 is the most
+  ! No Safe: the drone takes what no machine asks for to a Safe, and fetches from there
+  ! Outside every drone's circle: Infuser
+  - Refinery (Silicon): nothing here makes Sand
+  - Infuser (Basic Circuit): nothing here makes Copper Cable, Ferrite Plate
+layout reactor without a pump: u,1;m,Compact Fission Reactor,0,0,0,;m,Steam Turbine,16,0,0,;m,Water Tank,32,0,0,;w,1,2,p;w,2,3,p
+  ! Reactor: a tank but no pump. When the tank is empty it melts down.
+  - Power 1: 400 E/s, nothing uses it yet
+  ! 2 pairs of machines on top of each other
+layout a dispenser: 50 studs to the infuser, 78 to the refinery: u,1;m,Fragment Burner,0,0,0,;m,Energy Dispenser,16,0,0,;m,Metallurgic Infuser,64,0,0,;m,Refinery Machine,96,0,0,;m,Turret Workbench,0,32,0,;m,Turret Workbench,16,32,0,;w,1,2,c
+  ! Refinery Machine: no power. Wire it to a burner, solar panel or turbine, or put a charged dispenser near it.
+  - Power 1: 1 burner, needs up to 10 E/s (a burner's output isn't in the Codex)
+  ! Turret Workbench: 2 placed, you can place 1
+  ! No Carrier Drone: you carry everything between the machines yourself
+wire: Compact Fission Reactor has no cable ports / removed: 1
+layout a drone on top of a machine, all in its circle: u,1;m,Furnace,0,0,0,Ferrite Ingot;m,Crusher,40,0,0,Ferrite Plate;m,Small Safe,20,0,0,;m,Carrier Drone,0,0,0,
+layout two drones that each reach only one end, one with nothing to do, a drill outside: u,1;m,Furnace,0,0,0,Ferrite Ingot;m,Crusher,120,0,0,Ferrite Plate;m,Small Safe,12,0,0,;m,Carrier Drone,4,0,0,;m,Carrier Drone,120,4,0,;m,Carrier Drone,360,0,0,;m,Mine Drill,240,0,0,
+  ! Outside every drone's circle: Drill
+  ! No Safe in the same drone's circle: Crusher
+  ! Ferrite Ingot: no drone reaches both the Furnace and the Crusher
+  - A drone has no machine in its circle
+tank deleted: u,1;m,Compact Fission Reactor,0,0,0,;m,Steam Turbine,16,0,0,
+layout in studs, nothing on top of anything: u,1;m,Furnace,1,2,0,;m,Metallurgic Infuser,7,2,1,;m,Advanced Drill,21,0,0,;m,Carrier Drone,5,5,0,
+  ! Metallurgic Infuser: no power. Wire it to a burner, solar panel or turbine, or put a charged dispenser near it.
+  ! No Safe: the drone takes what no machine asks for to a Safe, and fetches from there
+layout in studs, one stud on top of each other: u,1;m,Furnace,1,2,0,;m,Metallurgic Infuser,6,2,1,
+  ! Metallurgic Infuser: no power. Wire it to a burner, solar panel or turbine, or put a charged dispenser near it.
+  ! 1 pair of machines on top of each other
+  ! No Carrier Drone: you carry everything between the machines yourself
+layout two Beacons, two Attachment Stations, a Safe just inside and one just outside the territory: u,1;m,Beacon,0,0,0,;m,Beacon,30,0,0,;m,Attachment Station,0,30,0,;m,Attachment Station,10,30,0,;m,Small Safe,256,8,0,;m,Small Safe,290,8,0,
+  ! Attachment Station: 2 placed, you can place 1
+  ! Beacon: 2 placed, you can place 1
+  ! 1 machine outside your Beacon's territory: not in its schematic
+layout the same with 15 extra placements: u,1;m,Beacon,0,0,0,;m,Beacon,30,0,0,;m,Attachment Station,0,30,0,;m,Attachment Station,10,30,0,;m,Small Safe,256,8,0,;m,Small Safe,290,8,0,
+  ! Beacon: 2 placed, you can place 1
+  ! 1 machine outside your Beacon's territory: not in its schematic
+station shot: Crafting Station / Wood Block: Wood 2/1
+station shot: Crafting Station / Mine Drill: Copper Ingot 0/4, Ferrite Ingot 10/8, Raw Crystal 23/3
+station shot: Crafting Station / Iron Pickaxe: Ferrite Ingot 10/3, Stone 58/5, Wood 2/3
+station shot: Crafting Station / PT-FMK1 Power Frame: Heavy Ballistic Shield 135/4, Darksteel Plating 146/6, Elite Circuit 319/3, Gas Canister 435/3, Hydraulic Piston 646/4, Mini Reactor 157/1, Mithril Ingot 0/4, Super Battery 504/2, Titanium Alloy Ingot 0/10, Walker Brain 39/1, Walker Foot 214/2
+station note '[G] Open Crafing': a station
+station note '[GI Open Fumace I Fuel O I Ready O': Furnace
+station note '[G] Open Attachments': a station
+station saved: Iron Pickaxe = Stone|Ferrite Ingot|Wood
+station reads every recipe: Done. Read 14 recipes, 12 new ingredient names. In the game: nothing / still queued:  / have: Aluminium Ingot:1|Copper Ingot:10|Ferrite Ingot:30|Steel Ingot:1|Stone:100|Wood:40
+station crafts a queue: Done. Made 1 Crusher, 2 Iron Axe, 120 Wood Plate. In the game: 1xCrusher 1xIron Axe 1xIron Axe 5xWood Plate / still queued:  / have: Copper Ingot:7|Ferrite Ingot:18|Stone:72|Wood:29|Wood Plate:20
+station amounts: Done. Made 160 Wood Block. Skipped 1. In the game: 40xWood Block [Small Wood Block: missing 1 Wood] / still queued: Small Wood Block:16 / have: 
+station too little wood: Done. Made 160 Wood Block. Skipped 1. In the game: 40xWood Block [Wood Block: missing 1 Wood] / still queued: Wood Block:240 / have: 
+station the window shuts after each craft: Done. Made 2 Iron Axe. In the game: 1xIron Axe 1xIron Axe / still queued:  / have: Ferrite Ingot:24|Stone:92|Wood:34
+station CRAFT does nothing: Stopped: pressed CRAFT for Iron Axe, but the ingredients didn't go down. Nothing made. In the game: nothing / still queued: Iron Axe:2 / have: Ferrite Ingot:30|Stone:100|Wood:40
+station locked: Done. Made 1 Iron Axe. Skipped 1. In the game: 1xIron Axe [Crusher: locked: it needs a tech (Basic Machinery)] / still queued: Crusher:1 / have: Ferrite Ingot:27|Stone:96|Wood:37
+station another window: Stopped: this window's title reads 'Shop', which isn't a station I know. Nothing made. In the game: nothing / still queued: Iron Axe:1 / have: 
+machine shot: Furnace making Aluminium Ingot, busy 1, 0 Coal 4 Wood in it, 8 Aluminium Ore
+machine 14 ingots: The Furnace is making 14 Ferrite Ingot, about .... Press F5 there again when it's ready.
+  in it: 28 Ferrite Ore, 7 Coal, 0 Wood / window closed / jobs: 14 Ferrite Ingot (running) / queued: Ferrite Ingot:14 / have: Coal:13|Ferrite Ore:32|Tin Ore:4
+  the plan meanwhile: 0 steps, 14 coming
+machine ...back too early: The Furnace is still working: about ... left for Ferrite Ingot.
+  in it: 28 Ferrite Ore, 7 Coal, 0 Wood / window closed / jobs: 14 Ferrite Ingot (running) / queued: Ferrite Ingot:14 / have: Coal:13|Ferrite Ore:32|Tin Ore:4
+machine ...back when ready: Nothing in the queue is made at the Furnace now.
+  in it: nothing, 0 Coal, 0 Wood / window closed / jobs: none / queued:  / have: Coal:13|Ferrite Ore:32|Tin Ore:4
+machine an alloy, with Wood in it already: The Furnace is making 3 Steel Ingot, about .... Press F5 there again when it's ready.
+  in it: 3 Coal 6 Ferrite Ingot, 0 Coal, 4 Wood / window closed / jobs: 3 Steel Ingot (running) / queued: Steel Ingot:3 / have: Coal:7|Ferrite Ingot:4
+machine Coal for 6 only: The Furnace is making 6 Ferrite Ingot, about .... Press F5 there again when it's ready.
+  in it: 12 Ferrite Ore, 3 Coal, 0 Wood / window closed / jobs: 6 Ferrite Ingot (running) / queued: Ferrite Ingot:30 / have: Ferrite Ore:48
+machine ...2 went missing, no Coal left: Nothing to load. Ferrite Ingot: missing Coal to burn. [Ferrite Ingot: missing Coal to burn]
+  in it: nothing, 0 Coal, 0 Wood / window closed / jobs: none / queued: Ferrite Ingot:26 / have: Ferrite Ingot:4|Ferrite Ore:48
+machine it only takes 24 ore: The Furnace is making 12 Ferrite Ingot, about .... Press F5 there again when it's ready.
+  in it: 24 Ferrite Ore, 15 Coal, 0 Wood / window closed / jobs: 12 Ferrite Ingot (running) / queued: Ferrite Ingot:30 / have: Coal:15|Ferrite Ore:36
+machine Wood but no Coal: Nothing to load. Ferrite Ingot: missing Coal to burn. [Ferrite Ingot: missing Coal to burn]
+  in it: nothing, 0 Coal, 0 Wood / window closed / jobs: none / queued: Ferrite Ingot:5 / have: Ferrite Ore:60
+machine something of yours in it: The Furnace is making 5 Ferrite Ingot, about .... Press F5 there again when it's ready.
+  in it: 10 Ferrite Ore, 3 Coal, 0 Wood / window closed / jobs: 5 Ferrite Ingot (running) / queued: Ferrite Ingot:5 / have: Coal:6|Ferrite Ore:50|Tin Ingot:7
+machine COLLECT does nothing: Stopped: pressed COLLECT, but nothing was taken (is your bag full?). Nothing made.
+  in it: nothing, 0 Coal, 0 Wood / window open / jobs: none / queued: Ferrite Ingot:5 / have: 
+machine a Crusher on cables: The Crusher is making 4 Ferrite Plate, about .... Press F5 there again when it's ready.
+  in it: 4 Ferrite Ingot, 0 Coal, 0 Wood / window closed / jobs: 4 Ferrite Plate (running) / queued: Ferrite Plate:4|Gravel:5 / have: Ferrite Ingot:5|Stone:9
+machine ...next job: The Crusher is making 5 Gravel, about .... Press F5 there again when it's ready.
+  in it: 5 Stone, 0 Coal, 0 Wood / window closed / jobs: 5 Gravel (running) / queued: Gravel:5 / have: Ferrite Ingot:5|Stone:4
+machine saved: Crusher:Gravel:5:(time)
+bag: Read your bag: 15 materials. have: Advanced Circuit:4|Aegis Driver Core:1|Aluminium Ore:10|Anomaly Alloy:548|Armored Tread:299|Assembly Core:32|Basic Circuit:5|Blue Crystal Shard:5|Chitin Plate:39|Crystal Circuit:3|Darksteel Plating:146|Ferrite Ingot:10|Steel Ingot:22|Stone:58|Tin Ore:10 / window closed
+hud nothing queued: CRAFTING / 
+hud a queue: CRAFTING / step 1 of 12
+  next: 17 Ferrite Ingot | Furnace
+  step: 6 Copper Ingot | Furnace
+  step: 3 Steel Ingot | Furnace
+  step: 1 Crusher | Station
+  note: + 8 more steps
+  head: STILL TO GATHER
+  item: 20 Stone | ground piles
+  item: 2 Cobalt Ore | Mine Drill 1%
+  item: 12 Copper Ore | rocks 
+  item: 34 Ferrite Ore | rocks
+  item: 18 Coal | rocks
+  note: 3 ingredients without a name
+hud first step done: CRAFTING / step 2 of 12
+  next: 6 Copper Ingot | Furnace
+  step: 3 Steel Ingot | Furnace
+  step: 1 Crusher | Station
+  step: 9 Copper Cable | Infuser
+  note: + 7 more steps
+  head: STILL TO GATHER
+  item: 20 Stone | ground piles
+  item: 2 Cobalt Ore | Mine Drill 1%
+  item: 12 Copper Ore | rocks 
+  item: 10 Coal | rocks
+  note: 3 ingredients without a name
+hud only what to gather: CRAFTING / step 2 of 12
+  head: STILL TO GATHER
+  item: 20 Stone | ground piles
+  item: 2 Cobalt Ore | Mine Drill 1%
+  item: 12 Copper Ore | rocks 
+  item: 10 Coal | rocks
+  note: 3 ingredients without a name
+hud only steps, a station run: CRAFTING  ·  F5 STOPS IT / step 2 of 12
+  now: Crafting 1 x Crusher
+  next: 6 Copper Ingot | Furnace
+  step: 3 Steel Ingot | Furnace
+  step: 1 Crusher | Station
+  step: 9 Copper Cable | Infuser
+  note: + 7 more steps
+hud saved: size 1.0 at 0.87,0.64500000000000002
+find 'walker foot': 1
+  Walker Foot | Drops from: Red War Walker 12% | PT-FMK1 Power Frame, Servo Overdrive Module, Steel Ingot
+find 'red war walker': 3
+  Hydraulic Piston | Drops from: Red War Mobile Factory 35%; Red Spider Sniper, Red War Orbilaterator, Red War Walker 12%; Red War Howitzer 10% | PT-FMK1 Power Frame, Servo Overdrive Module
+  Walker Brain | Drops from: Red War Walker 1% | PT-FMK1 Power Frame, Nano Repair Module
+  Walker Foot | Drops from: Red War Walker 12% | PT-FMK1 Power Frame, Servo Overdrive Module, Steel Ingot
+find 'mine drill tin': 1
+  Tin Ore | Gather: rocks (Iron Pickaxe), Mine Drill 7% | Tin Ingot, Tin Dust
+find 'every boss': 2
+  Aegis Driver Core | Drops from: every boss 100% (everyone who damaged it) | Aegis Shield Module
+  Living Heart | Drops from: every boss 25% (everyone who damaged it) | Nano Repair Module
+find 'xyzzy': 0
+output 4 drills, a furnace:
+  Ferrite Ingot: AFK 180 (180 left), full 720 (720 left)
+  Ferrite Ore: AFK 360 (0 left), full 360 (0 left)
+  Coal: AFK 312 (222 left), full 312 (0 left)
+  4 x Drill 100% / 100%
+  Furnace: Ferrite Ingot 25% / 100%, not enough Ferrite Ore
+  bring 1,080 Ferrite Ore
+  bring 48 Coal
+  +1 Mine Drill: 45 / 0 (limit)
+  +1 Advanced Drill: 30 / 0
+  +1 Furnace: Ferrite Ingot: 0 / 720
+  need Furnace: Ferrite Ingot 0.08 have 1
+  need Mine Drill 1.33 have 4
+  Nothing here needs power.
+output crushed first, steel and plates from the same ingots:
+  Ferrite Plate: AFK 39.7 (39.7 left), full 360 (360 left)
+  Steel Ingot: AFK 19.9 (19.9 left), full 180 (180 left)
+  Ferrite Dust: AFK 128 (42.8 left), full 900 (180 left)
+  Ferrite Ingot: AFK 84.9 (5.51 left), full 720 (0 left)
+  Ferrite Ore: AFK 180 (52.2 left), full 180 (0 left)
+  Coal: AFK 156 (0 left), full 156 (0 left)
+  2 x Drill 100% / 100%
+  Crusher: Ferrite Dust 14% / 100%, not enough Coal to burn
+  Furnace: Ferrite Ingot 12% / 100%, not enough Coal to burn
+  Furnace: Steel Ingot 3% / 25%, not enough Ferrite Ingot, Coal, Coal to burn
+  Crusher: Ferrite Plate 4% / 40%, not enough Ferrite Ingot, Coal to burn
+  bring 1,104 Coal
+  bring 720 Ferrite Ore
+  +1 Mine Drill: 11.3 / 0
+  +1 Furnace: Ferrite Ingot: 0 / 45
+  need Furnace: Ferrite Ingot 0.17 have 1
+  need Furnace: Steel Ingot 0.08 have 1
+  need Crusher: Ferrite Dust 0.13 have 1
+  need Mine Drill 2.69 have 2, add 1
+  Nothing here needs power.
+output two circles, a Safe in both:
+  Ferrite Ingot: AFK 45 (45 left), full 720 (720 left)
+  Ferrite Ore: AFK 90 (0 left), full 90 (0 left)
+  Coal: AFK 78 (55.5 left), full 78 (0 left)
+  Drill 100% / 100%
+  Furnace: Ferrite Ingot 6% / 100%, not enough Ferrite Ore
+  bring 1,350 Ferrite Ore
+  bring 282 Coal
+  +1 Mine Drill: 45 / 0
+  +1 Advanced Drill: 30 / 0
+  +1 Furnace: Ferrite Ingot: 0 / 720
+  need Furnace: Ferrite Ingot 0.08 have 1
+  need Mine Drill 1.33 have 1, add 1
+  Nothing here needs power.
+output two circles, no Safe in both:
+  Ferrite Ingot: AFK 0 (0 left), full 0 (0 left)
+  Drill 100% / 100%
+  Furnace: Ferrite Ingot 0% / 0%, nothing brings Ferrite Ore, Coal to burn
+  need Furnace: Ferrite Ingot 0.08 have 1
+  need Mine Drill 1.33 have 1, add 1
+  Nothing here needs power.
+output solar power, no drills:
+  Titanium Ingot: AFK 0 (0 left), full 144 (144 left)
+  Zinc Ingot: AFK 0 (0 left), full 0 (0 left)
+  Refinery: Titanium Ingot 0% / 24%, nothing brings Titanium Ore
+  Refinery: Zinc Ingot 0% / 0%, no power
+  bring 288 Titanium Ore
+  +1 Advanced Drill: 48 / 0
+  +1 Fragment Burner (power 1): 0 / 456
+  +1 Solar Panel (power 1): 0 / 72
+  need Refinery Machine: Titanium Ingot 0.1 have 1
+  need Advanced Drill 1.25 have 0, add 2
+  need Power for those machines 0.83 E/s 
+  Power 1: uses 0 E/s AFK, 2 with the Safes full, 8.33 when everything runs. It gives 6 E/s by day, 0 at night, and the battery saves 2,500: 2 on average (90 s of day, 180 s of night).
+  No power, so they stand still: Refinery
+  No Carrier Drone: this counts on you carrying everything in time.
+build a whole base:
+  1 Crafting Station (shop)
+  1 Furnace $3500, so far $3500: 15 Stone, 8 Ferrite Ore, 5 Coal
+  1 Fragment Burner (shop)
+  1 Mine Drill $5000, so far $8500: 8 Copper Ore, 3 Raw Crystal, 16 Ferrite Ore, 6 Coal
+  1 Crusher $5000, so far $13500: 20 Stone, 6 Copper Ore, 16 Ferrite Ore, 7 Coal
+  1 Refinery Machine $7000, so far $20500: 6 Aluminium Ore, 10 Copper Ore, 32 Ferrite Ore, 18 Coal
+  1 Metallurgic Infuser $7500, so far $28000: 6 Aluminium Ore, 2 Golden Ore, 12 Copper Ore, 32 Ferrite Ore, 21 Coal
+  1 Small Safe $3000, so far $31000: 6 Copper Ore, 10 Ferrite Ore, 4 Coal
+  1 Carrier Drone $4000, so far $35000: 1 Green Fragmentum, 8 Copper Ore, 2 Raw Crystal, 12 Ferrite Ore, 5 Coal
+  1 Advanced Drill $9000, so far $44000: 10 Tungsten Ore, 4 Cobalt Ore, 138 Coal, 56 Ferrite Ore
+  2 Mine Drill $10000, so far $54000: 16 Copper Ore, 6 Raw Crystal, 32 Ferrite Ore, 12 Coal
+  1 Furnace $3500, so far $57500: 15 Stone, 8 Ferrite Ore, 5 Coal
+build with a station, a furnace and two drills there:
+  1 Fragment Burner (shop)
+  1 Crusher $5000, so far $5000: 20 Stone, 6 Copper Ore, 16 Ferrite Ore, 7 Coal
+  1 Refinery Machine $7000, so far $12000: 6 Aluminium Ore, 10 Copper Ore, 32 Ferrite Ore, 18 Coal
+  1 Metallurgic Infuser $7500, so far $19500: 6 Aluminium Ore, 2 Golden Ore, 12 Copper Ore, 32 Ferrite Ore, 21 Coal
+  1 Small Safe $3000, so far $22500: 6 Copper Ore, 10 Ferrite Ore, 4 Coal
+  1 Carrier Drone $4000, so far $26500: 1 Green Fragmentum, 8 Copper Ore, 2 Raw Crystal, 12 Ferrite Ore, 5 Coal
+  1 Advanced Drill $9000, so far $35500: 10 Tungsten Ore, 4 Cobalt Ore, 138 Coal, 56 Ferrite Ore
+  1 Mine Drill $5000, so far $40500: 8 Copper Ore, 3 Raw Crystal, 16 Ferrite Ore, 6 Coal
+  1 Furnace $3500, so far $44000: 15 Stone, 8 Ferrite Ore, 5 Coal
+build an Advanced Drill without the machines for its parts:
+  1 Advanced Drill $9000, so far $9000: 10 Tungsten Ore, 4 Cobalt Ore, 138 Coal, 56 Ferrite Ore ! lacks Crafting Station, Crusher, Furnace, Metallurgic Infuser, Refinery Machine
+gather with 4 + 0 drills: With these drills you have it all in about 53m 51s. Coal takes longest. / Your drills don't dig: Mithril Ore, Titanium Ore / 60 min: 4 Mine Drills + 1 Advanced Drill
+  Mithril Ore 8: 0% / 4%, 0/h, 0m 00s
+  Titanium Ore 40: 0% / 8%, 0/h, 0m 00s
+  Coal 280: 13% / 0%, 312/h, 53m 51s
+  Tungsten Ore 20: 1% / 8%, 24/h, 50m 00s
+  Cobalt Ore 8: 1% / 8%, 24/h, 20m 00s
+  Ferrite Ore 112: 15% / 5%, 360/h, 18m 40s
+  Aluminium Ore 20: 7% / 0%, 168/h, 7m 09s
+gather with 4 + 3 drills: With these drills you have it all in about 53m 51s. Coal takes longest. / 60 min: 4 Mine Drills + 1 Advanced Drill
+  Coal 280: 13% / 0%, 312/h, 53m 51s
+  Ferrite Ore 112: 15% / 5%, 540/h, 12m 27s
+  Titanium Ore 40: 0% / 8%, 288/h, 8m 20s
+  Aluminium Ore 20: 7% / 0%, 168/h, 7m 09s
+  Tungsten Ore 20: 1% / 8%, 312/h, 3m 51s
+  Mithril Ore 8: 0% / 4%, 144/h, 3m 20s
+  Cobalt Ore 8: 1% / 8%, 312/h, 1m 32s
+  6 Darksteel Plating: Quadro Leg Revenant 1%, night 51+, 600 kills, sure 926
+  3 Elite Circuit: Red Spider Sniper 1%, not known, 300 kills, sure 531
+  1 Mini Reactor: Red War Behemoth 1%, not known, 100 kills, sure 230
+  1 Walker Brain: Red War Walker 1%, not known, 100 kills, sure 230
+  3 Gas Canister: Red War Orbilaterator 12%, not known, 25 kills, sure 43
+  2 Walker Foot: Red War Walker 12%, not known, 17 kills, sure 31
+  4 Heavy Ballistic Shield: Red War Behemoth 30%, not known, 14 kills, sure 21
+  4 Hydraulic Piston: Red War Mobile Factory 35%, not known, 12 kills, sure 18
+  2 Super Battery: Red War Mobile Factory 35%, not known, 6 kills, sure 10
+kills: 1 at 5% 45, 3 at 30% 16, 300 at 5% 6439, 200 at 5% 4357, 2 at 100% 2
+drops Armored Tread: Red War Behemoth 30%: Elite Reinforced, not known   ·   Red War Flak Tank, Red War Offense Tank, Red War Rocket Tank 12%: Elite Reinforced, not known   ·   other Elite Reinforced creatures 5%: Elite Reinforced, not known
+drops Golden Mucus: Golden Golem, Golden Obelisk, Golden Scrab, Golden Slug 5%: Golden, night 26+ (after the night 25 boss)   ·   and 2 more the game's tooltip doesn't name
+drops Living Heart: every boss 25%: night 5+ (nights 5, 10, 15, 25, 35, 50, 65, 70)
+drops Grasping Sinew: Dragger, Headstack, Hush, Jgbaurmur 15%: Darkest Night (nights 94 to 98 for sure)   ·   and 1 more the game's tooltip doesn't name
+drops Coal: 
+creatures without a night: Block Amalgam, Flying Wheels, Mimi Cry, Prism Strider, Doom Ball, Flying Mob 2, Flying Spore Bloater, Eyepentice
+techs: 80, unknown names: none
+techs, none set: '', note $9,000   ·   2,830 energy   ·   59 Coal to burn (or twice as much Wood)   ·   slowest: Crusher, 4m 56s (one more: 4m 08s) / Techs it uses: Heavy Plates, Gears and Rods, Fasteners and Pipes, Exotic Metals, Rare Metals, Fine Grinding, Tungsten Carbide, Advanced Drill
+techs, Basic Refining clicked: Advanced Machinery, Aesthetics of War, Basic Machinery, Basic Refining, Fragment Burner, Notes of an Engineer
+  an Advanced Drill needs: Plate Press, Heavy Plates, Gears and Rods, Fasteners and Pipes, Rare Metals, Exotic Metals, Ore Crushing, Fine Grinding, Alloys, Hardened Steels, Duralumin, Tungsten Carbide, Advanced Drill / itself Advanced Drill / a battery Energy Storage / a Furnace 
+  note: $9,000   ·   2,830 energy   ·   59 Coal to burn (or twice as much Wood)   ·   slowest: Crusher, 4m 56s (one more: 4m 08s) / Techs to get first: Plate Press, Heavy Plates, Gears and Rods, Fasteners and Pipes, Rare Metals, Exotic Metals and 7 more, see Techs
+techs, saved, then Fragment Burner taken away: Aesthetics of War, Basic Machinery, Notes of an Engineer
+techs, all: 80, note $9,000   ·   2,830 energy   ·   59 Coal to burn (or twice as much Wood)   ·   slowest: Crusher, 4m 56s (one more: 4m 08s) / You have every tech it uses
+share: UNSUNG1-L...., short
+  back: My base (2), the same 1
+  broken codes taken: 0
+  junk: '', '', still My base (2)
+  odd: abc u,1;m,Furnace,1,1,0,;m,Crusher,3,3,0,Steel Sheet;w,1,2,c
+  240 machines: fits, back 1
+  queue Q: 2 Furnace 30 Electric Motor
+crafting options: adv 0..99 cables 0..1 day 15..600 dust 0..1 extra 0..99 gather 0..1 gatherN 1..8 mine 0..99 most 0..9999 night 15..900 scrap 0..1 see 35..100 size 80..175 steps 0..1 stepsN 1..6
+  read back: adv 99 day 600 extra 99 gather 1 gatherN 8 mine 99 most 9999 night 900 scrap 1 see 100 size 175 steps 1 stepsN 6
+  scrap first 1: > 5 Ferrite Plate
+  scrap first 0: > 5 Ferrite Ingot > 5 Ferrite Plate
+  base page: 'abc': 2 machines / Makes an hour AFK (with the Safes full): 0 (900) Steel Sheet / 2 things to look at: 1 pair of machines on top of each other ...
+  base page: 'abc': 3 machines / Makes an hour AFK (with the Safes full): 45 (720) Ferrite Ingot, 0 (0) Zinc Ingot / 2 things to look at: Refinery Machine: no power. Wire it to a burner, solar panel or turbine, or put a charged dispenser near it. ...
+cases: size 1: TITLES at 925,451 size 1.000, money 707, robux 814, skip 1193,931; x1 1214,755  x50K 1672,755  doubt ''
+cases: size 0.75: TITLES at 694,339 size 0.748, money 530, robux 611, skip 895,698; x1 910,567  x50K 1253,567  doubt ''
+cases: results page: TITLES at 925,451 size 1.000, money -, robux -, skip -, the results; doubt 'the heading 'Open with money' can't be read'
+cases: no money heading: doubt 'the heading 'Open with money' can't be read'
+cases: rows swapped: doubt 'the row is at y 755, the headings at 814 and 707'
+cases: no window: ''
+cases: states: case, results, results, wait, gone, gone
+cases: states, own positions: case, results, wait, wait, gone
+cases: own positions: (own positions) TITLES at 930,455 size 0.996, money 707, robux 814, skip 1193,931; x1K 1476,755  doubt '', unreadable ''
+cases: own positions, wrong cX1: x1 isn't in the 'Open with money' row
+cases: own positions, wrong cX50K: x50K isn't in the 'Open with money' row
+cases: own positions, wrong cClose: X isn't in the window's top right corner
+cases: own positions, wrong cX50K: x50K has to be to the right of x1
+cases: own positions, wrong cOk: OK isn't where the results have it
+cases: own positions, wrong cCase: CASE has to be right under TITLES
+cases: own positions, the window moved up: doubt 'the row is at y 758, the headings at 648 and 755'
+cases: results number: 50000, 50000, 1, 0, 0
+cases: picks: 'x1K, x50K', 'x1, x50K', ''
+cases: in turn (x1K resting at first): 2 8 2 5 8 2 ; all resting: 0; just one: 5
+cases: gap: far off 180, in 2 min 108, ready 0, a buy due 90, no rate 60, no counts 180, first ascension 162
+cases: visit over: 100101 (want 100101)
+{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Status update","color":5793266,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"7","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true},{"name":"Day / night","value":"not read yet","inline":false}],"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
+{"username":"Unsungfield Macro","content":"","allowed_mentions":{"parse":[]},"embeds":[{"title":"Macro stopped","color":15548997,"fields":[{"name":"Rebirths","value":"304 / 2500","inline":true},{"name":"Ascensions","value":"32 / 100","inline":true},{"name":"This session","value":"+3 ascensions","inline":true},{"name":"Rebirths / min","value":"70","inline":true},{"name":"Rebirths / hour","value":"4200","inline":true},{"name":"Rebirths earned","value":"+4200","inline":true},{"name":"Ascensions / min","value":"0.05","inline":true},{"name":"Ascensions / hour","value":"3","inline":true},{"name":"Time per ascension","value":"20m 00s","inline":true},{"name":"Runtime","value":"1h 00m 00s","inline":true},{"name":"Upgrades bought","value":"7","inline":true},{"name":"Macro","value":"Stopped  ·  auto ascend off","inline":true}],"footer":{"text":"Unsungfield macro v2.0.0"},"timestamp":"-"}]}
 message id: 333

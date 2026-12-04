@@ -22,3 +22,5 @@ TODO.md
 dev/TODO.md
 # The Start shortcut (made for this PC)
 *.lnk
+# The game's own manual, recorded and written out (the developer's text: not ours to publish)
+dev/manual/

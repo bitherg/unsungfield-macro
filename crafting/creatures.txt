@@ -1,0 +1,93 @@
+﻿# Which night each creature family starts on, and which family a creature belongs to (for the Gather tab).
+# family | name | first night | a note
+# creature | name | family (or a night of its own) | a note
+# From the game's Codex (Creature Classes, Reinforced Red, the update log), December 2, 2026, and the Mob Index's
+# Black and Red lists, December 3. Creatures that aren't listed here, and
+# families without a number, show as "night not known".
+family | Black | 1 |
+family | Red | 3 |
+family | Green | 6 | after the night 5 boss
+family | Blue | 11 | after the night 10 boss
+family | Purple | 16 | after the night 15 boss
+family | Golden | 26 | after the night 25 boss
+family | Reinforced Red | 51 | after the night 50 boss; now and then a single one from night 10
+family | Elite Reinforced | |
+family | Darkest Night | | nights 94 to 98 for sure
+family | every boss | 5 | nights 5, 10, 15, 25, 35, 50, 65, 70
+creature | Monolith | 5 |
+creature | True Monolith | Darkest Night |
+creature | Hound | Red |
+creature | Quadro Leg Revenant | 51 | now and then a single one from night 20
+creature | Shielded Mini Boss Steel Revenant | Reinforced Red |
+creature | Red War Main Tank | Reinforced Red |
+creature | Red War Drone | Reinforced Red |
+creature | Red War Drone Mob | Reinforced Red |
+creature | Red UAV | Reinforced Red |
+creature | Red Spider Sniper | Elite Reinforced |
+creature | Red War Behemoth | Elite Reinforced |
+creature | Red War Flak Tank | Elite Reinforced |
+creature | Red War Offense Tank | Elite Reinforced |
+creature | Red War Rocket Tank | Elite Reinforced |
+creature | Red War Orbilaterator | Elite Reinforced |
+creature | Red War Walker | Elite Reinforced |
+creature | Red War Mobile Factory | Elite Reinforced |
+creature | Red War Howitzer | Elite Reinforced |
+creature | Red Archer | Red |
+creature | Red Brute | Red |
+creature | Rolling Head | Blue |
+creature | Blade Crystal | Blue |
+creature | Blue Crystal Golem | Blue |
+creature | Blue Saw Wheel | Blue |
+creature | Blue Spider Bot | Blue |
+creature | Blue Walker | Blue |
+creature | Flying Blue Cube Ring | Blue |
+creature | Flying Blue Tesseract | Blue |
+creature | Centipede | Purple |
+creature | Shield Breaker | Purple |
+creature | Flying Hand | Purple |
+creature | Purple Blade Laser Drone Fly | Purple |
+creature | Purple Brute | Purple |
+creature | Purple Sentinel | Purple |
+creature | Purple Spider | Purple |
+creature | Purple Stalker | Purple |
+creature | Purple Thornback | Purple |
+creature | Purple Worm | Purple |
+creature | Flying Purple Jelly | Purple |
+creature | Green Hound | Green |
+creature | Green Hulk | Green |
+creature | Green Serpent | Green |
+creature | Floating Green Lightning | Green |
+creature | Flying Green Laser | Green |
+creature | Flying Green Tank | Green |
+creature | Flying Green Thing | Green |
+creature | Golden Flying Shield Cube | Golden |
+creature | Golden Flying Shield Cube Variant 2 | Golden |
+creature | Golden Golem | Golden |
+creature | Golden Obelisk | Golden |
+creature | Golden Scrab | Golden |
+creature | Golden Slug | Golden |
+creature | Golden Strike Flying Drone | Golden |
+creature | Headstack | Darkest Night |
+creature | Dragger | Darkest Night |
+creature | Hush | Darkest Night |
+creature | Eyepopper | Darkest Night |
+creature | Jgbaurmur | Darkest Night |
+creature | Umbra | Darkest Night |
+creature | Former Self | Darkest Night |
+creature | Choir | Darkest Night |
+creature | PalmWatcher | Darkest Night |
+creature | Elsewhere | Darkest Night |
+creature | Claw Figure | Black |
+creature | Figure A | Black |
+creature | Figure B | Black |
+creature | Figure C | Black |
+creature | Flying Column | Black |
+creature | Flying Figure | Black |
+creature | Flying Figure A | Black |
+creature | Flying Figure B | Black |
+creature | Hooded Figure | Black |
+creature | Crawler | Red |
+creature | Floating Laser | Red |
+creature | Golem | Red |
+creature | Redorb | Red |
+creature | Tank B | Red |
